@@ -6,6 +6,8 @@ apps/desktop/.env.macos
 apps/desktop/*.p12
 node_modules/
 lib/
+!/extensions/deepseek-flow/lib/
+!/extensions/deepseek-flow/lib/**
 *.tsbuildinfo
 pnpm-debug.log
 .pnpm-store/
@@ -58,6 +60,12 @@ native/system/test/bin/
 /Heap.*.heapsnapshot
 /report.*.json
 /review-*.html
-.DS_Store
-.DS_Store
-.DS_Store
+
+.env.local
+
+# Folder-scoped Node 24 / pnpm toolchain (does not pollute other directories).
+/.local/
+
+# Fetched via .github/workflows/fetch-mihomo-kernels.yml instead of committing large binaries.
+/clash-verge-内核- Linux/
+/clash-verge-内核- Windows/

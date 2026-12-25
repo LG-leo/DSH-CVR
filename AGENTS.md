@@ -49,6 +49,23 @@ pnpm dsh --profile headless "task"  # run from source (needs DEEPSEEK_API_KEY)
 
 Full script and test-tier inventories live in [`package.json`](package.json), [development.md](docs/development.md), and [testing.md](docs/testing.md). Run `pnpm run check:windows-wine` only when diagnosing a known Windows failure (needs wine; CI owns this signal).
 
+### Local Node 24 / pnpm isolation (DSH-CVR only)
+
+To keep the container's system Node (`v22.24.0`) and other directories untouched, Node `v24.24.0` LTS and `pnpm@11.28.5` are isolated strictly inside `./.local/` (gitignored):
+
+- Run `pnpm` directly in `DSH-CVR` via `./.local/bin/pnpm` (automatically uses Node `v24.24.0` + `pnpm@11.28.5`).
+- If a command needs `node` itself to be v24, run `export PATH="$PWD/.local/opt/node24/bin:$PATH"` in the current shell (or `source ./env.sh`, which prepends both `./.local/bin` and `./.local/opt/node24/bin`).
+- `.node-version`, `.nvmrc`, and `.envrc` pin `24.24.0` for this directory only; do not add global `PATH` exports to shell rc files.
+
+### Clash (Mihomo) kernels (Linux & Windows)
+
+Linux and Windows Mihomo kernels (`amd64`/`arm64`, stable `v1.19.36` and rolling alpha `latest`, 8 files total) are fetched, SHA-256 verified, architecture-checked, and uploaded as an artifact by [`.github/workflows/fetch-mihomo-kernels.yml`](.github/workflows/fetch-mihomo-kernels.yml) (`workflow_dispatch` and `workflow_call`; run `chmod +x` on the Linux binaries after extracting the artifact). Keep `/clash-verge-内核- Linux/` and `/clash-verge-内核- Windows/` gitignored instead of committing binaries.
+
+### Custom extensions (`DSH-CVR`)
+
+- `extensions/deepseek-flow/`: normalized from `package of dsh-workflow(需要内置)/`, wired into the root pnpm workspace (`workspace:*` / `workspace:~`, single host `@deepseek-ai/dsh-tools` instance), shipped by `apps/cli`, and enabled by default in `PROFILE_TEMPLATES.web.bundles` (listed in `HIDDEN_BUNDLES`).
+- `analysis-mode/`: `check-structure-tool.js` (which depended on a missing `tools/check_structure.py`) has been removed; each mode's `cordis.patch.yml` remains intentionally inert (`[]`) because authoritative preset rows live in `~/.dsh/cordis.patch.yml`.
+
 ### Host sandbox failures
 
 If a required `gh`, `pnpm`, build, test, or generator command fails because the sandbox blocks credentials, network, IPC, watching, or nested `sandbox-exec`, retry unchanged with the narrowest host escalation. Require sandbox evidence; never bypass test failures or the product sandbox.

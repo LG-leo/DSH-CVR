@@ -1,0 +1,231 @@
+name: Fetch Clash (Mihomo) Kernels (Linux & Windows)
+
+on:
+  workflow_dispatch:
+    inputs:
+      stable_version:
+        description: 'MetaCubeX/mihomo stable release tag (e.g. v1.19.36, or "latest")'
+        required: false
+        default: 'v1.19.36'
+        type: string
+      alpha_version:
+        description: 'Alpha build suffix (e.g. alpha-500a0d7, or "latest" to auto-resolve from rolling Prerelease-Alpha)'
+        required: false
+        default: 'latest'
+        type: string
+  workflow_call:
+    inputs:
+      stable_version:
+        required: false
+        default: 'v1.19.36'
+        type: string
+      alpha_version:
+        required: false
+        default: 'latest'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  fetch-kernels:
+    name: Download & verify 8 mihomo kernels
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download, extract, and verify Linux & Windows mihomo kernels
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STABLE_REQ: ${{ inputs.stable_version || 'v1.19.36' }}
+          ALPHA_REQ: ${{ inputs.alpha_version || 'latest' }}
+        run: |
+          set -euo pipefail
+
+          OUT_ROOT="mihomo-kernels"
+          LINUX_DIR="$OUT_ROOT/clash-verge-内核- Linux"
+          WIN_DIR="$OUT_ROOT/clash-verge-内核- Windows"
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+
+          mkdir -p \
+            "$LINUX_DIR/amd64" \
+            "$LINUX_DIR/arm64" \
+            "$WIN_DIR/amd64" \
+            "$WIN_DIR/arm64"
+
+          # Query MetaCubeX/mihomo releases for exact asset URLs and SHA-256 digests.
+          fetch_release_json() {
+            local url="$1"
+            local out="$2"
+            curl -sSfL \
+              -H "Accept: application/vnd.github+json" \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              "$url" \
+              -o "$out"
+          }
+
+          if [ "$STABLE_REQ" = "latest" ]; then
+            fetch_release_json "https://api.github.com/repos/MetaCubeX/mihomo/releases/latest" "$TMP_DIR/stable.json"
+            STABLE_TAG="$(node -e 'const d=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); if(!d.tag_name) process.exit(1); console.log(d.tag_name);' "$TMP_DIR/stable.json")"
+          else
+            STABLE_TAG="$STABLE_REQ"
+            fetch_release_json "https://api.github.com/repos/MetaCubeX/mihomo/releases/tags/${STABLE_TAG}" "$TMP_DIR/stable.json"
+          fi
+
+          fetch_release_json "https://api.github.com/repos/MetaCubeX/mihomo/releases/tags/Prerelease-Alpha" "$TMP_DIR/alpha.json"
+
+          if [ "$ALPHA_REQ" = "latest" ]; then
+            ALPHA_VER="$(node -e '
+              const d = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+              const hit = (d.assets || []).find(a => /^mihomo-linux-amd64-(alpha-[a-z0-9]+)\.gz$/.test(a.name));
+              if (!hit) { console.error("Could not find linux-amd64 alpha asset"); process.exit(1); }
+              console.log(hit.name.match(/alpha-[a-z0-9]+/)[0]);
+            ' "$TMP_DIR/alpha.json")"
+          else
+            ALPHA_VER="$ALPHA_REQ"
+          fi
+
+          echo "Using stable tag: $STABLE_TAG"
+          echo "Using alpha build: $ALPHA_VER"
+
+          download_and_verify() {
+            local json_file="$1"
+            local asset_name="$2"
+            local dest_archive="$TMP_DIR/$asset_name"
+
+            local meta url digest
+            meta="$(node -e '
+              const d = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+              const asset = (d.assets || []).find(a => a.name === process.argv[2]);
+              if (!asset) { console.error("Missing release asset:", process.argv[2]); process.exit(1); }
+              console.log(asset.browser_download_url + "\t" + (asset.digest || ""));
+            ' "$json_file" "$asset_name")"
+            url="${meta%%$'\t'*}"
+            digest="${meta#*$'\t'}"
+
+            echo "Downloading $asset_name ..."
+            curl -sSfL --retry 3 -o "$dest_archive" "$url"
+
+            if [[ "$digest" == sha256:* ]]; then
+              expected="${digest#sha256:}"
+              actual="$(sha256sum "$dest_archive" | awk '{print $1}')"
+              if [ "$expected" != "$actual" ]; then
+                echo "SHA-256 mismatch for $asset_name: expected $expected, got $actual" >&2
+                exit 1
+              fi
+              echo "  SHA-256 OK: $actual"
+            fi
+          }
+
+          extract_gz() {
+            local archive="$TMP_DIR/$1"
+            local target="$2"
+            gzip -dc "$archive" > "$target"
+            chmod +x "$target"
+          }
+
+          extract_zip_exe() {
+            local archive="$TMP_DIR/$1"
+            local target="$2"
+            local unpack_dir="$TMP_DIR/unzip-$(basename "$archive" .zip)"
+            mkdir -p "$unpack_dir"
+            unzip -q -o "$archive" -d "$unpack_dir"
+            local exe
+            exe="$(find "$unpack_dir" -maxdepth 2 -type f -name '*.exe' | head -n 1)"
+            if [ -z "$exe" ]; then
+              echo "No .exe found inside $archive" >&2
+              exit 1
+            fi
+            mv "$exe" "$target"
+          }
+
+          # 4 Stable (v1.19.36)
+          download_and_verify "$TMP_DIR/stable.json" "mihomo-linux-amd64-${STABLE_TAG}.gz"
+          extract_gz "mihomo-linux-amd64-${STABLE_TAG}.gz" "$LINUX_DIR/amd64/verge-mihomo"
+
+          download_and_verify "$TMP_DIR/stable.json" "mihomo-linux-arm64-${STABLE_TAG}.gz"
+          extract_gz "mihomo-linux-arm64-${STABLE_TAG}.gz" "$LINUX_DIR/arm64/verge-mihomo"
+
+          download_and_verify "$TMP_DIR/stable.json" "mihomo-windows-amd64-${STABLE_TAG}.zip"
+          extract_zip_exe "mihomo-windows-amd64-${STABLE_TAG}.zip" "$WIN_DIR/amd64/verge-mihomo.exe"
+
+          download_and_verify "$TMP_DIR/stable.json" "mihomo-windows-arm64-${STABLE_TAG}.zip"
+          extract_zip_exe "mihomo-windows-arm64-${STABLE_TAG}.zip" "$WIN_DIR/arm64/verge-mihomo.exe"
+
+          # 4 Alpha (alpha-500a0d7 or latest)
+          download_and_verify "$TMP_DIR/alpha.json" "mihomo-linux-amd64-${ALPHA_VER}.gz"
+          extract_gz "mihomo-linux-amd64-${ALPHA_VER}.gz" "$LINUX_DIR/amd64/verge-mihomo-alpha"
+
+          download_and_verify "$TMP_DIR/alpha.json" "mihomo-linux-arm64-${ALPHA_VER}.gz"
+          extract_gz "mihomo-linux-arm64-${ALPHA_VER}.gz" "$LINUX_DIR/arm64/verge-mihomo-alpha"
+
+          download_and_verify "$TMP_DIR/alpha.json" "mihomo-windows-amd64-${ALPHA_VER}.zip"
+          extract_zip_exe "mihomo-windows-amd64-${ALPHA_VER}.zip" "$WIN_DIR/amd64/verge-mihomo-alpha.exe"
+
+          download_and_verify "$TMP_DIR/alpha.json" "mihomo-windows-arm64-${ALPHA_VER}.zip"
+          extract_zip_exe "mihomo-windows-arm64-${ALPHA_VER}.zip" "$WIN_DIR/arm64/verge-mihomo-alpha.exe"
+
+          # Verify expected binary format and CPU architecture (case-insensitive).
+          check_arch() {
+            local f="$1"
+            local expected_fmt="$2"
+            local expected_arch="$3"
+            local info
+            info="$(file -b "$f")"
+            echo "$f -> $info"
+            shopt -s nocasematch
+            if [[ "$info" != *"$expected_fmt"* || "$info" != *"$expected_arch"* ]]; then
+              shopt -u nocasematch
+              echo "Architecture check failed for $f: expected '$expected_fmt' + '$expected_arch', got '$info'" >&2
+              exit 1
+            fi
+            shopt -u nocasematch
+          }
+
+          check_arch "$LINUX_DIR/amd64/verge-mihomo" "ELF 64-bit" "x86-64"
+          check_arch "$LINUX_DIR/amd64/verge-mihomo-alpha" "ELF 64-bit" "x86-64"
+          check_arch "$LINUX_DIR/arm64/verge-mihomo" "ELF 64-bit" "aarch64"
+          check_arch "$LINUX_DIR/arm64/verge-mihomo-alpha" "ELF 64-bit" "aarch64"
+          check_arch "$WIN_DIR/amd64/verge-mihomo.exe" "PE32+" "x86-64"
+          check_arch "$WIN_DIR/amd64/verge-mihomo-alpha.exe" "PE32+" "x86-64"
+          check_arch "$WIN_DIR/arm64/verge-mihomo.exe" "PE32+" "aarch64"
+          check_arch "$WIN_DIR/arm64/verge-mihomo-alpha.exe" "PE32+" "aarch64"
+
+          test -x "$LINUX_DIR/amd64/verge-mihomo"
+          test -x "$LINUX_DIR/amd64/verge-mihomo-alpha"
+          test -x "$LINUX_DIR/arm64/verge-mihomo"
+          test -x "$LINUX_DIR/arm64/verge-mihomo-alpha"
+
+          (
+            cd "$OUT_ROOT"
+            sha256sum \
+              "clash-verge-内核- Linux/amd64/verge-mihomo" \
+              "clash-verge-内核- Linux/amd64/verge-mihomo-alpha" \
+              "clash-verge-内核- Linux/arm64/verge-mihomo" \
+              "clash-verge-内核- Linux/arm64/verge-mihomo-alpha" \
+              "clash-verge-内核- Windows/amd64/verge-mihomo.exe" \
+              "clash-verge-内核- Windows/amd64/verge-mihomo-alpha.exe" \
+              "clash-verge-内核- Windows/arm64/verge-mihomo.exe" \
+              "clash-verge-内核- Windows/arm64/verge-mihomo-alpha.exe" \
+              > SHA256SUMS.txt
+          )
+
+          {
+            echo "### Mihomo kernels fetched"
+            echo ""
+            echo "- Stable: \`${STABLE_TAG}\`"
+            echo "- Alpha: \`${ALPHA_VER}\`"
+            echo ""
+            echo '```'
+            cat "$OUT_ROOT/SHA256SUMS.txt"
+            echo '```'
+            echo ""
+            echo "> Note: GitHub Actions artifact zip strips POSIX \`+x\` bits; run \`chmod +x\` on the 4 Linux binaries after extracting on Linux/macOS."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload kernels artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mihomo-kernels-linux-windows
+          path: mihomo-kernels/
+          if-no-files-found: error
+          retention-days: 30
