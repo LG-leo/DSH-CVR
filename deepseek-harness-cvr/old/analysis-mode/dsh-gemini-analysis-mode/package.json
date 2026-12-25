@@ -1,0 +1,15 @@
+{
+  "name": "@local/dsh-gemini-analysis-mode",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Gemini 综合分析 mode: a fixed analysis system prompt, and an agent preset whose agents may use only the terminal, web search/fetch, and subagent tools.",
+  "exports": {
+    "./restrict": "./restrict.js"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}
