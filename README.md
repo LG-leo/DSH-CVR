@@ -14,3 +14,19 @@
 
 - Other change:<see LICENSE>:MIT
 
+
+---
+
+---
+
+### 官方repo缺失了：
+
+> 1. 缺少 lockfile（pnpm-lock.yaml、bun.lock、bun.lockb）。
+> 2. 缺少 .git 目录。
+> 3. apps/cli、apps/desktop、apps/desktop-host 依赖大量 workspace:* / workspace:~ 内部包。
+> 4. 项目实际采用 pnpm workspace，而不是 Bun install。
+> 5. node_modules 不存在。(存疑，疑似是工作区的读取截断)
+> 6. 211/213 个内部 workspace 包缺失。(存疑，疑似是工作区的读取截断)
+> 7. 9/10 个 workspace 目录缺失。(存疑，疑似是工作区的读取截断)
+
+
