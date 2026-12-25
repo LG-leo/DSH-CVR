@@ -1,5 +1,0 @@
-# Inert: 综合分析 mode is now declared authoritatively in ~/.dsh/cordis.patch.yml
-# (rows analysis-mode-restrict + preset-analysis). This bundle patch must stay
-# empty so enabling the bundle never duplicates rows or re-introduces the
-# removed verify probe.
-[]

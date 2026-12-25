@@ -58,3 +58,5 @@ native/system/test/bin/
 /Heap.*.heapsnapshot
 /report.*.json
 /review-*.html
+.DS_Store
+.DS_Store

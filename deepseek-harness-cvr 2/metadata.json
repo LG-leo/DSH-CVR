@@ -1,7 +1,0 @@
-{
-  "name": "DeepSeek-harness-CVR",
-  "description": "Imported from GitHub: LG-leo/DeepSeek-harness-CVR",
-  "majorCapabilities": [
-    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
-  ]
-}
