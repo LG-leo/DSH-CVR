@@ -8,7 +8,6 @@
     "rewriteRelativeImportExtensions": false
   },
   "include": [
-    "snapshots/session/headless.snapshot.ts",
     "apps/web/product-isolation.ts",
     "apps/web/katex-fonts.ts",
     "apps/web/scripts/**/*.ts",
@@ -35,9 +34,7 @@
     "packages/experimental/claude-code-mods/examples/*/index.ts",
     "packages/experimental/inspector/scripts/**/*.ts",
     "packages/llm/llm-pi-ai/scripts/**/*.ts",
-    "scripts/**/*.ts",
-    "website/**/*.ts",
-    "website/.vitepress/**/*.ts"
+    "scripts/**/*.ts"
   ],
   // Under apps/web/tests, packages/client, and benchmarks, a test file names the face
   // it covers: `*.client.*` belongs to the Client face (`apps/web/tsconfig.json` or

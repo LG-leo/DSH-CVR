@@ -5,7 +5,7 @@
  * dependency graphs, scheduler environment, and process diagnostics.
  */
 import { spawn, spawnSync } from 'node:child_process'
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
 import { resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
@@ -744,7 +744,9 @@ function ciWindowsCompleteGates(): Gate[] {
     }))
   return [
     ciBuildGate(),
-    pnpmScript('windows-site', 'docs:build', { label: 'production site' }),
+    ...existsSync(resolve(root, 'website'))
+      ? [pnpmScript('windows-site', 'docs:build', { label: 'production site' })]
+      : [],
     ...coverage,
     ...observational,
   ]
@@ -1007,7 +1009,9 @@ function docSyncLeafGates(options: {
     ...options.includeDocTypecheck === false
       ? []
       : [pnpmScript('doc-typecheck', options.docTypecheckScript ?? 'doc-typecheck', docTypecheckOptions)],
-    pnpmScript('docs-site-build', options.docsBuildScript ?? 'docs:build', { label: 'documentation build' }),
+    ...existsSync(resolve(root, 'website'))
+      ? [pnpmScript('docs-site-build', options.docsBuildScript ?? 'docs:build', { label: 'documentation build' })]
+      : [],
     pnpmScript('doc-graphs', 'verify-doc-graphs', { label: 'doc graphs' }),
     pnpmScript('cli-help', 'verify-cli-help', {
       label: 'CLI help reference',
@@ -1054,16 +1058,18 @@ function docSyncLeafGates(options: {
       label: 'documentation standard tests',
       quick: true,
     }),
-    pnpmExec('docs-site-projection', [
-      'vitest', 'run', 'scripts/project-doc-site.spec.ts', 'scripts/verify-doc-site-fragments.spec.ts',
-      'website/tests/mermaid-viewer.spec.ts',
-      'website/tests/image-viewer.spec.ts',
-      'website/tests/code-groups.spec.ts',
-      'website/tests/table-filter.spec.ts',
-      'website/tests/page-markdown-actions.spec.ts', 'website/tests/raw-markdown.spec.ts',
-    ], {
-      label: 'documentation site checks',
-    }),
+    ...existsSync(resolve(root, 'website'))
+      ? [pnpmExec('docs-site-projection', [
+          'vitest', 'run', 'scripts/project-doc-site.spec.ts', 'scripts/verify-doc-site-fragments.spec.ts',
+          'website/tests/mermaid-viewer.spec.ts',
+          'website/tests/image-viewer.spec.ts',
+          'website/tests/code-groups.spec.ts',
+          'website/tests/table-filter.spec.ts',
+          'website/tests/page-markdown-actions.spec.ts', 'website/tests/raw-markdown.spec.ts',
+        ], {
+          label: 'documentation site checks',
+        })]
+      : [],
     pnpmScript('package-readme-limitations', 'verify-package-readme-limitations', { label: 'package README limitations', quick: true }),
   ]
 }

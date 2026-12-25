@@ -21,7 +21,7 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { rmSync } from 'node:fs'
+import { existsSync, rmSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import {
@@ -49,7 +49,6 @@ import {
 import type { TypeScriptCompiler } from './typescript-compiler.ts'
 import { runAggregate } from './run-gates.ts'
 import type { Gate } from './run-gates.ts'
-import { stagePublishedDshDocs } from './stage-dsh-docs.ts'
 
 /**
  * Steps one build invocation runs: every artifact and check, only artifacts, only aggregate checks,
@@ -299,9 +298,14 @@ async function main(): Promise<number> {
   const exitCode = await runAggregate(name, gates, workers(gates))
   if (exitCode !== 0) return exitCode
   if (stageDshDocs) {
-    const started = performance.now()
-    await stagePublishedDshDocs()
-    console.log(`build: staged published docs into apps/cli/docs in ${((performance.now() - started) / 1000).toFixed(1)}s`)
+    if (existsSync(resolve(root, 'website/docs.ts'))) {
+      const { stagePublishedDshDocs } = await import('./stage-dsh-docs.ts')
+      const started = performance.now()
+      await stagePublishedDshDocs()
+      console.log(`build: staged published docs into apps/cli/docs in ${((performance.now() - started) / 1000).toFixed(1)}s`)
+    } else {
+      console.log('build: skipped staging published docs (website/docs.ts is absent)')
+    }
   }
   const record = writeClientBuildRecord(root, clientEnvironment)
   console.log(

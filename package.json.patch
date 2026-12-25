@@ -7,7 +7,6 @@
 +    "benchmarks",
      "scripts/review-workbench",
 -    "website"
-+    "website",
 +    "python/sdk-runtime"
    ],
    "scripts": {

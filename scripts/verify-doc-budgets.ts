@@ -53,6 +53,9 @@ const AGENTS_DISCOVERY_EXCLUDES = [
   'snapshots/*/**',
 ] as const
 
+/** Optional directory AGENTS.md files whose absence should not fail budget verification. */
+const OPTIONAL_BUDGET_DOCS = new Set(['snapshots/AGENTS.md', 'website/AGENTS.md'])
+
 /**
  * Count whitespace-delimited words using `wc -w` semantics.
  * @param text - UTF-8 document text to count.
@@ -159,6 +162,7 @@ export function auditDocBudgets(
     const abs = resolve(scanRoot, docPath)
     const stat = lstatSync(abs, { throwIfNoEntry: false })
     if (stat === undefined || stat.isSymbolicLink() || !stat.isFile()) {
+      if (stat === undefined && OPTIONAL_BUDGET_DOCS.has(docPath)) continue
       rows.push(`MISS  ${'—'.padStart(6)} / ${String(ceiling).padEnd(6)} (target ${String(target).padStart(4)})  ${docPath}`)
       failures.push(
         `${docPath}: budgeted file does not exist (renamed or deleted? update scripts/doc-budgets.manifest.json in the same change)`,
