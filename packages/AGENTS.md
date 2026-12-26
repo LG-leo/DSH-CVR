@@ -23,7 +23,7 @@ These package-specific rules supplement the repo-wide [conventions](../AGENTS.md
 
 [Naming rules](../docs/cookbook/adding-a-package.md#name-the-role-that-exists):
 
-- **Package tsconfig:** follow the aggregate and split-face rules in [development.md](../docs/development.md#typescript-project-layout).
+- **Package tsconfig:** follow the aggregate and split-face rules in [development.zh.md](../docs/development.zh.md#typescript-project-layout).
 - `src/types.ts` contains only types — no runtime code.
 - Tests live at package level under `tests/`, not `src/__tests__/`.
 - Update package README and JSDoc contracts with behavior changes ([prose standard](../.agents/skills/dsh-prose-standard/SKILL.md)); group READMEs link their subsystem page or cite an [exemption](../scripts/verify-subsystem-pages.ts).

@@ -100,7 +100,7 @@ The default Web roster loads the [Realm registry](../script-realm/README.md) and
 <a id="script-isolated-packages"></a>
 ### Testing package isolation
 
-Set `__unstable_enable_client_isolation` on a Client package’s Loader entry, or use the [development overlay](../../../docs/development.md). `script` executes the package in its own Script Realm, `style` scopes its compiled styles to the content it supplies, and `scriptandstyle` requests both. Omission or `null` selects neither. Unsupported values and script isolation on a stage-one (`immediately`) row fail composition. These test switches are not security boundaries.
+Set `__unstable_enable_client_isolation` on a Client package’s Loader entry, or use the [development overlay](../../../docs/development.zh.md). `script` executes the package in its own Script Realm, `style` scopes its compiled styles to the content it supplies, and `scriptandstyle` requests both. Omission or `null` selects neither. Unsupported values and script isolation on a stage-one (`immediately`) row fail composition. These test switches are not security boundaries.
 
 The browser chooses a package's Script Realm from the row it uses to load that package's scripts for the first time. The entry and its lazy chunks use that choice.
 
