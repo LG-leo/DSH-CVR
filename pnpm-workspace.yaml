@@ -8,6 +8,7 @@ packages:
   - native/system/packages/*
   # Product assemblies over the package tier; apps/cli owns the `dsh` bin.
   - apps/*
+  - website
   - extensions/deepseek-flow
   - scripts/review-workbench
   # Deploy root of the single-exe build: a pure dependency manifest whose

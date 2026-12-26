@@ -5,6 +5,7 @@
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
     "noEmit": true,
+    "allowJs": true,
     "rewriteRelativeImportExtensions": false
   },
   "include": [
@@ -34,7 +35,13 @@
     "packages/experimental/claude-code-mods/examples/*/index.ts",
     "packages/experimental/inspector/scripts/**/*.ts",
     "packages/llm/llm-pi-ai/scripts/**/*.ts",
-    "scripts/**/*.ts"
+    "scripts/**/*.ts",
+    "snapshots/session/cua-native/fixture-host.mjs",
+    "snapshots/session/cua-run-code/native-channel.mjs",
+    "snapshots/session/session-query-spill/resolve-spill-command.mjs",
+    "packages/experimental/speech-to-text-sensevoice/tests/worker.fixture.mjs",
+    "website/build.ts",
+    "website/docs.ts"
   ],
   // Under apps/web/tests, packages/client, and benchmarks, a test file names the face
   // it covers: `*.client.*` belongs to the Client face (`apps/web/tsconfig.json` or
