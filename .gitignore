@@ -69,3 +69,4 @@ native/system/test/bin/
 # Fetched via .github/workflows/fetch-mihomo-kernels.yml instead of committing large binaries.
 /clash-verge-内核- Linux/
 /clash-verge-内核- Windows/
+apply-dsh-cvr-fixes.sh
