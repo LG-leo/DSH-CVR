@@ -71,8 +71,8 @@ export interface ProxyPolicy {
   readonly httpsProxy?: string
   /** The bypass list, already merged with {@link LOOPBACK_NO_PROXY}. Empty when nothing is bypassed. */
   readonly noProxy: string
-  /** Which layer supplied the winning proxy URL; `env` when either field came from the environment. */
-  readonly source: 'env' | 'none'
+  /** Which layer supplied the winning proxy URL; `managed` enforces runtime routing over inherited env vars. */
+  readonly source: 'env' | 'managed' | 'none'
 }
 
 /** A policy that proxies nothing. Callers that have not installed a policy resolve URLs against this. */
@@ -340,4 +340,46 @@ export function proxyForUrl(policy: ProxyPolicy, url: URL): string | undefined {
   if (proxy === undefined) return undefined
   if (isLoopbackHost(url.hostname)) return undefined
   return bypassesProxy(policy.noProxy, url) ? undefined : proxy
+}
+
+/**
+ * Convert an active proxy policy into Chromium command-line flags so embedded browsers and
+ * subprocess browser engines route through the same controlled proxy while bypassing loopback.
+ * @param policy - the active policy.
+ * @returns Chromium CLI flags, or an empty array when direct.
+ */
+export function resolveChromiumProxyArgs(policy: ProxyPolicy): readonly string[] {
+  const proxy = policy.httpsProxy ?? policy.httpProxy
+  if (policy.source === 'none' || proxy === undefined) return []
+  const bypassEntries = withLoopback(policy.noProxy)
+    .split(/[,\s]+/)
+    .map(entry => entry.trim())
+    .filter(entry => entry !== '' && entry !== '[::1]')
+  const bypass = ['<-loopback>', ...bypassEntries].join(';')
+  return [`--proxy-server=${proxy}`, `--proxy-bypass-list=${bypass}`]
+}
+
+/**
+ * Convert an active proxy policy into Electron `session.setProxy` configuration options.
+ * @param policy - the active policy.
+ * @returns Electron proxy mode/rules/bypass object.
+ */
+export function resolveElectronProxyConfig(policy: ProxyPolicy): {
+  readonly mode: 'direct' | 'fixed_servers'
+  readonly proxyRules?: string
+  readonly proxyBypassRules?: string
+} {
+  const proxy = policy.httpsProxy ?? policy.httpProxy
+  if (policy.source === 'none' || proxy === undefined) {
+    return { mode: 'direct' }
+  }
+  const bypassEntries = withLoopback(policy.noProxy)
+    .split(/[,\s]+/)
+    .map(entry => entry.trim())
+    .filter(entry => entry !== '' && entry !== '[::1]')
+  return {
+    mode: 'fixed_servers',
+    proxyRules: proxy,
+    proxyBypassRules: ['<local>', '<-loopback>', ...bypassEntries].join(','),
+  }
 }

@@ -58,6 +58,12 @@
     },
     {
       "path": "../../packages/util/values"
+    },
+    {
+      "path": "../../packages/util/cvr-proxy"
+    },
+    {
+      "path": "../../packages/client/ui-settings-cvr-proxy"
     }
   ],
   "exclude": [

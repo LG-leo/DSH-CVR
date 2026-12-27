@@ -8,9 +8,18 @@
 export {
   clearedProxyEnv,
   createRouteDispatcher,
+  getActiveProxyPolicy,
   installProxyFromEnvironment,
+  installProxyPolicy,
   proxyEnvironmentForChild,
   proxyRouteFor,
   type DispatcherOptions,
   type ProxyRoute,
 } from './install.ts'
+export {
+  DIRECT_POLICY,
+  LOOPBACK_NO_PROXY,
+  resolveChromiumProxyArgs,
+  resolveElectronProxyConfig,
+  type ProxyPolicy,
+} from './policy.ts'

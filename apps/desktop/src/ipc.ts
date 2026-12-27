@@ -1,4 +1,5 @@
 import type { DesktopFileActions } from '@deepseek-ai/dsh-client-ui-file-actions/types'
+import type { DesktopCvrProxyBridge } from '@deepseek-ai/dsh-client-ui-settings-cvr-proxy/types'
 /** Typed preload operations exposed only by the Electron shell. */
 
 export type { DesktopChannelState, DesktopChannelChangeResult } from '@deepseek-ai/dsh-client-ui-settings-general/types'
@@ -52,6 +53,13 @@ export const DESKTOP_IPC = {
   sharedTexture: 'dsh-desktop:shared-texture',
   sharedTextureImported: 'dsh-desktop:shared-texture-imported',
   sharedTextureReleased: 'dsh-desktop:shared-texture-released',
+  cvrProxyStatus: 'dsh-desktop:cvr-proxy-status',
+  cvrProxyApply: 'dsh-desktop:cvr-proxy-apply',
+  cvrProxyStart: 'dsh-desktop:cvr-proxy-start',
+  cvrProxyStop: 'dsh-desktop:cvr-proxy-stop',
+  cvrProxyProxies: 'dsh-desktop:cvr-proxy-proxies',
+  cvrProxySelect: 'dsh-desktop:cvr-proxy-select',
+  cvrProxyDelay: 'dsh-desktop:cvr-proxy-delay',
 } as const
 
 /** Desktop release update state rendered by desktop-owned UI. */
@@ -120,6 +128,7 @@ export interface DshDesktopProductApi {
     open(): Promise<void>
     subscribe(listener: (state: DesktopUpdatePresentation) => void): () => void
   }
+  readonly cvrProxy: DesktopCvrProxyBridge
 }
 
 /** Scheme of Desktop-owned application documents. */

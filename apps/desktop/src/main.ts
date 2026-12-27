@@ -1,6 +1,7 @@
 /** Electron shell: desktop project ownership, custom protocol, windows, and lifecycle. */
 
 import { installFileActions } from './file-actions.ts'
+import { installDesktopCvrProxyBridge } from './cvr-proxy-bridge.ts'
 import { configurationFailure, channelSaveFailure, configurationMessage } from './update-configuration.ts'
 import type { DesktopChannelState, DesktopChannelChangeResult } from '@deepseek-ai/dsh-client-ui-settings-general/types'
 import { DesktopUpdateSettings, type DesktopUpdateConfigVersion } from './update-settings.ts'
@@ -1058,6 +1059,13 @@ async function main(): Promise<void> {
     assertProductSender(event)
     return (await readWelcomeState()).hasApiKey
   })
+  const cvrProxy = installDesktopCvrProxyBridge({
+    ipcMain,
+    targetSession: session.defaultSession,
+    dataDir: app.getPath('userData'),
+    resourcesPath: app.isPackaged ? process.resourcesPath : undefined,
+    assertSender: assertProductSender,
+  })
   const fromProductDocument = (event: IpcMainEvent): boolean => {
     const window = mainWindow
     return window !== undefined && !window.isDestroyed() && event.sender === window.webContents
@@ -1759,6 +1767,7 @@ async function main(): Promise<void> {
         throw error
       }),
       platformView.dispose(),
+      cvrProxy.dispose(),
       disposeFileDrag(),
     ].map(cleanup => cleanup.catch((error: unknown) => { console.error(error) })))
       .then(() => { app.quit() })
