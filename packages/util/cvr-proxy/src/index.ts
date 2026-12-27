@@ -14,6 +14,10 @@ import type {} from '@deepseek-ai/dsh-host-webserver'
 import type {} from '@deepseek-ai/dsh-settings'
 import { defaultDshHome } from '@deepseek-ai/dsh-home-paths'
 import z from '@deepseek-ai/schemastery'
+import {
+  readPersistedCvrProxyConfig,
+  savePersistedCvrProxyConfig,
+} from './config-store.ts'
 import { CvrProxyService } from './service.ts'
 import {
   CVR_PROXY_SETTINGS_NAMESPACE,
@@ -26,10 +30,17 @@ import {
 } from './types.ts'
 
 export { buildIsolatedMihomoConfig, stripLockedProfileSections } from './config-generator.ts'
+export {
+  CVR_PROXY_CONFIG_FILENAME,
+  cvrProxyConfigFilePath,
+  mergeCvrProxyConfig,
+  readPersistedCvrProxyConfig,
+  savePersistedCvrProxyConfig,
+} from './config-store.ts'
 export { CvrEgressGateway } from './gateway.ts'
 export { CvrKernelManager, resolveKernelBinary, sanitizeProcessName, stageIsolatedBinary } from './kernel.ts'
 export { evaluateDestination, isLoopbackHostname, isSelfLoopTarget, matchesHostPattern } from './policy-rules.ts'
-export { CvrProxyService, mergeCvrProxyConfig } from './service.ts'
+export { CvrProxyService } from './service.ts'
 export type * from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -86,7 +97,7 @@ async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknow
   return parsed as Record<string, unknown>
 }
 
-function handleApiRequest(service: CvrProxyService) {
+function handleApiRequest(service: CvrProxyService, dataDir: string) {
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1')
     const sub = url.pathname.replace(/^\/api\/cvr-proxy\/?/, '')
@@ -103,6 +114,7 @@ function handleApiRequest(service: CvrProxyService) {
       if (req.method === 'POST' && sub === 'apply') {
         const body = await readJsonBody(req)
         const status = await service.applyConfig(body as CvrProxyConfigPatch)
+        await savePersistedCvrProxyConfig(dataDir, status.config)
         sendJson(res, 200, status)
         return
       }
@@ -157,15 +169,17 @@ export function apply(ctx: Context, config: CvrProxyConfigPatch = {}): void {
   const resourcesPath = 'resourcesPath' in process && typeof process.resourcesPath === 'string'
     ? process.resourcesPath
     : undefined
-  const service = new CvrProxyService(config, {
+  const persisted = readPersistedCvrProxyConfig(dataDir)
+  const initialConfig: CvrProxyConfigPatch = { ...config, ...persisted }
+  const service = new CvrProxyService(initialConfig, {
     dataDir,
     devRepoRoot: process.cwd(),
     resourcesPath,
   })
   ctx.provide('cvrProxy', service)
 
-  if (config.mode !== undefined && config.mode !== 'off') {
-    void service.applyConfig(config).catch(() => {
+  if (initialConfig.mode !== undefined && initialConfig.mode !== 'off') {
+    void service.applyConfig(initialConfig).catch(() => {
       // Errors are recorded on service.getStatus().kernelError without blocking Host boot.
     })
   }
@@ -183,7 +197,7 @@ export function apply(ctx: Context, config: CvrProxyConfigPatch = {}): void {
       kind: 'prefix',
       path: '/api/cvr-proxy',
       auth: 'required',
-      handler: handleApiRequest(service),
+      handler: handleApiRequest(service, dataDir),
     }), 'dsh-cvr-proxy: http api')
   })
 }

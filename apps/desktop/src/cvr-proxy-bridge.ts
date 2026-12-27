@@ -10,7 +10,13 @@
 
 import { join } from 'node:path'
 import type { IpcMain, IpcMainInvokeEvent, Session } from 'electron'
-import { CvrProxyService, type CvrProxyConfigPatch, type CvrProxyStatus } from '@deepseek-ai/dsh-cvr-proxy'
+import {
+  CvrProxyService,
+  readPersistedCvrProxyConfig,
+  savePersistedCvrProxyConfig,
+  type CvrProxyConfigPatch,
+  type CvrProxyStatus,
+} from '@deepseek-ai/dsh-cvr-proxy'
 import { DESKTOP_IPC } from './ipc.ts'
 
 /** Handle returned by {@link installDesktopCvrProxyBridge}. */
@@ -44,14 +50,25 @@ export function installDesktopCvrProxyBridge(options: {
   readonly resourcesPath?: string
   readonly assertSender: (event: IpcMainInvokeEvent) => void
 }): DesktopCvrProxyHandle {
-  const service = new CvrProxyService({}, {
-    dataDir: join(options.dataDir, 'cvr-proxy'),
+  const cvrDataDir = join(options.dataDir, 'cvr-proxy')
+  const persisted = readPersistedCvrProxyConfig(cvrDataDir)
+  const service = new CvrProxyService(persisted, {
+    dataDir: cvrDataDir,
     resourcesPath: options.resourcesPath,
   })
 
   const syncAndReturn = async (status: CvrProxyStatus): Promise<CvrProxyStatus> => {
     await applyElectronProxy(options.targetSession, service)
     return status
+  }
+
+  let startupPromise: Promise<void> | undefined
+  if (persisted.mode !== undefined && persisted.mode !== 'off') {
+    startupPromise = service.applyConfig(persisted)
+      .then(async () => { await applyElectronProxy(options.targetSession, service) })
+      .catch((error: unknown) => {
+        console.warn('dsh desktop: failed to restore cvr-proxy routing:', error instanceof Error ? error.message : String(error))
+      })
   }
 
   options.ipcMain.handle(DESKTOP_IPC.cvrProxyStatus, (event) => {
@@ -64,6 +81,7 @@ export function installDesktopCvrProxyBridge(options: {
       throw new Error('dsh desktop: invalid cvr-proxy config patch')
     }
     const status = await service.applyConfig(patch as CvrProxyConfigPatch)
+    await savePersistedCvrProxyConfig(cvrDataDir, status.config)
     return await syncAndReturn(status)
   })
   options.ipcMain.handle(DESKTOP_IPC.cvrProxyStart, async (event) => {
@@ -98,6 +116,7 @@ export function installDesktopCvrProxyBridge(options: {
   return {
     service,
     async dispose() {
+      await startupPromise
       await options.targetSession.setProxy({ mode: 'direct' }).catch(() => {
         // Session may already be tearing down during quit.
       })

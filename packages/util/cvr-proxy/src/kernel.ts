@@ -190,9 +190,12 @@ export class CvrKernelManager {
   private controllerUrl: string | undefined
   private configPath: string | undefined
   private readonly logBuffer: string[] = []
+  private readonly options: KernelPathsOptions
   private stopping = false
 
-  constructor(private readonly options: KernelPathsOptions) {}
+  constructor(options: KernelPathsOptions) {
+    this.options = options
+  }
 
   get currentState(): CvrKernelState {
     return this.state
@@ -245,80 +248,86 @@ export class CvrKernelManager {
     this.lastError = undefined
     this.version = undefined
 
-    const resolution = this.resolveBinary(config)
-    let stagedPath: string
+    let spawned: ChildProcess | undefined
     try {
-      stagedPath = await stageIsolatedBinary(resolution)
+      const resolution = this.resolveBinary(config)
+      const stagedPath = await stageIsolatedBinary(resolution)
+
+      const runtimeDir = join(this.options.dataDir, 'runtime')
+      await mkdir(runtimeDir, { recursive: true })
+      const secret = randomBytes(24).toString('base64url')
+      const configPath = join(runtimeDir, 'config.yaml')
+
+      let profileYaml: string | undefined
+      if (config.profilePath.trim() !== '') {
+        const profileFullPath = resolve(config.profilePath.trim())
+        profileYaml = await readFile(profileFullPath, 'utf8')
+      }
+
+      const yamlText = buildIsolatedMihomoConfig({
+        mixedPort: config.cvrMixedPort,
+        controllerPort: config.cvrControllerPort,
+        secret,
+        profileYaml,
+      })
+      await writeFile(configPath, yamlText, { encoding: 'utf8', mode: 0o600 })
+
+      this.secret = secret
+      this.configPath = configPath
+      this.controllerUrl = `http://127.0.0.1:${String(config.cvrControllerPort)}`
+      this.stopping = false
+
+      const child = spawn(stagedPath, ['-d', runtimeDir, '-f', configPath], {
+        cwd: runtimeDir,
+        windowsHide: true,
+        shell: false,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      spawned = child
+      this.child = child
+      this.pushLog(`Starting isolated sidecar ${resolution.processName} (pid ${String(child.pid ?? '?')})`)
+
+      child.stdout?.on('data', (chunk: Buffer) => {
+        for (const line of chunk.toString('utf8').split(/\r?\n/)) this.pushLog(line)
+      })
+      child.stderr?.on('data', (chunk: Buffer) => {
+        for (const line of chunk.toString('utf8').split(/\r?\n/)) this.pushLog(line)
+      })
+      child.once('error', (error) => {
+        if (this.child === child) this.child = undefined
+        this.lastError = error.message
+        this.state = 'error'
+        this.pushLog(`sidecar error: ${error.message}`)
+      })
+      child.once('exit', (code, signal) => {
+        if (this.child === child) this.child = undefined
+        if (!this.stopping) {
+          this.state = code === 0 ? 'stopped' : 'error'
+          this.lastError = code === 0 ? undefined : `sidecar exited (code=${String(code)}, signal=${String(signal)})`
+        } else {
+          this.state = 'stopped'
+        }
+        this.pushLog(`sidecar exited (code=${String(code)}, signal=${String(signal)})`)
+      })
+
+      const ready = await this.waitForController(10_000)
+      if (!ready) {
+        const reason = this.lastError ?? `controller did not respond on 127.0.0.1:${String(config.cvrControllerPort)}`
+        throw new Error(`cvr-proxy: ${reason}`)
+      }
+      this.state = 'running'
     } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (spawned !== undefined) {
+        await this.stop()
+      }
       this.state = 'error'
-      this.lastError = error instanceof Error ? error.message : String(error)
+      this.lastError = message
+      this.controllerUrl = undefined
+      this.secret = undefined
+      this.version = undefined
       throw error
     }
-
-    const runtimeDir = join(this.options.dataDir, 'runtime')
-    await mkdir(runtimeDir, { recursive: true })
-    const secret = randomBytes(24).toString('base64url')
-    const configPath = join(runtimeDir, 'config.yaml')
-
-    let profileYaml: string | undefined
-    if (config.profilePath.trim() !== '') {
-      const profileFullPath = resolve(config.profilePath.trim())
-      profileYaml = await readFile(profileFullPath, 'utf8')
-    }
-
-    const yamlText = buildIsolatedMihomoConfig({
-      mixedPort: config.cvrMixedPort,
-      controllerPort: config.cvrControllerPort,
-      secret,
-      profileYaml,
-    })
-    await writeFile(configPath, yamlText, { encoding: 'utf8', mode: 0o600 })
-
-    this.secret = secret
-    this.configPath = configPath
-    this.controllerUrl = `http://127.0.0.1:${String(config.cvrControllerPort)}`
-    this.stopping = false
-
-    const child = spawn(stagedPath, ['-d', runtimeDir, '-f', configPath], {
-      cwd: runtimeDir,
-      windowsHide: true,
-      shell: false,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-    this.child = child
-    this.pushLog(`Starting isolated sidecar ${resolution.processName} (pid ${String(child.pid ?? '?')})`)
-
-    child.stdout?.on('data', (chunk: Buffer) => {
-      for (const line of chunk.toString('utf8').split(/\r?\n/)) this.pushLog(line)
-    })
-    child.stderr?.on('data', (chunk: Buffer) => {
-      for (const line of chunk.toString('utf8').split(/\r?\n/)) this.pushLog(line)
-    })
-    child.once('error', (error) => {
-      this.lastError = error.message
-      this.state = 'error'
-      this.pushLog(`sidecar error: ${error.message}`)
-    })
-    child.once('exit', (code, signal) => {
-      if (this.child === child) this.child = undefined
-      if (!this.stopping) {
-        this.state = code === 0 ? 'stopped' : 'error'
-        this.lastError = code === 0 ? undefined : `sidecar exited (code=${String(code)}, signal=${String(signal)})`
-      } else {
-        this.state = 'stopped'
-      }
-      this.pushLog(`sidecar exited (code=${String(code)}, signal=${String(signal)})`)
-    })
-
-    const ready = await this.waitForController(10_000)
-    if (!ready) {
-      const reason = this.lastError ?? `controller did not respond on 127.0.0.1:${String(config.cvrControllerPort)}`
-      await this.stop()
-      this.state = 'error'
-      this.lastError = reason
-      throw new Error(`cvr-proxy: ${reason}`)
-    }
-    this.state = 'running'
   }
 
   private async waitForController(timeoutMs: number): Promise<boolean> {
@@ -337,30 +346,64 @@ export class CvrKernelManager {
     return false
   }
 
-  /** Gracefully stop the sidecar and wait for exit, escalating to SIGKILL after 4s. */
-  async stop(): Promise<void> {
+  /** Gracefully stop the sidecar and wait for exit, escalating to SIGKILL after `graceMs`. */
+  async stop(graceMs = 4_000): Promise<void> {
     const child = this.child
     this.stopping = true
     if (child === undefined) {
       this.state = 'stopped'
       this.controllerUrl = undefined
       this.secret = undefined
+      this.version = undefined
       return
     }
     await new Promise<void>((resolve) => {
-      const timer = setTimeout(() => {
-        if (!child.killed) child.kill('SIGKILL')
-      }, 4_000)
-      child.once('exit', () => {
-        clearTimeout(timer)
+      let settled = false
+      let exited = child.exitCode !== null || child.signalCode !== null
+      let forceTimer: NodeJS.Timeout | undefined
+
+      const finish = (): void => {
+        if (settled) return
+        settled = true
+        clearTimeout(graceTimer)
+        if (forceTimer !== undefined) clearTimeout(forceTimer)
+        child.off('exit', onExit)
         resolve()
-      })
-      if (child.exitCode !== null) {
-        clearTimeout(timer)
-        resolve()
+      }
+
+      const onExit = (): void => {
+        exited = true
+        finish()
+      }
+
+      const sendSignal = (signal: NodeJS.Signals): void => {
+        try {
+          child.kill(signal)
+        } catch (error) {
+          // Process may have exited between our state check and kill().
+          if ((error as NodeJS.ErrnoException).code === 'ESRCH') {
+            exited = true
+            finish()
+          }
+        }
+      }
+
+      const graceTimer = setTimeout(() => {
+        if (!exited) {
+          this.pushLog('sidecar ignored SIGTERM; escalating to SIGKILL')
+          sendSignal('SIGKILL')
+          forceTimer = setTimeout(finish, 1_000)
+        } else {
+          finish()
+        }
+      }, graceMs)
+
+      child.once('exit', onExit)
+      if (exited) {
+        finish()
         return
       }
-      child.kill('SIGTERM')
+      sendSignal('SIGTERM')
     })
     if (this.child === child) this.child = undefined
     this.state = 'stopped'

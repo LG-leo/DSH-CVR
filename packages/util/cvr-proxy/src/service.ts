@@ -15,7 +15,15 @@ import {
   type ProxyPolicy,
 } from '@deepseek-ai/dsh-http-proxy'
 import { CvrEgressGateway } from './gateway.ts'
-import { CvrKernelManager, sanitizeProcessName, type KernelPathsOptions } from './kernel.ts'
+import { mergeCvrProxyConfig } from './config-store.ts'
+export {
+  CVR_PROXY_CONFIG_FILENAME,
+  cvrProxyConfigFilePath,
+  mergeCvrProxyConfig,
+  readPersistedCvrProxyConfig,
+  savePersistedCvrProxyConfig,
+} from './config-store.ts'
+import { CvrKernelManager, type KernelPathsOptions } from './kernel.ts'
 import {
   DEFAULT_CVR_PROXY_CONFIG,
   type CvrDelayResult,
@@ -24,37 +32,6 @@ import {
   type CvrProxyGroup,
   type CvrProxyStatus,
 } from './types.ts'
-
-/** Sanitize and merge a partial config update over the current config. */
-export function mergeCvrProxyConfig(base: CvrProxyConfig, patch: CvrProxyConfigPatch): CvrProxyConfig {
-  const mode = patch.mode === 'off' || patch.mode === 'gateway-direct' || patch.mode === 'cvr-sidecar' || patch.mode === 'external-proxy'
-    ? patch.mode
-    : base.mode
-  const clampPort = (value: number | undefined, fallback: number, allowZero = false): number => {
-    if (value === undefined || !Number.isInteger(value)) return fallback
-    if (allowZero && value === 0) return 0
-    return value >= 1 && value <= 65535 ? value : fallback
-  }
-  const cleanList = (value: readonly string[] | undefined, fallback: readonly string[]): readonly string[] => {
-    if (!Array.isArray(value)) return fallback
-    return value.map(item => String(item).trim()).filter(item => item !== '')
-  }
-  return {
-    mode,
-    gatewayPort: clampPort(patch.gatewayPort, base.gatewayPort, true),
-    cvrMixedPort: clampPort(patch.cvrMixedPort, base.cvrMixedPort),
-    cvrControllerPort: clampPort(patch.cvrControllerPort, base.cvrControllerPort),
-    externalProxyUrl: typeof patch.externalProxyUrl === 'string' ? patch.externalProxyUrl.trim() : base.externalProxyUrl,
-    kernelPath: typeof patch.kernelPath === 'string' ? patch.kernelPath.trim() : base.kernelPath,
-    profilePath: typeof patch.profilePath === 'string' ? patch.profilePath.trim() : base.profilePath,
-    failClosed: typeof patch.failClosed === 'boolean' ? patch.failClosed : base.failClosed,
-    enforceSubprocessProxy: typeof patch.enforceSubprocessProxy === 'boolean' ? patch.enforceSubprocessProxy : base.enforceSubprocessProxy,
-    allowedHosts: cleanList(patch.allowedHosts, base.allowedHosts),
-    blockedHosts: cleanList(patch.blockedHosts, base.blockedHosts),
-    requestTagHeader: typeof patch.requestTagHeader === 'string' ? patch.requestTagHeader.trim() : base.requestTagHeader,
-    processName: typeof patch.processName === 'string' ? sanitizeProcessName(patch.processName) : base.processName,
-  }
-}
 
 /** Coordinates the DSH-CVR loopback gateway, isolated sidecar, and global proxy installation. */
 export class CvrProxyService {

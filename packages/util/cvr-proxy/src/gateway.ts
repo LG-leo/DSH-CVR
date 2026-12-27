@@ -12,7 +12,9 @@
  */
 
 import http from 'node:http'
+import https from 'node:https'
 import net from 'node:net'
+import tls from 'node:tls'
 import type { Duplex } from 'node:stream'
 import { evaluateDestination, isSelfLoopTarget } from './policy-rules.ts'
 import type { CvrTrafficStats } from './types.ts'
@@ -80,6 +82,22 @@ function parseHeaderSafe(name: string): string | undefined {
   const trimmed = name.trim()
   if (trimmed === '') return undefined
   return /^[A-Za-z0-9-]+$/.test(trimmed) ? trimmed : undefined
+}
+
+function safeDecodeComponent(value: string): string {
+  try {
+    return decodeURIComponent(value)
+  } catch (_error) {
+    // Fall back to the literal component when percent-encoding is malformed.
+    return value
+  }
+}
+
+function buildProxyAuthHeader(url: URL): string | undefined {
+  if (url.username === '' && url.password === '') return undefined
+  const username = safeDecodeComponent(url.username)
+  const password = safeDecodeComponent(url.password)
+  return `Basic ${Buffer.from(`${username}:${password}`, 'utf8').toString('base64')}`
 }
 
 /** Single-port loopback HTTP/CONNECT proxy gateway controlled by DSH-CVR. */
@@ -193,6 +211,7 @@ export class CvrEgressGateway {
     if (server === undefined) return
     await new Promise<void>((resolve) => {
       server.close(() => { resolve() })
+      server.closeAllConnections?.()
     })
   }
 
@@ -267,22 +286,38 @@ export class CvrEgressGateway {
       outgoingHeaders[tagHeader] = upstream.kind === 'proxy' ? this.routing.upstreamKind : 'direct'
     }
 
-    let requestOptions: http.RequestOptions
+    let requestOptions: http.RequestOptions | https.RequestOptions
+    let useTls = false
     if (upstream.kind === 'proxy') {
-      this.proxiedRequests += 1
-      this.lastUpstream = `${upstream.url.hostname}:${upstream.url.port || (upstream.url.protocol === 'https:' ? '443' : '80')}`
+      useTls = upstream.url.protocol === 'https:'
+      const proxyHost = upstream.url.hostname
       const proxyPort = upstream.url.port !== ''
         ? Number.parseInt(upstream.url.port, 10)
-        : upstream.url.protocol === 'https:' ? 443 : 80
+        : useTls ? 443 : 80
+      this.proxiedRequests += 1
+      this.lastUpstream = `${proxyHost}:${String(proxyPort)}`
+      const authHeader = buildProxyAuthHeader(upstream.url)
+      if (authHeader !== undefined) {
+        outgoingHeaders['proxy-authorization'] = authHeader
+      }
       outgoingHeaders.host = targetUrl.host
       requestOptions = {
-        hostname: upstream.url.hostname,
+        hostname: proxyHost,
         port: proxyPort,
         method: req.method,
         path: targetUrl.href,
         headers: outgoingHeaders,
+        ...(useTls
+          ? {
+              // Node derives TLS host verification from the Host header (the destination origin)
+              // unless pinned to the upstream proxy's own hostname/IP here.
+              servername: net.isIP(proxyHost) ? undefined : proxyHost,
+              checkServerIdentity: (_host: string, cert: tls.PeerCertificate) => tls.checkServerIdentity(proxyHost, cert),
+            }
+          : {}),
       }
     } else {
+      useTls = targetUrl.protocol === 'https:'
       this.directRequests += 1
       this.lastUpstream = 'direct'
       outgoingHeaders.host = targetUrl.host
@@ -295,7 +330,7 @@ export class CvrEgressGateway {
       }
     }
 
-    const proxyReq = http.request(requestOptions, (proxyRes) => {
+    const proxyReq = (useTls ? https.request : http.request)(requestOptions, (proxyRes) => {
       res.writeHead(proxyRes.statusCode ?? 502, proxyRes.headers)
       proxyRes.pipe(res)
     })
@@ -355,11 +390,13 @@ export class CvrEgressGateway {
     if (upstream.kind === 'direct') {
       this.directRequests += 1
       this.lastUpstream = 'direct'
+      let tunnelEstablished = false
       const upstreamSocket = net.connect(target.port, target.host, () => {
         if (clientSocket.destroyed) {
           upstreamSocket.destroy()
           return
         }
+        tunnelEstablished = true
         clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
         if (head.length > 0) upstreamSocket.write(head)
         upstreamSocket.pipe(clientSocket)
@@ -369,29 +406,44 @@ export class CvrEgressGateway {
         this.failedRequests += 1
         this.lastError = error.message
         release()
-        sendConnectStatus(clientSocket, 502, 'Bad Gateway', error.message)
+        if (!tunnelEstablished) {
+          sendConnectStatus(clientSocket, 502, 'Bad Gateway', error.message)
+        } else {
+          clientSocket.destroy()
+        }
       })
       clientSocket.on('close', () => { upstreamSocket.destroy() })
       return
     }
 
     this.proxiedRequests += 1
+    const useTls = upstream.url.protocol === 'https:'
     const proxyPort = upstream.url.port !== ''
       ? Number.parseInt(upstream.url.port, 10)
-      : upstream.url.protocol === 'https:' ? 443 : 80
+      : useTls ? 443 : 80
     this.lastUpstream = `${upstream.url.hostname}:${String(proxyPort)}`
+    const authHeader = buildProxyAuthHeader(upstream.url)
 
-    const proxySocket = net.connect(proxyPort, upstream.url.hostname, () => {
+    const onConnected = (): void => {
       const targetAuthority = target.host.includes(':') ? `[${target.host}]:${String(target.port)}` : `${target.host}:${String(target.port)}`
       const connectHeaders = [
         `CONNECT ${targetAuthority} HTTP/1.1`,
         `Host: ${targetAuthority}`,
+        ...(authHeader !== undefined ? [`Proxy-Authorization: ${authHeader}`] : []),
         'Connection: keep-alive',
         '',
         '',
       ]
       proxySocket.write(connectHeaders.join('\r\n'))
-    })
+    }
+
+    const proxySocket: Duplex = useTls
+      ? tls.connect({
+          host: upstream.url.hostname,
+          port: proxyPort,
+          servername: net.isIP(upstream.url.hostname) ? undefined : upstream.url.hostname,
+        }, onConnected)
+      : net.connect(proxyPort, upstream.url.hostname, onConnected)
 
     let handshakeDone = false
     let buffered = Buffer.alloc(0)
@@ -401,6 +453,7 @@ export class CvrEgressGateway {
       const headerEnd = buffered.indexOf('\r\n\r\n')
       if (headerEnd === -1) {
         if (buffered.length > 16_384) {
+          handshakeDone = true
           this.failedRequests += 1
           this.lastError = 'upstream CONNECT response header too large'
           proxySocket.destroy()
@@ -435,11 +488,24 @@ export class CvrEgressGateway {
     }
 
     proxySocket.on('data', onProxyData)
+    proxySocket.once('close', () => {
+      if (handshakeDone) return
+      handshakeDone = true
+      this.failedRequests += 1
+      this.lastError = 'upstream closed before CONNECT response'
+      release()
+      sendConnectStatus(clientSocket, 502, 'Bad Gateway', 'Upstream closed before CONNECT response')
+    })
     proxySocket.on('error', (error) => {
       this.failedRequests += 1
       this.lastError = error.message
       release()
-      sendConnectStatus(clientSocket, 502, 'Bad Gateway', error.message)
+      if (!handshakeDone) {
+        handshakeDone = true
+        sendConnectStatus(clientSocket, 502, 'Bad Gateway', error.message)
+      } else {
+        clientSocket.destroy()
+      }
     })
     clientSocket.on('close', () => { proxySocket.destroy() })
   }

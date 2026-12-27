@@ -1,13 +1,23 @@
 import assert from 'node:assert/strict'
+import { execFileSync, spawn } from 'node:child_process'
 import http from 'node:http'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import https from 'node:https'
+import net from 'node:net'
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { buildIsolatedMihomoConfig, stripLockedProfileSections } from '../src/config-generator.ts'
+import {
+  cvrProxyConfigFilePath,
+  mergeCvrProxyConfig,
+  readPersistedCvrProxyConfig,
+  savePersistedCvrProxyConfig,
+} from '../src/config-store.ts'
 import { CvrEgressGateway } from '../src/gateway.ts'
-import { resolveKernelBinary, sanitizeProcessName } from '../src/kernel.ts'
+import { CvrKernelManager, resolveKernelBinary, sanitizeProcessName } from '../src/kernel.ts'
 import { evaluateDestination, isLoopbackHostname, isSelfLoopTarget, matchesHostPattern } from '../src/policy-rules.ts'
+import { DEFAULT_CVR_PROXY_CONFIG } from '../src/types.ts'
 import { resolveChromiumProxyArgs, resolveElectronProxyConfig } from '../../http-proxy/src/policy.ts'
 
 test('sanitizeProcessName prevents colliding with Clash Verge Rev names', () => {
@@ -206,4 +216,288 @@ test('Chromium and Electron proxy helpers keep loopback bypassed', () => {
   assert.equal(electronCfg.mode, 'fixed_servers')
   assert.equal(electronCfg.proxyRules, 'http://127.0.0.1:17889')
   assert.match(electronCfg.proxyBypassRules ?? '', /<local>,<-loopback>/)
+})
+
+test('config-store persists and validates settings with owner-only permissions', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-cvr-config-test-'))
+  try {
+    assert.deepEqual(readPersistedCvrProxyConfig(dir), {})
+
+    const saved = mergeCvrProxyConfig(DEFAULT_CVR_PROXY_CONFIG, {
+      mode: 'external-proxy',
+      gatewayPort: 18001,
+      externalProxyUrl: 'https://alice:s3cr3t@127.0.0.1:8443',
+      allowedHosts: ['api.example.com', '  '],
+      blockedHosts: ['ads.example.com'],
+      processName: 'clash-verge',
+    })
+    await savePersistedCvrProxyConfig(dir, saved)
+
+    const loaded = readPersistedCvrProxyConfig(dir)
+    assert.equal(loaded.mode, 'external-proxy')
+    assert.equal(loaded.gatewayPort, 18001)
+    assert.equal(loaded.externalProxyUrl, 'https://alice:s3cr3t@127.0.0.1:8443')
+    assert.deepEqual(loaded.allowedHosts, ['api.example.com'])
+    assert.deepEqual(loaded.blockedHosts, ['ads.example.com'])
+    assert.equal(loaded.processName, 'dsh-cvr-mihomo')
+
+    if (process.platform !== 'win32') {
+      const info = await stat(cvrProxyConfigFilePath(dir))
+      assert.equal(info.mode & 0o777, 0o600)
+    }
+
+    await writeFile(cvrProxyConfigFilePath(dir), '{not-valid-json', 'utf8')
+    assert.deepEqual(readPersistedCvrProxyConfig(dir), {})
+
+    await writeFile(cvrProxyConfigFilePath(dir), JSON.stringify({
+      mode: 'invalid-mode',
+      gatewayPort: 99999,
+      cvrMixedPort: 0,
+      failClosed: false,
+    }), 'utf8')
+    assert.deepEqual(readPersistedCvrProxyConfig(dir), { failClosed: false })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('CvrKernelManager transitions to error instead of staying stuck in starting when profilePath is missing', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-cvr-start-err-test-'))
+  try {
+    const fakeBin = join(dir, process.platform === 'win32' ? 'fake-mihomo.exe' : 'fake-mihomo')
+    await writeFile(fakeBin, 'fake-binary', { mode: 0o755 })
+    const manager = new CvrKernelManager({ dataDir: dir })
+    const config = mergeCvrProxyConfig(DEFAULT_CVR_PROXY_CONFIG, {
+      kernelPath: fakeBin,
+      profilePath: join(dir, 'does-not-exist.yaml'),
+    })
+    await assert.rejects(() => manager.start(config))
+    assert.equal(manager.currentState, 'error')
+    assert.ok(manager.error !== undefined && manager.error.length > 0)
+    assert.equal(manager.apiUrl, undefined)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('CvrKernelManager.stop escalates to SIGKILL when a child ignores SIGTERM', { skip: process.platform === 'win32' }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-cvr-kill-test-'))
+  try {
+    const manager = new CvrKernelManager({ dataDir: dir })
+    const stubborn = spawn(process.execPath, [
+      '-e',
+      'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000); console.log("READY");',
+    ], { stdio: ['ignore', 'pipe', 'pipe'] })
+
+    await new Promise((resolve, reject) => {
+      stubborn.stdout.once('data', resolve)
+      stubborn.once('error', reject)
+    })
+
+    // Attach the real stubborn child to the manager internals to verify stop() escalation.
+    manager.child = stubborn
+    manager.state = 'running'
+
+    const startedAt = Date.now()
+    await manager.stop(150)
+    const elapsedMs = Date.now() - startedAt
+
+    assert.equal(manager.currentState, 'stopped')
+    assert.equal(manager.pid, undefined)
+    assert.ok(stubborn.exitCode !== null || stubborn.signalCode === 'SIGKILL')
+    assert.ok(elapsedMs < 2_000, `expected stop() to escalate promptly, took ${String(elapsedMs)}ms`)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('CvrEgressGateway forwards Proxy-Authorization and strips client proxy-authorization headers', async () => {
+  const seenAuth = []
+  const upstream = http.createServer((req, res) => {
+    seenAuth.push(req.headers['proxy-authorization'] ?? null)
+    res.writeHead(200, { 'Content-Type': 'text/plain' })
+    res.end('ok')
+  })
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve))
+  const upstreamPort = upstream.address().port
+
+  const gateway = new CvrEgressGateway()
+  try {
+    const gatewayUrl = await gateway.start(0)
+    const gwPort = Number(new URL(gatewayUrl).port)
+
+    const doRequest = () => new Promise((resolve, reject) => {
+      const req = http.request({
+        hostname: '127.0.0.1',
+        port: gwPort,
+        method: 'GET',
+        path: 'http://example.com/auth-check',
+        headers: { 'Proxy-Authorization': 'Basic Y2xpZW50OmxlYWs=' },
+      }, (res) => {
+        res.resume()
+        res.on('end', () => resolve(res.statusCode))
+      })
+      req.on('error', reject)
+      req.end()
+    })
+
+    // 1. Upstream with credentials sends its own Basic auth, replacing any client header.
+    gateway.updateRouting({
+      upstreamKind: 'external-proxy',
+      upstreamUrl: `http://alice:p%40ss@127.0.0.1:${String(upstreamPort)}`,
+      failClosed: true,
+      allowedHosts: [],
+      blockedHosts: [],
+      requestTagHeader: '',
+      reservedPorts: new Set([gwPort]),
+    })
+    assert.equal(await doRequest(), 200)
+    assert.equal(seenAuth[0], `Basic ${Buffer.from('alice:p@ss').toString('base64')}`)
+
+    // 2. Upstream without credentials strips client Proxy-Authorization.
+    gateway.updateRouting({
+      upstreamKind: 'external-proxy',
+      upstreamUrl: `http://127.0.0.1:${String(upstreamPort)}`,
+      failClosed: true,
+      allowedHosts: [],
+      blockedHosts: [],
+      requestTagHeader: '',
+      reservedPorts: new Set([gwPort]),
+    })
+    assert.equal(await doRequest(), 200)
+    assert.equal(seenAuth[1], null)
+  } finally {
+    await gateway.stop()
+    await new Promise(resolve => upstream.close(resolve))
+  }
+})
+
+test('CvrEgressGateway connects to HTTPS upstream proxy with TLS and Proxy-Authorization for HTTP and CONNECT', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-cvr-tls-proxy-test-'))
+  try {
+    const keyPath = join(dir, 'server.key')
+    const certPath = join(dir, 'server.crt')
+    execFileSync('openssl', [
+      'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
+      '-keyout', keyPath, '-out', certPath, '-days', '1',
+      '-subj', '/CN=localhost',
+      '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1',
+      '-addext', 'basicConstraints=CA:TRUE',
+    ], { stdio: 'ignore' })
+
+    const script = `
+import assert from 'node:assert/strict'
+import http from 'node:http'
+import https from 'node:https'
+import net from 'node:net'
+import { readFileSync } from 'node:fs'
+import { CvrEgressGateway } from ${JSON.stringify(new URL('../src/gateway.ts', import.meta.url).href)}
+
+const key = readFileSync(${JSON.stringify(keyPath)})
+const cert = readFileSync(${JSON.stringify(certPath)})
+const expectedAuth = 'Basic ' + Buffer.from('bob:secret!').toString('base64')
+let httpAuth = ''
+let connectAuth = ''
+
+const tlsProxy = https.createServer({ key, cert }, (req, res) => {
+  httpAuth = String(req.headers['proxy-authorization'] ?? '')
+  res.writeHead(200, { 'Content-Type': 'text/plain' })
+  res.end('https-proxy-ok')
+})
+tlsProxy.on('connect', (req, clientSocket) => {
+  connectAuth = String(req.headers['proxy-authorization'] ?? '')
+  if (connectAuth !== expectedAuth) {
+    clientSocket.write('HTTP/1.1 407 Proxy Authentication Required\\r\\n\\r\\n')
+    clientSocket.destroy()
+    return
+  }
+  clientSocket.write('HTTP/1.1 200 Connection Established\\r\\n\\r\\n')
+  clientSocket.on('data', (chunk) => {
+    clientSocket.write(chunk)
+  })
+})
+await new Promise(resolve => tlsProxy.listen(0, '127.0.0.1', resolve))
+const proxyPort = tlsProxy.address().port
+
+const gateway = new CvrEgressGateway()
+try {
+  const gatewayUrl = await gateway.start(0)
+  const gwPort = Number(new URL(gatewayUrl).port)
+  gateway.updateRouting({
+    upstreamKind: 'external-proxy',
+    upstreamUrl: 'https://bob:secret%21@127.0.0.1:' + String(proxyPort),
+    failClosed: true,
+    allowedHosts: [],
+    blockedHosts: [],
+    requestTagHeader: '',
+    reservedPorts: new Set([gwPort]),
+  })
+
+  // HTTP forward request through HTTPS upstream proxy.
+  const fwd = await new Promise((resolve, reject) => {
+    const req = http.request({
+      hostname: '127.0.0.1',
+      port: gwPort,
+      method: 'GET',
+      path: 'http://example.com/via-tls',
+    }, (res) => {
+      let body = ''
+      res.on('data', chunk => { body += chunk })
+      res.on('end', () => resolve({ status: res.statusCode, body }))
+    })
+    req.on('error', reject)
+    req.end()
+  })
+  assert.equal(fwd.status, 200, fwd.body)
+  assert.equal(fwd.body, 'https-proxy-ok')
+  assert.equal(httpAuth, expectedAuth)
+
+  // CONNECT tunnel through HTTPS upstream proxy.
+  const echoed = await new Promise((resolve, reject) => {
+    const sock = net.connect(gwPort, '127.0.0.1', () => {
+      sock.write('CONNECT example.com:443 HTTP/1.1\\r\\nHost: example.com:443\\r\\n\\r\\n')
+    })
+    let stage = 'headers'
+    let buf = ''
+    sock.on('data', (chunk) => {
+      if (stage === 'headers') {
+        buf += chunk.toString('utf8')
+        const idx = buf.indexOf('\\r\\n\\r\\n')
+        if (idx !== -1) {
+          assert.match(buf.slice(0, idx), /^HTTP\\/1\\.1 200/)
+          stage = 'echo'
+          sock.write('ping-tunnel')
+        }
+      } else {
+        sock.destroy()
+        resolve(chunk.toString('utf8'))
+      }
+    })
+    sock.on('error', reject)
+  })
+  assert.equal(echoed, 'ping-tunnel')
+  assert.equal(connectAuth, expectedAuth)
+} finally {
+  await gateway.stop()
+  await new Promise(resolve => tlsProxy.close(resolve))
+}
+`
+    const runnerPath = join(dir, 'tls-test-runner.mjs')
+    await writeFile(runnerPath, script, 'utf8')
+    await new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, ['--experimental-strip-types', runnerPath], {
+        env: { ...process.env, NODE_EXTRA_CA_CERTS: certPath },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      let stderr = ''
+      child.stderr.on('data', chunk => { stderr += chunk })
+      child.once('exit', (code) => {
+        if (code === 0) resolve()
+        else reject(new Error(`TLS proxy subprocess failed (code=${String(code)}): ${stderr}`))
+      })
+      child.once('error', reject)
+    })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })
