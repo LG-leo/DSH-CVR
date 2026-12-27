@@ -354,7 +354,7 @@ export class CvrKernelManager {
   }
 
   /** Gracefully stop the sidecar and wait for exit, escalating to SIGKILL after `graceMs`. */
-  async stop(graceMs = 4_000): Promise<void> {
+  async stop(graceMs: number = 4_000): Promise<void> {
     const child = this.child
     this.stopping = true
     if (child === undefined) {
