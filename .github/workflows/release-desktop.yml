@@ -171,11 +171,13 @@ jobs:
 
       - name: Fetch and SHA-256 verify target Mihomo kernel
         if: steps.guard.outputs.run == 'true' && matrix.mode == 'with-kernel'
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           TARGET_NAME: ${{ matrix.target }}
           MIHOMO_VERSION: ${{ inputs.mihomo_version || 'v1.19.36' }}
         run: |
+          set -euo pipefail
           node apps/desktop/scripts/fetch-target-kernel.mjs \
             --target "$TARGET_NAME" \
             --version "$MIHOMO_VERSION" \
@@ -183,9 +185,11 @@ jobs:
 
       - name: Verify kernel before packaging
         if: steps.guard.outputs.run == 'true' && matrix.mode == 'with-kernel'
+        shell: bash
         env:
           TARGET_NAME: ${{ matrix.target }}
         run: |
+          set -euo pipefail
           node apps/desktop/scripts/pre-release-gate.mjs \
             --phase pre \
             --mode with-kernel \
