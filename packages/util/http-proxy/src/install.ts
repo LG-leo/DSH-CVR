@@ -102,6 +102,11 @@ function applyPolicyEnv(policy: ProxyPolicy): () => void {
     const value = policy[field as keyof typeof POLICY_ENV_NAMES]
     for (const name of names) published[name] = value
   }
+  if (policy.source === 'managed') {
+    const allValue = policy.httpsProxy ?? policy.httpProxy
+    published.all_proxy = allValue
+    published.ALL_PROXY = allValue
+  }
   const restore = writeProxyEnv(published)
   return () => {
     restore()
@@ -110,14 +115,14 @@ function applyPolicyEnv(policy: ProxyPolicy): () => void {
 }
 
 /**
- * Read every proxy name this package publishes, as `process.env` holds it now.
+ * Read every proxy name this package tracks, as `process.env` holds it now.
  *
- * @returns one entry per name in {@link POLICY_ENV_NAMES}; `undefined` marks an absent name.
+ * @returns one entry per name in {@link PROXY_ENV_NAMES}; `undefined` marks an absent name.
  */
 function snapshotProxyEnv(): Record<string, string | undefined> {
   const snapshot: Record<string, string | undefined> = {}
-  for (const names of Object.values(POLICY_ENV_NAMES)) {
-    for (const name of names) snapshot[name] = process.env[name]
+  for (const name of PROXY_ENV_NAMES) {
+    snapshot[name] = process.env[name]
   }
   return snapshot
 }
@@ -133,7 +138,7 @@ function writeProxyEnv(values: Readonly<Record<string, string | undefined>>): ()
   // so reading the uppercase spelling after writing the lowercase one would read back the value just
   // written and restore the policy instead of the user's environment.
   const previous = snapshotProxyEnv()
-  for (const name of Object.keys(previous)) {
+  for (const name of Object.keys(values)) {
     const value = values[name]
     if (value === undefined) Reflect.deleteProperty(process.env, name)
     else process.env[name] = value
@@ -285,6 +290,21 @@ export function proxyEnvironmentForChild(): Readonly<Record<string, string | und
   const policy = active
   const inherited = inheritedProxyEnv
   if (policy === undefined || policy.source === 'none' || inherited === undefined) return {}
+  if (policy.source === 'managed') {
+    const overlay: Record<string, string | undefined> = { NODE_USE_ENV_PROXY: '1' }
+    for (const [field, names] of Object.entries(POLICY_ENV_NAMES)) {
+      const resolved = policy[field as keyof typeof POLICY_ENV_NAMES]
+      for (const name of names) overlay[name] = resolved
+    }
+    const allValue = policy.httpsProxy ?? policy.httpProxy
+    overlay.all_proxy = allValue
+    overlay.ALL_PROXY = allValue
+    const parsedByNode = [...POLICY_ENV_NAMES.httpProxy, ...POLICY_ENV_NAMES.httpsProxy]
+    if (parsedByNode.some(name => overlay[name] !== undefined && !isSupportedProxyUrl(overlay[name]))) {
+      delete overlay.NODE_USE_ENV_PROXY
+    }
+    return overlay
+  }
   const overlay: Record<string, string | undefined> = { NODE_USE_ENV_PROXY: '1' }
   for (const [field, names] of Object.entries(POLICY_ENV_NAMES)) {
     const resolved = policy[field as keyof typeof POLICY_ENV_NAMES]
@@ -298,6 +318,27 @@ export function proxyEnvironmentForChild(): Readonly<Record<string, string | und
     delete overlay.NODE_USE_ENV_PROXY
   }
   return overlay
+}
+
+/**
+ * Return the currently installed process-wide proxy policy, if any.
+ * @returns the active policy, or `undefined` when no policy has been installed.
+ */
+export function getActiveProxyPolicy(): ProxyPolicy | undefined {
+  return active
+}
+
+/**
+ * Install an explicit runtime proxy policy (for example from the managed DSH-CVR gateway).
+ * @param policy - the validated policy to install.
+ * @param options - optional dispatcher overrides.
+ * @returns a disposer restoring the previous dispatcher, policy, and environment.
+ */
+export async function installProxyPolicy(
+  policy: ProxyPolicy,
+  options: DispatcherOptions = {},
+): Promise<() => Promise<void>> {
+  return await installGlobalProxy(policy, options)
 }
 
 /**

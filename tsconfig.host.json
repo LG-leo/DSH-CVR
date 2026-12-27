@@ -176,6 +176,7 @@
     { "path": "./packages/util/plugin-detail" },
     { "path": "./packages/util/plugin-market-index" },
     { "path": "./packages/util/http-proxy" },
+    { "path": "./packages/util/cvr-proxy" },
     { "path": "./packages/util/launch-environment" },
     { "path": "./packages/util/lazy-require" },
     { "path": "./packages/util/native-command" },
