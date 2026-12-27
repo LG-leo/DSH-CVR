@@ -102,17 +102,31 @@ export function preparedElectronExecutable(directory, platform) {
  * Locate the executable and resources installed by electron-builder's directory target.
  * @param {string} artifacts Target artifact output directory.
  * @param {import('./desktop-build-paths.mjs').DesktopBuildTarget} target Desktop build target.
+<<<<<<< HEAD
  * @returns {{ executable: string, resources: string }} Paths used to smoke the assembled application.
  */
 export function unpackedDesktopPaths(artifacts, target) {
+=======
+ * @param {string} [productName] Application product name used for the macOS bundle and Windows executable.
+ * @returns {{ executable: string, resources: string }} Paths used to smoke the assembled application.
+ */
+export function unpackedDesktopPaths(artifacts, target, productName = 'DeepSeek Harness') {
+>>>>>>> 35ed49524608a819a3299f2fca447839bd76d1c9
   assertSupportedTarget(target)
   if (target === 'win-x64' || target === 'linux-x64') {
     const windows = target === 'win-x64'
     const root = join(artifacts, windows ? 'win-unpacked' : 'linux-unpacked')
+<<<<<<< HEAD
     return { executable: join(root, windows ? 'DeepSeek Harness.exe' : 'deepseek-harness'), resources: join(root, 'resources') }
   }
   const root = join(artifacts, target === 'mac-arm64' ? 'mac-arm64' : 'mac', 'DeepSeek Harness.app', 'Contents')
   return { executable: join(root, 'MacOS', 'DeepSeek Harness'), resources: join(root, 'Resources') }
+=======
+    return { executable: join(root, windows ? `${productName}.exe` : 'deepseek-harness'), resources: join(root, 'resources') }
+  }
+  const root = join(artifacts, target === 'mac-arm64' ? 'mac-arm64' : 'mac', `${productName}.app`, 'Contents')
+  return { executable: join(root, 'MacOS', productName), resources: join(root, 'Resources') }
+>>>>>>> 35ed49524608a819a3299f2fca447839bd76d1c9
 }
 
 /**

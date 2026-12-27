@@ -19,17 +19,34 @@ const SHARED_SETTING = /^(?:DSH_DESKTOP_(?:APP_ID|AUTO_UPDATE_ENV|NPM_REGISTRY|M
 const PUBLIC_SETTING = /^(?:DSH_DESKTOP_(?:APP_ID|AUTO_UPDATE_ENV|NPM_REGISTRY|MANDATORY_UPDATE_(?:CONFIG|(?:TEST|PROD)_ORIGIN))|DOWNLOAD_TEST_(?:ORIGIN|RELEASE_ID))$/u
 const WINDOWS_SETTING = /^DSH_DESKTOP_WINDOWS_(?:CER_FILE|SIGNTOOL|KEY_CONTAINER|TOKEN_PIN|SIGNATURE_CACHE_DIR|SIGNATURE_CACHE_CONCURRENCY|PACK_CONCURRENCY|COMPRESSION_LEVEL)$/u
 const MACOS_SETTING = /^(?:DSH_DESKTOP_MACOS_(?:SIGNING_IDENTITY|TEAM_ID|SIGNATURE_CACHE_DIR|PACK_CONCURRENCY|ZIP_COMPRESSION_LEVEL|DOWNLOAD_PROXY|NOTARIZATION_PROXY)|APPLE_(?:API_KEY|API_KEY_ID|API_ISSUER|ID|APP_SPECIFIC_PASSWORD|TEAM_ID|KEYCHAIN|KEYCHAIN_PROFILE)|CSC_(?:LINK|KEY_PASSWORD))$/u
+<<<<<<< HEAD
 const AMBIENT_RELEASE_SETTING = /^(?:DSH_DESKTOP_(?:APP_ID|AUTO_UPDATE_ENV|MANDATORY_UPDATE_.*|WINDOWS_.*|MACOS_.*)|APPLE_.*|(?:WIN_)?CSC_.*|DOWNLOAD_(?:TEST|PROD)_.*)$/iu
 
 /**
  * Select local unsigned build defaults without reading dotenv files or inheriting release settings.
  * @param {NodeJS.ProcessEnv} environment Parent environment, retained for build tools and networking.
  * @returns {NodeJS.ProcessEnv} Unsigned build environment with the standard application identifier and no update policy.
+=======
+const AMBIENT_RELEASE_SETTING = /^(?:DSH_DESKTOP_(?:APP_ID|PRODUCT_NAME|URL_SCHEME|AUTO_UPDATE_ENV|MANDATORY_UPDATE_.*|WINDOWS_.*|MACOS_.*)|APPLE_.*|(?:WIN_)?CSC_.*|DOWNLOAD_(?:TEST|PROD)_.*)$/iu
+
+/**
+ * Select local unsigned build defaults without reading dotenv files or inheriting release settings.
+ * Uses an isolated app identifier, product name, and URL scheme so unsigned builds never collide
+ * with the official DeepSeek Harness bundle in macOS LaunchServices or Gatekeeper.
+ * @param {NodeJS.ProcessEnv} environment Parent environment, retained for build tools and networking.
+ * @returns {NodeJS.ProcessEnv} Unsigned build environment with isolated DSH-CVR identifiers and no update policy.
+>>>>>>> 35ed49524608a819a3299f2fca447839bd76d1c9
  */
 export function localUnsignedPackageEnvironment(environment = process.env) {
   return {
     ...Object.fromEntries(Object.entries(environment).filter(([name]) => !AMBIENT_RELEASE_SETTING.test(name))),
+<<<<<<< HEAD
     DSH_DESKTOP_APP_ID: 'com.deepseek.harness',
+=======
+    DSH_DESKTOP_APP_ID: 'com.dsh-cvr.harness.local',
+    DSH_DESKTOP_PRODUCT_NAME: 'DSH-CVR Harness',
+    DSH_DESKTOP_URL_SCHEME: 'dsh-cvr',
+>>>>>>> 35ed49524608a819a3299f2fca447839bd76d1c9
     DSH_DESKTOP_UNSIGNED: '1',
   }
 }
@@ -133,7 +150,11 @@ export function validateDesktopPackageEnvironment(environment, target, options =
     }
     return
   }
+<<<<<<< HEAD
   if (target.platform !== 'darwin' || !options.unsigned) resolveDesktopPolicyEnvironment(environment)
+=======
+  if (!options.unsigned) resolveDesktopPolicyEnvironment(environment)
+>>>>>>> 35ed49524608a819a3299f2fca447839bd76d1c9
   if (target.platform === 'darwin') resolveMacOSPackageSettings(environment)
   else resolveWindowsPackageSettings(environment)
   if (options.unsigned) return

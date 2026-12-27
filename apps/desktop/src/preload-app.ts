@@ -2,6 +2,10 @@ import type { FileSaveResult } from '@deepseek-ai/dsh-client-ui-file-actions/typ
 /** Origin-scoped boot, native directory selection, host paths of picked files, and update presentation with native confirmation actions. */
 
 import type { DesktopChannelState, DesktopChannelChangeResult } from '@deepseek-ai/dsh-client-ui-settings-general/types'
+<<<<<<< HEAD
+=======
+import type { CvrDelayResult, CvrProxyGroup, CvrProxyStatus } from '@deepseek-ai/dsh-client-ui-settings-cvr-proxy/types'
+>>>>>>> 35ed49524608a819a3299f2fca447839bd76d1c9
 import type { DesktopShortcutInput, ShortcutConfigSnapshot, ShortcutSaveResult } from '@deepseek-ai/dsh-client-shortcuts/protocol'
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { DESKTOP_IPC, SCHEME, type DshDesktopProductApi, type DesktopUpdatePresentation } from './ipc.ts'
@@ -86,6 +90,18 @@ function createProductApi(): DshDesktopProductApi {
         return () => { ipcRenderer.off(DESKTOP_IPC.updatesPresentation, handle) }
       },
     },
+<<<<<<< HEAD
+=======
+    cvrProxy: {
+      status: () => ipcRenderer.invoke(DESKTOP_IPC.cvrProxyStatus) as Promise<CvrProxyStatus>,
+      apply: patch => ipcRenderer.invoke(DESKTOP_IPC.cvrProxyApply, patch) as Promise<CvrProxyStatus>,
+      startKernel: () => ipcRenderer.invoke(DESKTOP_IPC.cvrProxyStart) as Promise<CvrProxyStatus>,
+      stopKernel: () => ipcRenderer.invoke(DESKTOP_IPC.cvrProxyStop) as Promise<CvrProxyStatus>,
+      listProxies: () => ipcRenderer.invoke(DESKTOP_IPC.cvrProxyProxies) as Promise<readonly CvrProxyGroup[]>,
+      selectNode: (group, node) => ipcRenderer.invoke(DESKTOP_IPC.cvrProxySelect, group, node) as Promise<void>,
+      probeDelay: (name, testUrl) => ipcRenderer.invoke(DESKTOP_IPC.cvrProxyDelay, name, testUrl) as Promise<CvrDelayResult>,
+    },
+>>>>>>> 35ed49524608a819a3299f2fca447839bd76d1c9
   }
 }
 

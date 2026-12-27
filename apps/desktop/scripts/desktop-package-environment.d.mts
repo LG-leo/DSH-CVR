@@ -3,7 +3,11 @@
 /**
  * Select local unsigned build defaults without reading dotenv files or inheriting release settings.
  * @param environment Parent environment, retained for build tools and networking.
+<<<<<<< HEAD
  * @returns Unsigned build environment with the standard application identifier and no update policy.
+=======
+ * @returns Unsigned build environment with isolated DSH-CVR identifiers and no update policy.
+>>>>>>> 35ed49524608a819a3299f2fca447839bd76d1c9
  */
 export function localUnsignedPackageEnvironment(environment?: NodeJS.ProcessEnv): NodeJS.ProcessEnv
 

@@ -1,0 +1,33 @@
+{
+  "id": "debug-quality-workflow",
+  "version": 1,
+  "name": "Debug and verify",
+  "description": "Use when an implementation needs a live smoke test, screenshot evidence and a regression check before delivery.",
+  "language": "en",
+  "workflowDoc": "WORKFLOW.md",
+  "docs": {
+    "input": "01-input/STEP.md",
+    "plan": "02-plan/STEP.md",
+    "build": "03-build/STEP.md",
+    "debug": "04-debug/STEP.md",
+    "quality": "05-quality/STEP.md",
+    "output": "06-output/STEP.md"
+  },
+  "nodes": [
+    { "id": "input", "kind": "input", "position": { "x": 40, "y": 180 }, "data": { "label": "Input" } },
+    { "id": "plan", "kind": "agent", "position": { "x": 290, "y": 180 }, "data": { "label": "Plan" } },
+    { "id": "build", "kind": "agent", "position": { "x": 540, "y": 180 }, "data": { "label": "Build" } },
+    { "id": "debug", "kind": "agent", "position": { "x": 790, "y": 180 }, "data": { "label": "Debug" } },
+    { "id": "quality", "kind": "agent", "position": { "x": 1040, "y": 180 }, "data": { "label": "Quality" } },
+    { "id": "output", "kind": "output", "position": { "x": 1290, "y": 180 }, "data": { "label": "Output" } }
+  ],
+  "edges": [
+    { "id": "e-input-plan", "source": "input", "target": "plan" },
+    { "id": "e-plan-build", "source": "plan", "target": "build" },
+    { "id": "e-build-debug", "source": "build", "target": "debug" },
+    { "id": "e-debug-quality", "source": "debug", "target": "quality" },
+    { "id": "e-quality-output", "source": "quality", "target": "output" }
+  ],
+  "inputs": ["input"],
+  "outputs": ["output"]
+}

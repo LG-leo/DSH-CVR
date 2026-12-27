@@ -2,9 +2,15 @@ import { readInstallerLocales, renderInstallerStrings } from './installer-locale
 import { officePackageDirectories } from '../../../scripts/libreoffice-packages.mjs'
 import { sharedTextureAddonNames, verifySharedTextureAddons } from './verify-shared-texture.mjs'
 import { X509Certificate } from 'node:crypto'
+<<<<<<< HEAD
 import { readFileSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
+=======
+import { existsSync, readFileSync, statSync } from 'node:fs'
+import { readFile, writeFile } from 'node:fs/promises'
+import { join, relative, resolve, sep } from 'node:path'
+>>>>>>> 35ed49524608a819a3299f2fca447839bd76d1c9
 import { fileURLToPath } from 'node:url'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -68,12 +74,45 @@ export function createElectronBuilderConfig(
   if (skipNotarization && (unsigned || resolvedPlatform !== 'darwin')) throw new Error('Skipping notarization requires a signed macOS build')
   const packagesMacOS = targetPlatform === 'darwin' || (targetPlatform === undefined && hostPlatform === 'darwin')
   const packagesWindows = resolvedPlatform === 'win32'
+<<<<<<< HEAD
   const policy = !packagesWindows && unsigned ? undefined : resolveDesktopPolicyEnvironment(env)
+=======
+  const policy = unsigned ? undefined : resolveDesktopPolicyEnvironment(env)
+>>>>>>> 35ed49524608a819a3299f2fca447839bd76d1c9
   if (resolvedPlatform === 'win32') installWindowsDirectoryInstaller()
   const macOSSigning = packagesMacOS && !unsigned ? resolveMacOSSigningEnvironment(env) : undefined
   if (packagesMacOS && !unsigned && !skipNotarization) resolveMacOSNotarizationEnvironment(env)
   const buildPaths = desktopTargetBuildPaths(resolveDesktopBuildTarget(env, hostPlatform, hostArch), env)
   const output = desktopArtifactOutput(buildPaths, { unsigned, skipNotarization })
+<<<<<<< HEAD
+=======
+  if (env.DSH_DESKTOP_BUNDLE_KERNEL !== undefined && !['0', '1'].includes(env.DSH_DESKTOP_BUNDLE_KERNEL)) {
+    throw new Error('desktop package: DSH_DESKTOP_BUNDLE_KERNEL must be 0 or 1')
+  }
+  const bundleMode = env.DSH_DESKTOP_BUNDLE_KERNEL === '1'
+    ? 'with-kernel'
+    : env.DSH_DESKTOP_BUNDLE_KERNEL === '0'
+      ? 'slim'
+      : undefined
+  const bundleKernel = bundleMode === 'with-kernel'
+  const repoRoot = fileURLToPath(new URL('../../..', import.meta.url))
+  const kernelArchSubdir = resolvedArch === 'arm64' ? 'arm64' : 'amd64'
+  const kernelBinaryName = resolvedPlatform === 'win32' ? 'verge-mihomo.exe' : 'verge-mihomo'
+  const resolveKernelBundleDir = () => {
+    const explicit = env.DSH_DESKTOP_KERNEL_DIR?.trim()
+    if (explicit) return resolve(explicit)
+    if (resolvedPlatform === 'darwin') {
+      const candidates = [
+        join(repoRoot, 'clash-verge-内核- macOS'),
+        join(repoRoot, 'clash-verge-内核- MAC OS'),
+      ]
+      return candidates.find(dir => existsSync(dir)) ?? candidates[0]
+    }
+    if (resolvedPlatform === 'win32') return join(repoRoot, 'clash-verge-内核- Windows')
+    return join(repoRoot, 'clash-verge-内核- Linux')
+  }
+  const kernelBundleDir = bundleKernel ? resolveKernelBundleDir() : undefined
+>>>>>>> 35ed49524608a819a3299f2fca447839bd76d1c9
   let primaryRuntimeDestination
   let dshDestination
   let windowsCode = []
@@ -114,21 +153,47 @@ export function createElectronBuilderConfig(
   const productVersion = JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8')).version
   const buildVersion = resolveDesktopBuildVersion(env, productVersion)
   const packaged = resolveDesktopBuildCommit(env)
+<<<<<<< HEAD
   return {
     appId,
     protocols: [{ name: 'DeepSeek Harness', schemes: ['dsh'] }],
     extraMetadata: {
       dshDesktopAppId: appId,
       dshDesktopUpdateChannel: update?.channel ?? resolveDesktopUpdateChannel(env),
+=======
+  const productName = env.DSH_DESKTOP_PRODUCT_NAME?.trim() || (unsigned ? 'DSH-CVR Harness' : 'DeepSeek Harness')
+  const urlScheme = env.DSH_DESKTOP_URL_SCHEME?.trim() || (unsigned ? 'dsh-cvr' : 'dsh')
+  if (!/^[a-z][a-z0-9+.-]*$/u.test(urlScheme)) {
+    throw new Error(`desktop package: DSH_DESKTOP_URL_SCHEME must be a valid lowercase URI scheme, got ${urlScheme}`)
+  }
+  const artifactPrefix = unsigned ? 'dsh-cvr-harness' : 'deepseek-harness'
+  const bundleSuffix = bundleMode === undefined ? '' : `-${bundleMode}`
+  return {
+    appId,
+    protocols: [{ name: productName, schemes: [urlScheme] }],
+    extraMetadata: {
+      dshDesktopAppId: appId,
+      dshDesktopUrlScheme: urlScheme,
+      dshDesktopUpdateChannel: update?.channel ?? resolveDesktopUpdateChannel(env),
+      ...(bundleMode === undefined ? {} : { dshDesktopBundleMode: bundleMode }),
+>>>>>>> 35ed49524608a819a3299f2fca447839bd76d1c9
       ...(policy === undefined ? {} : { dshMandatoryUpdatePolicy: policy }),
       ...buildVersion === productVersion ? {} : { version: buildVersion },
       ...packaged === undefined ? {} : { dshBuildCommit: packaged.commit, dshBuildDirty: packaged.dirty },
     },
+<<<<<<< HEAD
     productName: 'DeepSeek Harness',
     // The default copyright uses author.name; this line names the product instead.
     copyright: `Copyright © ${new Date().getFullYear()} \${productName}`,
     // Unsigned builds carry their own suffix so a shared file can never pass for a release artifact.
     artifactName: `deepseek-harness-\${version}-\${os}-\${arch}${output.suffix}.\${ext}`,
+=======
+    productName,
+    // The default copyright uses author.name; this line names the product instead.
+    copyright: `Copyright © ${new Date().getFullYear()} \${productName}`,
+    // Unsigned builds carry their own suffix so a shared file can never pass for a release artifact.
+    artifactName: `${artifactPrefix}-\${version}-\${os}-\${arch}${bundleSuffix}${output.suffix}.\${ext}`,
+>>>>>>> 35ed49524608a819a3299f2fca447839bd76d1c9
     directories: { output: output.directory },
     asar: true,
     electronDist: buildPaths.electron,
@@ -173,6 +238,19 @@ export function createElectronBuilderConfig(
       { from: fileURLToPath(new URL('../resources/icon-windows.png', import.meta.url)), to: 'icon.png' },
       // Windows tray bitmaps; macOS keeps the Dock and ships no menu bar icon.
       ...(packagesWindows ? [{ from: fileURLToPath(new URL('../resources/tray-windows.ico', import.meta.url)), to: 'tray.ico' }] : []),
+<<<<<<< HEAD
+=======
+      // Offline full bundles (`--with-kernel`) embed only the target platform's Mihomo binary outside ASAR.
+      ...(kernelBundleDir !== undefined ? [{
+        from: kernelBundleDir,
+        to: 'cvr-kernel',
+        filter: [
+          `${kernelArchSubdir}/${kernelBinaryName}`,
+          kernelBinaryName,
+          'SHA256SUMS.txt',
+        ],
+      }] : []),
+>>>>>>> 35ed49524608a819a3299f2fca447839bd76d1c9
     ],
     mac: {
       icon: fileURLToPath(new URL('../resources/icon-macos.png', import.meta.url)),
@@ -180,7 +258,11 @@ export function createElectronBuilderConfig(
       // macOS matches the application locale against this bundle, not Electron Framework resources.
       extendInfo: {
         CFBundleLocalizations: ['en', 'zh_CN', 'ja', 'es', 'fr', 'de', 'ru', 'pt'],
+<<<<<<< HEAD
         NSMicrophoneUsageDescription: 'DeepSeek Harness uses your microphone to transcribe speech into message drafts.',
+=======
+        NSMicrophoneUsageDescription: `${productName} uses your microphone to transcribe speech into message drafts.`,
+>>>>>>> 35ed49524608a819a3299f2fca447839bd76d1c9
       },
       // Ad-hoc signing keeps the modified Electron executable runnable without a Developer ID.
       identity: unsigned ? '-' : macOSSigning?.signingIdentity,
@@ -199,6 +281,19 @@ export function createElectronBuilderConfig(
       writeUpdateInfo: false,
     },
     beforePack: async context => {
+<<<<<<< HEAD
+=======
+      if (kernelBundleDir !== undefined) {
+        const candidates = [
+          join(kernelBundleDir, kernelArchSubdir, kernelBinaryName),
+          join(kernelBundleDir, kernelBinaryName),
+        ]
+        const found = candidates.find(candidate => existsSync(candidate))
+        if (found === undefined || statSync(found).size === 0) {
+          throw new Error(`desktop package: --with-kernel requires a non-empty ${kernelBinaryName} under ${kernelBundleDir}`)
+        }
+      }
+>>>>>>> 35ed49524608a819a3299f2fca447839bd76d1c9
       await verifySharedTextureAddons(fileURLToPath(new URL('..', import.meta.url)), { platform: resolvedPlatform, arch: resolvedArch })
       const office = await officePackageDirectories(buildPaths.dsh, { platform: resolvedPlatform, arch: resolvedArch })
       const patterns = office.map(directory => `**/${relative(buildPaths.dsh, directory).split(sep).join('/')}/**/*`)
