@@ -1,0 +1,885 @@
+}
+leo@LeodeMacBook-Air DSH-CVR % sed -n '121,320p' extensions/deepseek-flow/lib/rsi.js
+
+export function summarizeRsi(state, flowId, config, revision) {
+  const normalizedConfig = normalizeRsiConfig(config);
+  const normalized = normalizeRsiState(state);
+  const flowState = normalized.flows[flowId];
+  const evaluations = flowState?.evaluations ?? [];
+  const latest = evaluations.length ? evaluations[evaluations.length - 1] : null;
+  const accepted = flowState?.accepted ?? null;
+  const candidate = flowState?.candidate ?? null;
+  const bestLoss = evaluations.length ? Math.min(...evaluations.map((entry) => entry.loss)) : null;
+  return {
+    evaluations: evaluations.length,
+    latest,
+    bestLoss,
+    accepted,
+    candidate,
+    current: candidate?.revision === revision
+      ? "candidate"
+      : accepted?.revision === revision ? "accepted" : "unclassified",
+    revision,
+    ...normalizedConfig,
+    recent: evaluations.slice(-5)
+  };
+}
+
+export function recordRsiEvaluation(state, { flowId, revision, passed, loss, note, feedback, source, now, config }) {
+  Object.assign(state, normalizeRsiState(state));
+  const normalizedRevision = nonNegativeInteger(revision) ?? 0;
+  const cleanFeedback = cleanNote(feedback);
+  const isFeedback = source === "user_feedback" || cleanFeedback !== null;
+  const lossInput = finiteNumber(loss);
+  const normalizedLoss = lossInput !== null && lossInput >= 0 ? lossInput : (isFeedback ? 1 : lossInput);
+  if (normalizedLoss === null || normalizedLoss < 0) throw new Error("RSI evaluations require a finite nonnegative loss");
+  const entry = {
+    at: Number.isFinite(now) ? now : Date.now(),
+    revision: normalizedRevision,
+    loss: normalizedLoss,
+    passed: isFeedback ? false : passed === true,
+    note: cleanNote(note) ?? cleanFeedback
+  };
+  if (isFeedback) {
+    entry.source = "user_feedback";
+    if (cleanFeedback !== null) entry.feedback = cleanFeedback;
+  }
+  const current = state.flows[flowId] ?? { evaluations: [], accepted: null, candidate: null };
+  const evaluations = [...current.evaluations, entry].slice(-RSI_HISTORY_CAP);
+  let accepted = current.accepted ? { ...current.accepted } : null;
+  let candidate = current.candidate ? { ...current.candidate } : null;
+  let decision = "recorded";
+  let rollback = null;
+  const evaluatesCandidate = candidate !== null && candidate.revision === normalizedRevision;
+  if (evaluatesCandidate) {
+    if (!accepted) {
+      accepted = { revision: entry.revision, loss: entry.loss, passed: entry.passed, at: entry.at };
+      candidate = null;
+    } else if (entry.source === "user_feedback" || compareRsiEvaluations(entry, accepted) <= 0) {
+      decision = "rollback";
+      rollback = {
+        evaluatedRevision: normalizedRevision,
+        toRevision: accepted.revision,
+        accepted: { ...accepted }
+      };
+      candidate = null;
+    } else {
+      accepted = { revision: entry.revision, loss: entry.loss, passed: entry.passed, at: entry.at };
+      candidate = null;
+      decision = "promoted";
+    }
+  } else {
+    // A baseline run establishes (or refreshes) the accepted benchmark. Any
+    // stale candidate metadata is cleared so only one candidate can be tested.
+    accepted = { revision: entry.revision, loss: entry.loss, passed: entry.passed, at: entry.at };
+    candidate = null;
+  }
+  state.flows[flowId] = { evaluations, accepted, candidate };
+  const normalizedConfig = normalizeRsiConfig(config);
+  const summary = summarizeRsi(state, flowId, normalizedConfig, normalizedRevision);
+  return { entry, summary, decision, rollback, config: normalizedConfig };
+}
+
+export function markRsiCandidate(state, flowId, revision, baseRevision) {
+  Object.assign(state, normalizeRsiState(state));
+  const normalizedRevision = nonNegativeInteger(revision);
+  const normalizedBase = nonNegativeInteger(baseRevision);
+  if (normalizedRevision === null || normalizedBase === null) throw new Error("RSI candidate requires nonnegative revisions");
+  const current = state.flows[flowId] ?? { evaluations: [], accepted: null, candidate: null };
+  if (!current.accepted) throw new Error("RSI candidate requires a recorded baseline evaluation");
+  if (current.accepted.revision !== normalizedBase) {
+    throw new Error(`RSI candidate base revision ${normalizedBase} does not match the accepted baseline r${current.accepted.revision}`);
+  }
+  if (current.candidate) throw new Error(`RSI candidate r${current.candidate.revision} is still awaiting its run`);
+  state.flows[flowId] = { ...current, candidate: { revision: normalizedRevision, baseRevision: normalizedBase } };
+  return state.flows[flowId].candidate;
+}
+
+export function completeRsiRollback(state, flowId, revision) {
+  Object.assign(state, normalizeRsiState(state));
+  const normalizedRevision = nonNegativeInteger(revision);
+  if (normalizedRevision === null) throw new Error("RSI rollback requires a nonnegative revision");
+  const current = state.flows[flowId];
+  if (!current?.accepted) throw new Error("RSI rollback requires an accepted baseline");
+  state.flows[flowId] = {
+    ...current,
+    accepted: { ...current.accepted, revision: normalizedRevision },
+    candidate: null
+  };
+  return state.flows[flowId].accepted;
+}
+
+export function resetRsiRollout(state, flowId) {
+  Object.assign(state, normalizeRsiState(state));
+  const current = state.flows[flowId];
+  if (!current) return { cleared: false };
+  if (!current.accepted && !current.candidate) return { cleared: false };
+  state.flows[flowId] = { ...current, accepted: null, candidate: null };
+  return { cleared: true };
+}
+
+export function resetRsiState(state, flowId) {
+  Object.assign(state, normalizeRsiState(state));
+  const cleared = Object.hasOwn(state.flows, flowId);
+  if (cleared) delete state.flows[flowId];
+  return { cleared };
+}
+
+/**
+ * Carry one workflow's RSI rollout state into a newly imported Session copy.
+ * The evaluations, accepted baseline and pending candidate all refer to the
+ * revision history that stageHistory copies into the new workspace, so keep
+ * them together; otherwise a candidate tested in the copy could never be
+ * compared with (or rolled back to) the accepted baseline.
+ */
+export function inheritRsiFlowState(state, flowId, sourceState) {
+  Object.assign(state, normalizeRsiState(state));
+  const inherited = normalizeRsiState(sourceState).flows[flowId];
+  if (!inherited) {
+    delete state.flows[flowId];
+    return null;
+  }
+  state.flows[flowId] = inherited;
+  return state.flows[flowId];
+}
+
+export function rsiDecisionInstruction(decision, config, options = {}) {
+  normalizeRsiConfig(config);
+  const feedbackNote = options?.source === "user_feedback"
+    ? " The user's feedback counted as a failed evaluation: directly address what the user rejected in the next candidate. Do not rerun the workflow now to fix it."
+    : "";
+  const candidateStep = "Do not execute the workflow again in this invocation: deliver this run's result and finish. Prepare exactly one candidate workflow for the NEXT run: call flow_read(id, view=\"edit\", expected_revision=<current>) and rewrite the complete workflow and affected documents in English with flow_put(flow, expected_revision, candidate=true). Never append lessons or grow the prompt; make the next workflow shorter and clearer. The candidate is saved and activated for the next invocation only; do not run it now.";
+  if (decision === "recorded") {
+    return "The run is complete and the baseline evaluation is recorded. " + candidateStep + feedbackNote;
+  }
+  if (decision === "promoted") {
+    return "The candidate beat the accepted baseline and is now the accepted revision. " + candidateStep + feedbackNote;
+  }
+  if (decision === "rollback") {
+    return "The candidate did not beat the accepted baseline; the accepted baseline was restored automatically as the current version. " + candidateStep + feedbackNote;
+  }
+  if (decision === "reset") {
+    return "RSI history cleared. The next run becomes the accepted baseline; after delivering that run, record flow_rsi and prepare one candidate for the following run.";
+  }
+  return "Record a benchmark evaluation with flow_rsi after this single run.";
+}
+leo@LeodeMacBook-Air DSH-CVR % grep -nE "window|iterate|confirm|stabilize|recorded|promoted|rollback" extensions/deepseek-flow/lib/index.js extensions/deepseek-flow/lib/document-workflow.js extensions/deepseek-flow/skills/deepseek-flow/SKILL.md | head -n 40
+extensions/deepseek-flow/lib/index.js:430:  const publish = previous && (source === "rsi" || source === "restore" || source === "rollback");
+extensions/deepseek-flow/lib/index.js:471:  } else if (previous && options.source !== "rollback") {
+extensions/deepseek-flow/lib/index.js:1372:    description: "Record the single run's benchmark result with loss, passed and evidence. RSI prepares one candidate for the NEXT run and never loops inside this invocation. If the tested candidate beats the accepted baseline it is promoted; if it is worse or rejected, the baseline is restored automatically. On user rejection immediately record action=feedback. action=reset clears history. Never append lessons.",
+extensions/deepseek-flow/lib/index.js:1412:        let rollbackRevision = null;
+extensions/deepseek-flow/lib/index.js:1413:        if (planned.decision === "rollback") {
+extensions/deepseek-flow/lib/index.js:1414:          const target = planned.rollback.toRevision;
+extensions/deepseek-flow/lib/index.js:1422:            source: "rollback",
+extensions/deepseek-flow/lib/index.js:1425:          rollbackRevision = flowRevision(restored.flow);
+extensions/deepseek-flow/lib/index.js:1430:          if (outcome.decision === "rollback") {
+extensions/deepseek-flow/lib/index.js:1431:            if (rollbackRevision === null) throw new Error("RSI state changed concurrently; retry flow_rsi.");
+extensions/deepseek-flow/lib/index.js:1432:            completeRsiRollback(state, flowId, rollbackRevision);
+extensions/deepseek-flow/lib/index.js:1436:        const finalRevision = outcome.decision === "rollback" ? rollbackRevision : revision;
+extensions/deepseek-flow/lib/index.js:1453:          promoted: outcome.decision === "promoted",
+extensions/deepseek-flow/lib/index.js:1454:          rolledBack: outcome.decision === "rollback",
+extensions/deepseek-flow/lib/index.js:1455:          ...(outcome.decision === "rollback" ? {
+extensions/deepseek-flow/lib/index.js:1456:            rollback: {
+extensions/deepseek-flow/lib/index.js:1458:              toRevision: planned.rollback.toRevision,
+extensions/deepseek-flow/lib/index.js:1623:      candidate: { type: "boolean", description: "Save this rewrite as the next-run RSI candidate after flow_rsi. The candidate runs on the next invocation and is promoted only if it beats the accepted baseline; otherwise the baseline is restored automatically. Requires the current revision to be the accepted baseline." },
+extensions/deepseek-flow/lib/document-workflow.js:325:    "Run the active workflow once per invocation and deliver its result; never rerun to optimize inside the same invocation. Require evidence for every hard check. Report the run outcome without a step ID, then call flow_rsi once with loss, passed and evidence. If flow_rsi returns nextCall, prepare exactly one candidate for the NEXT run via flow_read(view=edit) and flow_put(candidate=true, expected_revision); never append lessons and never execute that candidate now. A tested candidate is promoted only if it beats the accepted baseline; otherwise the accepted baseline is restored automatically.",
+extensions/deepseek-flow/skills/deepseek-flow/SKILL.md:30:After each run call `flow_rsi` with finite nonnegative loss, boolean passed and brief evidence. Missing evidence fails. Default loss is 1 - pass rate, target 0, window 2. If the user rejects the result, immediately record `action: "feedback"` with their issue against the relevant flow, even after stabilization.
+extensions/deepseek-flow/skills/deepseek-flow/SKILL.md:32:- `iterate` requires a full rewrite via `flow_put`. Fix the cause across the workflow and affected steps, never append lessons. The rewrite saves and activates immediately. Reload the latest revision with `flow_use` and rerun within the task's limits. Never wait for a Studio save.
+extensions/deepseek-flow/skills/deepseek-flow/SKILL.md:33:- `confirm` keeps documents unchanged. Evaluate again with fresh evidence.
+extensions/deepseek-flow/skills/deepseek-flow/SKILL.md:34:- `stabilize` stops edits until inputs, materials or environment change.
+leo@LeodeMacBook-Air DSH-CVR % grep -n -A 18 "function createNativeFixture" packages/computer-use/cua-mcp/tests/composition.spec.ts
+leo@LeodeMacBook-Air DSH-CVR % sed -n '165,265p' extensions/deepseek-flow/test/execution-contract.test.mjs
+  assert.notEqual((await host.store.listFlow("c", id)).docRoot, template.docRoot);
+});
+
+test("passing scores stabilize, rejection persists, and a rewrite restarts the window", async (t) => {
+  const { call, host, studio, root } = await fixture(t);
+  const { id } = await call("flow_create", choice);
+  for (const decision of ["confirm", "stabilize"]) {
+    assert.equal((await call("flow_rsi", { passed: true, loss: 0, note: "Checks passed" })).decision, decision);
+  }
+  const failed = await call("flow_rsi", { action: "feedback", feedback: "Missed the date", loss: 0 });
+  assert.equal(failed.decision, "iterate");
+  host.uiState = new UiStateStore(root);
+  const { rsi } = await studio.liveState("a", id);
+  assert.equal(rsi.latest.feedback, "Missed the date");
+  assert.equal(rsi.stable, false);
+  assert.deepEqual(failed.nextCall, { tool: "flow_read", arguments: { id, view: "edit", expected_revision: 1 } });
+  const { flow } = await call(failed.nextCall.tool, failed.nextCall.arguments);
+  flow.workflowContent = "# Revised\n\nRequire a deadline.";
+  flow.nodes.find((node) => node.id === "yes").data.prompt = "Check the exact deadline.";
+  const saved = await call("flow_put", { flow, expected_revision: 1 });
+  assert.equal(saved.activeFlowId, id);
+  assert.equal(saved.revisionSource, "rsi");
+  const latest = await call(saved.nextCall.tool, saved.nextCall.arguments);
+  assert.equal(latest.switched, false);
+  assert.equal(latest.revision, 2);
+  assert.match(latest.workflowContent, /Require a deadline/);
+  const started = await call("flow_progress", { step_id: "yes", status: "running", expected_revision: latest.revision });
+  assert.equal(started.step.content, "Check the exact deadline.");
+  await assert.rejects(call("flow_read", failed.nextCall.arguments), /revision changed/);
+  assert.equal((await call("flow_rsi", { passed: true, loss: 0 })).decision, "confirm");
+});
+
+test("version previews survive restart, restore as a new revision and remain scoped", async (t) => {
+  const { call, studio, root, host } = await fixture(t);
+  const { id } = await call("flow_create", { name: "History", steps: ["Work"] });
+  const request = { sessionId: "a", flowId: id };
+  const { flow } = await call("flow_read", { id, view: "edit" });
+  const original = flow.workflowContent;
+  flow.workflowContent = "# Revision two";
+  await call("flow_put", { flow });
+  host.store = new DflowStore(root);
+  assert.deepEqual((await studio.versions(request)).map((item) => item.revision), [1]);
+  assert.equal((await studio.versions({ ...request, revision: 1 })).workflowContent, original);
+  await assert.rejects(studio.versions({ ...request, sessionId: "b" }), /saved Session/);
+  await assert.rejects(studio.versions({ ...request, revision: 1, restore: true, expectedRevision: 1 }), /revision changed/);
+  const restored = await studio.versions({ ...request, revision: 1, restore: true, expectedRevision: 2 });
+  assert.equal(restored.revision, 3);
+  assert.equal(restored.workflowContent, original);
+  assert.equal((await studio.versions({ ...request, revision: 2 })).workflowContent, "# Revision two");
+  for (let i = 0; i < 20; ++i) await studio.put({ ...await studio.get("a", id), workflowContent: `# Edit ${i}` }, "a");
+  const history = await studio.versions(request);
+  assert.deepEqual(history.map((item) => item.revision), [22, 21, 20, 19, 18, 1]);
+  assert.equal(history.at(-1).original, true);
+  await assert.rejects(studio.versions({ ...request, revision: 2 }), /no longer available/);
+  const pinned = host.store.versionPath("a", restored, 1);
+  const bytes = await readFile(pinned, "utf8");
+  assert.equal((await readdir(dirname(pinned))).length, 6);
+  const r24 = await studio.versions({ ...request, revision: 1, restore: true, expectedRevision: 23 });
+  assert.equal(r24.revision, 24);
+  assert.equal(r24.workflowContent, original);
+  assert.equal(r24.revisionSource, "restore");
+  assert.deepEqual((await studio.versions(request)).map((item) => item.revision), [23, 22, 21, 20, 19, 1]);
+  const undo = await studio.versions({ ...request, revision: 23, restore: true, expectedRevision: 24 });
+  assert.equal(undo.workflowContent, "# Edit 19");
+  assert.equal(undo.docRoot, restored.docRoot);
+  assert.equal(await readFile(pinned, "utf8"), bytes);
+  assert.equal((await readdir(dirname(pinned))).length, 6);
+});
+
+test("upgrading a workflow without snapshots pins the earliest recoverable revision", async (t) => {
+  const { call, studio, host } = await fixture(t);
+  const { id } = await call("flow_create", choice);
+  await host.store.updateSession("a", (state) => {
+    const flow = state.flows[0];
+    delete flow.originalRevision;
+    delete flow.createdAt;
+    delete flow.revisionSource;
+    flow.revision = 9;
+    return state;
+  });
+  for (let i = 0; i < 8; ++i) await studio.put({ ...await studio.get("a", id), description: `Update ${i}` }, "a");
+  const request = { sessionId: "a", flowId: id };
+  const history = await studio.versions(request);
+  assert.deepEqual(history.map((item) => item.revision), [16, 15, 14, 13, 12, 9]);
+  assert.equal(history.at(-1).original, true);
+  assert.equal((await studio.versions({ ...request, revision: 9, restore: true, expectedRevision: 17 })).description, "");
+});
+
+test("new Sessions inherit the latest RSI rewrite or restore and can roll back independently", async (t) => {
+  const { call, studio, host } = await fixture(t);
+  const { id, skillName } = await call("flow_create", choice);
+  const original = await call("flow_use", { skill: skillName }, "b");
+  const fail = await call("flow_rsi", { passed: true, loss: 0.4 }, "b");
+  assert.equal(fail.decision, "iterate");
+  const { flow } = await call(fail.nextCall.tool, fail.nextCall.arguments, "b");
+  flow.workflowContent = "# Rewrite in Session B";
+  const saved = await call("flow_put", { flow, expected_revision: 1 }, "b");
+  assert.equal(saved.revisionSource, "rsi");
+  const latest = await call("flow_use", { skill: skillName }, "c");
+  assert.equal(latest.revision, 2);
+  assert.match(latest.workflowContent, /Rewrite in Session B/);
+leo@LeodeMacBook-Air DSH-CVR % sed -n '101,260p' extensions/deepseek-flow/test/rsi.test.mjs
+  assert.equal(failed.decision, "iterate");
+  assert.equal(failed.summary.streak, 0);
+  assert.match(rsiDecisionInstruction("iterate", config), /Rewrite the complete workflow.*flow_put/);
+  assert.match(rsiDecisionInstruction("iterate", config), /Never append lessons/);
+  assert.match(rsiDecisionInstruction("confirm", config), /Keep the documents unchanged/);
+  assert.match(rsiDecisionInstruction("stabilize", config), /Stop changing the workflow/);
+  assert.match(rsiDecisionInstruction("iterate", config), /make it shorter and clearer/);
+});
+
+test("user feedback is recorded as a failed evaluation and always forces iterate", () => {
+  const state = normalizeRsiState(null);
+  const config = { target: 0.2, window: 2 };
+  const passing = (now) => recordRsiEvaluation(state, {
+    flowId: "flow-1", revision: 1, passed: true, loss: 0, now, config
+  });
+  passing(1);
+  const stable = passing(2);
+  assert.equal(stable.decision, "stabilize");
+
+  const rejected = recordRsiEvaluation(state, {
+    flowId: "flow-1",
+    revision: 1,
+    passed: true,
+    loss: 0,
+    note: "looks fine numerically",
+    feedback: "The report missed the top risks.",
+    source: "user_feedback",
+    now: 3,
+    config
+  });
+  assert.equal(rejected.decision, "iterate");
+  assert.equal(rejected.entry.passed, false);
+  assert.equal(rejected.entry.loss, 0);
+  assert.equal(rejected.entry.source, "user_feedback");
+  assert.equal(rejected.entry.feedback, "The report missed the top risks.");
+  assert.equal(rejected.entry.note, "looks fine numerically");
+  assert.equal(rejected.summary.streak, 0);
+  assert.equal(rejected.summary.stable, false);
+  assert.match(rsiDecisionInstruction("iterate", config, { source: "user_feedback" }), /user's feedback/);
+  assert.match(rsiDecisionInstruction("iterate", config, { source: "user_feedback" }), /directly address/);
+
+  // Feedback without an explicit loss defaults to 1 and note falls back to the feedback text.
+  const defaulted = recordRsiEvaluation(state, {
+    flowId: "flow-1", revision: 1, feedback: "Not usable yet.", source: "user_feedback", now: 4, config
+  });
+  assert.equal(defaulted.entry.loss, 1);
+  assert.equal(defaulted.entry.note, "Not usable yet.");
+  assert.equal(defaulted.decision, "iterate");
+
+  const normalized = normalizeRsiState({
+    flows: {
+      "flow-1": {
+        evaluations: [{
+          at: 5, revision: 1, loss: 0, passed: true, source: "user_feedback",
+          feedback: "Rejected by the user."
+        }]
+      }
+    }
+  });
+  const entry = normalized.flows["flow-1"].evaluations[0];
+  assert.equal(entry.passed, false);
+  assert.equal(entry.source, "user_feedback");
+  assert.equal(entry.feedback, "Rejected by the user.");
+});
+
+test("RSI history is capped and malformed persisted entries are discarded", () => {
+  const state = normalizeRsiState(null);
+  for (let index = 0; index < 60; index += 1) {
+    recordRsiEvaluation(state, {
+      flowId: "flow-1",
+      revision: 1,
+      passed: index % 2 === 0,
+      loss: index / 100,
+      now: index,
+      config: { target: 0, window: 2 }
+    });
+  }
+  assert.equal(getRsiEvaluations(state, "flow-1").length, 50);
+  assert.equal(getRsiEvaluations(state, "flow-1")[0].at, 10);
+  assert.equal(getRsiEvaluations(state, "missing").length, 0);
+
+  const raw = {
+    version: 1,
+    flows: {
+      keep: {
+        evaluations: [
+          { at: 1, revision: 1, loss: 0.4, passed: true, note: "good" },
+          { at: 2, revision: 1, loss: -1, passed: true },
+          { at: 3, revision: 1, loss: "bad", passed: true },
+          null
+        ]
+      },
+      drop: { evaluations: [{ loss: -2 }] }
+    }
+  };
+  const normalized = normalizeRsiState(raw);
+  assert.equal(normalized.flows.keep.evaluations.length, 1);
+  assert.equal(normalized.flows.drop, undefined);
+  assert.deepEqual(resetRsiState(state, "flow-1"), { cleared: true });
+  assert.deepEqual(resetRsiState(state, "flow-1"), { cleared: false });
+  assert.equal(summarizeRsi(normalizeRsiState(null), "none", null, 1).latest, null);
+});
+
+test("ui-state RSI history persists across reopen and rejects a missing session", async () => {
+  const root = await mkdtemp(join(tmpdir(), "dflow-rsi-"));
+  const store = new UiStateStore(root);
+  const outcome = await store.updateRsiState("s1", (state) => recordRsiEvaluation(state, {
+    flowId: "flow-1",
+    revision: 2,
+    passed: true,
+    loss: 0,
+    note: "  good run  ",
+    now: 123,
+    config: { target: 0, window: 2 }
+  }));
+  assert.equal(outcome.decision, "confirm");
+  assert.equal(outcome.entry.note, "good run");
+
+  const reopened = new UiStateStore(root);
+  const persisted = await reopened.getRsiState("s1");
+  assert.equal(persisted.flows["flow-1"].evaluations.length, 1);
+  assert.equal(persisted.flows["flow-1"].evaluations[0].loss, 0);
+  const summary = summarizeRsi(persisted, "flow-1", { target: 0, window: 2 }, 2);
+  assert.equal(summary.streak, 1);
+  assert.equal(summary.stable, false);
+  await assert.rejects(() => reopened.updateRsiState("", () => {}), /requires sessionId/);
+});
+
+test("flow_rsi tool records loss decisions and flow_read exposes RSI state", async () => {
+  const root = await mkdtemp(join(tmpdir(), "dflow-rsi-tool-"));
+  const host = createHost(root);
+  const tools = registeredTools(host);
+  const created = await tools.get("flow_create").execute({
+    name: "RSI flow",
+    steps: JSON.stringify([{ id: "work", label: "Work", kind: "agent" }]),
+    connections: JSON.stringify([{ source: "input", target: "work" }, { source: "work", target: "output" }]),
+    rsi: {
+      benchmark: "Tests pass",
+      metric: "pass rate",
+      loss: "1 - pass rate",
+      target: 0.1,
+      window: 2
+    }
+  }, exec);
+  assert.equal(created.rsi.benchmark, "Tests pass");
+  assert.equal(created.rsi.window, 2);
+  assert.equal(created.language, "zh");
+
+  const readBefore = await tools.get("flow_read").execute({ id: created.id }, exec);
+  assert.equal(readBefore.rsi.benchmark, "Tests pass");
+  assert.equal(readBefore.rsiState.evaluations, 0);
+  assert.equal(readBefore.rsiState.stable, false);
+
+  await assert.rejects(
+    () => tools.get("flow_rsi").execute({ loss: 0.2 }, exec),
+    /requires boolean passed/
+  );
+  await assert.rejects(
+    () => tools.get("flow_rsi").execute({ passed: true, loss: -1 }, exec),
+    /requires numeric loss >= 0/
+leo@LeodeMacBook-Air DSH-CVR % grep -n "createNativeFixture" packages/computer-use/cua-mcp/tests/composition.spec.ts
+37:import { createNativeFixture } from '../../../../snapshots/session/cua-run-code/native-channel.mjs'
+153:  const native = createNativeFixture(undefined)
+leo@LeodeMacBook-Air DSH-CVR % grep -n "createNativeFixture" packages/computer-use/cua-mcp/tests/composition.spec.ts
+37:import { createNativeFixture } from '../../../../snapshots/session/cua-run-code/native-channel.mjs'
+153:  const native = createNativeFixture(undefined)
+leo@LeodeMacBook-Air DSH-CVR % sed -n '121,290p' extensions/deepseek-flow/lib/rsi.js && echo "---" && grep -nE "recorded|promoted|rollback|iterate|confirm|stabilize|window|RSI_STATE_VERSION" extensions/deepseek-flow/lib/index.js extensions/deepseek-flow/skills/deepseek-flow/SKILL.md
+
+export function summarizeRsi(state, flowId, config, revision) {
+  const normalizedConfig = normalizeRsiConfig(config);
+  const normalized = normalizeRsiState(state);
+  const flowState = normalized.flows[flowId];
+  const evaluations = flowState?.evaluations ?? [];
+  const latest = evaluations.length ? evaluations[evaluations.length - 1] : null;
+  const accepted = flowState?.accepted ?? null;
+  const candidate = flowState?.candidate ?? null;
+  const bestLoss = evaluations.length ? Math.min(...evaluations.map((entry) => entry.loss)) : null;
+  return {
+    evaluations: evaluations.length,
+    latest,
+    bestLoss,
+    accepted,
+    candidate,
+    current: candidate?.revision === revision
+      ? "candidate"
+      : accepted?.revision === revision ? "accepted" : "unclassified",
+    revision,
+    ...normalizedConfig,
+    recent: evaluations.slice(-5)
+  };
+}
+
+export function recordRsiEvaluation(state, { flowId, revision, passed, loss, note, feedback, source, now, config }) {
+  Object.assign(state, normalizeRsiState(state));
+  const normalizedRevision = nonNegativeInteger(revision) ?? 0;
+  const cleanFeedback = cleanNote(feedback);
+  const isFeedback = source === "user_feedback" || cleanFeedback !== null;
+  const lossInput = finiteNumber(loss);
+  const normalizedLoss = lossInput !== null && lossInput >= 0 ? lossInput : (isFeedback ? 1 : lossInput);
+  if (normalizedLoss === null || normalizedLoss < 0) throw new Error("RSI evaluations require a finite nonnegative loss");
+  const entry = {
+    at: Number.isFinite(now) ? now : Date.now(),
+    revision: normalizedRevision,
+    loss: normalizedLoss,
+    passed: isFeedback ? false : passed === true,
+    note: cleanNote(note) ?? cleanFeedback
+  };
+  if (isFeedback) {
+    entry.source = "user_feedback";
+    if (cleanFeedback !== null) entry.feedback = cleanFeedback;
+  }
+  const current = state.flows[flowId] ?? { evaluations: [], accepted: null, candidate: null };
+  const evaluations = [...current.evaluations, entry].slice(-RSI_HISTORY_CAP);
+  let accepted = current.accepted ? { ...current.accepted } : null;
+  let candidate = current.candidate ? { ...current.candidate } : null;
+  let decision = "recorded";
+  let rollback = null;
+  const evaluatesCandidate = candidate !== null && candidate.revision === normalizedRevision;
+  if (evaluatesCandidate) {
+    if (!accepted) {
+      accepted = { revision: entry.revision, loss: entry.loss, passed: entry.passed, at: entry.at };
+      candidate = null;
+    } else if (entry.source === "user_feedback" || compareRsiEvaluations(entry, accepted) <= 0) {
+      decision = "rollback";
+      rollback = {
+        evaluatedRevision: normalizedRevision,
+        toRevision: accepted.revision,
+        accepted: { ...accepted }
+      };
+      candidate = null;
+    } else {
+      accepted = { revision: entry.revision, loss: entry.loss, passed: entry.passed, at: entry.at };
+      candidate = null;
+      decision = "promoted";
+    }
+  } else {
+    // A baseline run establishes (or refreshes) the accepted benchmark. Any
+    // stale candidate metadata is cleared so only one candidate can be tested.
+    accepted = { revision: entry.revision, loss: entry.loss, passed: entry.passed, at: entry.at };
+    candidate = null;
+  }
+  state.flows[flowId] = { evaluations, accepted, candidate };
+  const normalizedConfig = normalizeRsiConfig(config);
+  const summary = summarizeRsi(state, flowId, normalizedConfig, normalizedRevision);
+  return { entry, summary, decision, rollback, config: normalizedConfig };
+}
+
+export function markRsiCandidate(state, flowId, revision, baseRevision) {
+  Object.assign(state, normalizeRsiState(state));
+  const normalizedRevision = nonNegativeInteger(revision);
+  const normalizedBase = nonNegativeInteger(baseRevision);
+  if (normalizedRevision === null || normalizedBase === null) throw new Error("RSI candidate requires nonnegative revisions");
+  const current = state.flows[flowId] ?? { evaluations: [], accepted: null, candidate: null };
+  if (!current.accepted) throw new Error("RSI candidate requires a recorded baseline evaluation");
+  if (current.accepted.revision !== normalizedBase) {
+    throw new Error(`RSI candidate base revision ${normalizedBase} does not match the accepted baseline r${current.accepted.revision}`);
+  }
+  if (current.candidate) throw new Error(`RSI candidate r${current.candidate.revision} is still awaiting its run`);
+  state.flows[flowId] = { ...current, candidate: { revision: normalizedRevision, baseRevision: normalizedBase } };
+  return state.flows[flowId].candidate;
+}
+
+export function completeRsiRollback(state, flowId, revision) {
+  Object.assign(state, normalizeRsiState(state));
+  const normalizedRevision = nonNegativeInteger(revision);
+  if (normalizedRevision === null) throw new Error("RSI rollback requires a nonnegative revision");
+  const current = state.flows[flowId];
+  if (!current?.accepted) throw new Error("RSI rollback requires an accepted baseline");
+  state.flows[flowId] = {
+    ...current,
+    accepted: { ...current.accepted, revision: normalizedRevision },
+    candidate: null
+  };
+  return state.flows[flowId].accepted;
+}
+
+export function resetRsiRollout(state, flowId) {
+  Object.assign(state, normalizeRsiState(state));
+  const current = state.flows[flowId];
+  if (!current) return { cleared: false };
+  if (!current.accepted && !current.candidate) return { cleared: false };
+  state.flows[flowId] = { ...current, accepted: null, candidate: null };
+  return { cleared: true };
+}
+
+export function resetRsiState(state, flowId) {
+  Object.assign(state, normalizeRsiState(state));
+  const cleared = Object.hasOwn(state.flows, flowId);
+  if (cleared) delete state.flows[flowId];
+  return { cleared };
+}
+
+/**
+ * Carry one workflow's RSI rollout state into a newly imported Session copy.
+ * The evaluations, accepted baseline and pending candidate all refer to the
+ * revision history that stageHistory copies into the new workspace, so keep
+ * them together; otherwise a candidate tested in the copy could never be
+ * compared with (or rolled back to) the accepted baseline.
+ */
+export function inheritRsiFlowState(state, flowId, sourceState) {
+  Object.assign(state, normalizeRsiState(state));
+  const inherited = normalizeRsiState(sourceState).flows[flowId];
+  if (!inherited) {
+    delete state.flows[flowId];
+    return null;
+  }
+  state.flows[flowId] = inherited;
+  return state.flows[flowId];
+}
+
+export function rsiDecisionInstruction(decision, config, options = {}) {
+  normalizeRsiConfig(config);
+  const feedbackNote = options?.source === "user_feedback"
+    ? " The user's feedback counted as a failed evaluation: directly address what the user rejected in the next candidate. Do not rerun the workflow now to fix it."
+    : "";
+  const candidateStep = "Do not execute the workflow again in this invocation: deliver this run's result and finish. Prepare exactly one candidate workflow for the NEXT run: call flow_read(id, view=\"edit\", expected_revision=<current>) and rewrite the complete workflow and affected documents in English with flow_put(flow, expected_revision, candidate=true). Never append lessons or grow the prompt; make the next workflow shorter and clearer. The candidate is saved and activated for the next invocation only; do not run it now.";
+  if (decision === "recorded") {
+    return "The run is complete and the baseline evaluation is recorded. " + candidateStep + feedbackNote;
+  }
+  if (decision === "promoted") {
+    return "The candidate beat the accepted baseline and is now the accepted revision. " + candidateStep + feedbackNote;
+  }
+  if (decision === "rollback") {
+    return "The candidate did not beat the accepted baseline; the accepted baseline was restored automatically as the current version. " + candidateStep + feedbackNote;
+  }
+  if (decision === "reset") {
+    return "RSI history cleared. The next run becomes the accepted baseline; after delivering that run, record flow_rsi and prepare one candidate for the following run.";
+  }
+  return "Record a benchmark evaluation with flow_rsi after this single run.";
+}
+---
+extensions/deepseek-flow/lib/index.js:430:  const publish = previous && (source === "rsi" || source === "restore" || source === "rollback");
+extensions/deepseek-flow/lib/index.js:471:  } else if (previous && options.source !== "rollback") {
+extensions/deepseek-flow/lib/index.js:1372:    description: "Record the single run's benchmark result with loss, passed and evidence. RSI prepares one candidate for the NEXT run and never loops inside this invocation. If the tested candidate beats the accepted baseline it is promoted; if it is worse or rejected, the baseline is restored automatically. On user rejection immediately record action=feedback. action=reset clears history. Never append lessons.",
+extensions/deepseek-flow/lib/index.js:1412:        let rollbackRevision = null;
+extensions/deepseek-flow/lib/index.js:1413:        if (planned.decision === "rollback") {
+extensions/deepseek-flow/lib/index.js:1414:          const target = planned.rollback.toRevision;
+extensions/deepseek-flow/lib/index.js:1422:            source: "rollback",
+extensions/deepseek-flow/lib/index.js:1425:          rollbackRevision = flowRevision(restored.flow);
+extensions/deepseek-flow/lib/index.js:1430:          if (outcome.decision === "rollback") {
+extensions/deepseek-flow/lib/index.js:1431:            if (rollbackRevision === null) throw new Error("RSI state changed concurrently; retry flow_rsi.");
+extensions/deepseek-flow/lib/index.js:1432:            completeRsiRollback(state, flowId, rollbackRevision);
+extensions/deepseek-flow/lib/index.js:1436:        const finalRevision = outcome.decision === "rollback" ? rollbackRevision : revision;
+extensions/deepseek-flow/lib/index.js:1453:          promoted: outcome.decision === "promoted",
+extensions/deepseek-flow/lib/index.js:1454:          rolledBack: outcome.decision === "rollback",
+extensions/deepseek-flow/lib/index.js:1455:          ...(outcome.decision === "rollback" ? {
+extensions/deepseek-flow/lib/index.js:1456:            rollback: {
+extensions/deepseek-flow/lib/index.js:1458:              toRevision: planned.rollback.toRevision,
+extensions/deepseek-flow/lib/index.js:1623:      candidate: { type: "boolean", description: "Save this rewrite as the next-run RSI candidate after flow_rsi. The candidate runs on the next invocation and is promoted only if it beats the accepted baseline; otherwise the baseline is restored automatically. Requires the current revision to be the accepted baseline." },
+extensions/deepseek-flow/skills/deepseek-flow/SKILL.md:30:After each run call `flow_rsi` with finite nonnegative loss, boolean passed and brief evidence. Missing evidence fails. Default loss is 1 - pass rate, target 0, window 2. If the user rejects the result, immediately record `action: "feedback"` with their issue against the relevant flow, even after stabilization.
+extensions/deepseek-flow/skills/deepseek-flow/SKILL.md:32:- `iterate` requires a full rewrite via `flow_put`. Fix the cause across the workflow and affected steps, never append lessons. The rewrite saves and activates immediately. Reload the latest revision with `flow_use` and rerun within the task's limits. Never wait for a Studio save.
+extensions/deepseek-flow/skills/deepseek-flow/SKILL.md:33:- `confirm` keeps documents unchanged. Evaluate again with fresh evidence.
+extensions/deepseek-flow/skills/deepseek-flow/SKILL.md:34:- `stabilize` stops edits until inputs, materials or environment change.
+leo@LeodeMacBook-Air DSH-CVR % grep -rn "createNativeFixture" packages/computer-use/cua-mcp/tests/
+packages/computer-use/cua-mcp/tests/composition.spec.ts:37:import { createNativeFixture } from '../../../../snapshots/session/cua-run-code/native-channel.mjs'
+packages/computer-use/cua-mcp/tests/composition.spec.ts:153:  const native = createNativeFixture(undefined)
+leo@LeodeMacBook-Air DSH-CVR % rm -rf .test-tmp
+leo@LeodeMacBook-Air DSH-CVR % ## Benchmark gate
+
+After each run call `flow_rsi` with finite nonnegative loss, boolean passed and brief evidence. Missing evidence fails. Default loss is 1 - pass rate, target 0. The first run records the accepted baseline; each rewrite is saved as a single candidate (`flow_put(..., candidate=true)`) for the next invocation, promoted only if it beats the accepted baseline, and rolled back automatically otherwise. If the user rejects the result, immediately record `action: "feedback"` with their issue against the relevant flow.
+
+- `recorded`, `promoted` or `rollback`: do not rerun in this invocation. Finish delivering the current result, then read the current flow with `flow_read(id, view="edit", expected_revision=<current>)` and apply a full rewrite via `flow_put(flow, expected_revision, candidate=true)` in English. Never append lessons.
+- `reset`: history is cleared; the next run becomes the new accepted baseline.
+zsh: command not found: ##
+zsh: command not found: flow_rsi
+zsh: command not found: After
+zsh: unknown file attribute:  
+zsh: command not found: action:
+zsh: no matches found: ()
+zsh: command not found: recorded
+zsh: command not found: promoted
+zsh: command not found: rollback
+zsh: parse error near `)'
+zsh: parse error in command substitution
+leo@LeodeMacBook-Air DSH-CVR % node -e '
+const fs = require("node:fs");
+const p = "extensions/deepseek-flow/test/editor-contract.test.mjs";
+let s = fs.readFileSync(p, "utf8");
+s = s.replace("../pnpm-workspace.yaml", "../../../pnpm-workspace.yaml");
+s = s.replace(/^  assert\.match\(workspaceConfig, \/\^autoInstallPeers:\\s\*false\/m\);\n/m, "");
+fs.writeFileSync(p, s);
+'
+leo@LeodeMacBook-Air DSH-CVR % node -e '
+const fs = require("node:fs");
+const p = "extensions/deepseek-flow/test/document-workflow.test.mjs";
+let s = fs.readFileSync(p, "utf8");
+s = s.replace(
+  "join(process.cwd(), \"examples\", \"debug-quality-workflow\")",
+  "fileURLToPath(new URL(\"../examples/debug-quality-workflow\", import.meta.url))"
+);
+fs.writeFileSync(p, s);
+'
+leo@LeodeMacBook-Air DSH-CVR % node -e '
+const fs = require("node:fs");
+const p = "extensions/deepseek-flow/skills/deepseek-flow/SKILL.md";
+const s = fs.readFileSync(p, "utf8");
+const i = s.indexOf("## Benchmark gate");
+if (i === -1) throw new Error("Benchmark gate section not found");
+const next = `## Benchmark gate
+
+After each single run call \`flow_rsi\` with finite nonnegative loss, boolean passed and brief evidence. Missing evidence fails. Default loss is 1 - pass rate, target 0. If the user rejects the result, immediately record \`action: "feedback"\` with their issue against the relevant flow.
+
+- \`recorded\` records the baseline evaluation for the current accepted revision.
+- \`promoted\` promotes a candidate that beat the accepted baseline as the new accepted revision.
+- \`rollback\` automatically restores the accepted baseline when a candidate fails to beat it or is rejected by user feedback.
+- \`reset\` clears RSI history so the next run establishes a fresh baseline.
+
+After \`recorded\`, \`promoted\` or \`rollback\`, do not rerun the workflow in the same invocation. Prepare exactly one next-run candidate by calling \`flow_read(id, view="edit", expected_revision=<current>)\` and rewriting the complete workflow and affected documents in English with \`flow_put(flow, expected_revision, candidate=true)\`. Never append lessons.
+`;
+fs.writeFileSync(p, s.slice(0, i) + next);
+'
+leo@LeodeMacBook-Air DSH-CVR % grep -nE "RSI|Stability|window|candidate|promoted|rolledBack|rollback|nextCall" extensions/deepseek-flow/lib/document-workflow.js
+19:  ["RSI review", "Routing gate: compute the configured loss for this single run. Benchmark gate: deliver the run's result without rerunning; hand off the score, failures and evidence for one flow_rsi evaluation, then prepare exactly one next-run candidate."]
+168:    let candidate = `${base}/STEP.md`;
+170:    while (used.has(resolveInside(docRoot, candidate).toLowerCase())) candidate = `${base}-${suffix++}/STEP.md`;
+171:    docs[nodeId] = candidate;
+172:    used.add(resolveInside(docRoot, candidate).toLowerCase());
+248:    "## RSI",
+253:    "- Cadence: run the active workflow once per invocation and deliver its result. After `flow_rsi`, prepare exactly one candidate for the NEXT run with `flow_put(candidate=true)`; never loop RSI inside one run.",
+254:    "- Rollout: a candidate becomes the accepted baseline only when its next run beats the accepted result; otherwise the accepted baseline is restored automatically."
+325:    "Run the active workflow once per invocation and deliver its result; never rerun to optimize inside the same invocation. Require evidence for every hard check. Report the run outcome without a step ID, then call flow_rsi once with loss, passed and evidence. If flow_rsi returns nextCall, prepare exactly one candidate for the NEXT run via flow_read(view=edit) and flow_put(candidate=true, expected_revision); never append lessons and never execute that candidate now. A tested candidate is promoted only if it beats the accepted baseline; otherwise the accepted baseline is restored automatically.",
+420:    const candidates = [
+425:    for (const candidate of candidates) {
+426:      content = await read(resolveInside(root, candidate));
+leo@LeodeMacBook-Air DSH-CVR % sed -n '1370,1470p' extensions/deepseek-flow/lib/index.js
+  ctx.tools.register(defineTool({
+    name: "flow_rsi",
+    description: "Record the single run's benchmark result with loss, passed and evidence. RSI prepares one candidate for the NEXT run and never loops inside this invocation. If the tested candidate beats the accepted baseline it is promoted; if it is worse or rejected, the baseline is restored automatically. On user rejection immediately record action=feedback. action=reset clears history. Never append lessons.",
+    parameters: {
+      flow_id: { type: "string", description: "Optional workflow id; default activeFlowId." },
+      expected_revision: expectedRevision,
+      action: { type: "string", description: "record (default), feedback, or reset." },
+      loss: { type: "number", description: "Evaluated loss (finite number >= 0; lower is better). Required for record; optional for feedback (default 1)." },
+      passed: { type: "boolean", description: "True only when every hard benchmark gate passed with verifiable evidence. Required for record; ignored for feedback (always treated as failed)." },
+      feedback: { type: "string", description: "Required when action=feedback: the user's feedback describing what is wrong or what needs to change. Stored with the evaluation." },
+      note: { type: "string", description: "Optional one-line evidence or failure summary." }
+    },
+    output: { schema: { type: "json" }, render: renderJson },
+    async execute(args, exec) {
+      const sessionId = sessionOf(exec);
+      if (!sessionId) throw new Error("No current session");
+      const action = String(args.action ?? "record").trim().toLowerCase();
+      if (!["record", "feedback", "reset"].includes(action)) throw new Error("flow_rsi action must be record, feedback or reset");
+      const requestedFlowId = typeof args.flow_id === "string" && args.flow_id.trim() ? args.flow_id.trim() : null;
+      const flowId = requestedFlowId ?? await reportingFlowId(host, sessionId);
+      if (!flowId) throw new Error("No active workflow. Create or activate one, or pass flow_id explicitly.");
+      const stored = await host.store.listFlow(sessionId, flowId);
+      if (!stored) throw new Error(`Flow ${flowId} was not found in this session or shared templates`);
+      checkRevision(stored, args.expected_revision);
+      const revision = flowRevision(stored);
+      const rsi = normalizeRsiConfig(stored.rsi);
+      const recordAndAct = async ({ passed, loss, feedback, note, source, action: mode }) => {
+        const params = {
+          flowId,
+          revision,
+          passed,
+          loss,
+          note,
+          ...(feedback !== undefined ? { feedback } : {}),
+          ...(source !== undefined ? { source } : {}),
+          now: Date.now(),
+          config: rsi
+        };
+        const planned = recordRsiEvaluation(
+          structuredClone(await host.uiState.getRsiState(sessionId)),
+          params
+        );
+        let rollbackRevision = null;
+        if (planned.decision === "rollback") {
+          const target = planned.rollback.toRevision;
+          const snapshot = await host.store.version(sessionId, stored, target);
+          if (!snapshot) {
+            throw new Error(`Cannot roll back flow ${flowId}: accepted baseline r${target} is no longer available.`);
+          }
+          const restored = await saveSessionFlow(host, { ...snapshot, docRoot: stored.docRoot }, sessionId, {
+            expectedRevision: revision,
+            documentPolicy: "prefer-flow",
+            source: "rollback",
+            activate: true
+          });
+          rollbackRevision = flowRevision(restored.flow);
+        }
+        let outcome;
+        await host.uiState.updateRsiState(sessionId, (state) => {
+          outcome = recordRsiEvaluation(state, params);
+          if (outcome.decision === "rollback") {
+            if (rollbackRevision === null) throw new Error("RSI state changed concurrently; retry flow_rsi.");
+            completeRsiRollback(state, flowId, rollbackRevision);
+          }
+          return state;
+        });
+        const finalRevision = outcome.decision === "rollback" ? rollbackRevision : revision;
+        const summary = summarizeRsi(await host.uiState.getRsiState(sessionId), flowId, rsi, finalRevision);
+        return {
+          ok: true,
+          sessionId,
+          flowId,
+          flowName: stored.name ?? flowId,
+          revision: finalRevision,
+          evaluatedRevision: revision,
+          action: mode,
+          ...(mode === "feedback" ? { feedback } : {}),
+          rsi: outcome.config,
+          evaluation: outcome.entry,
+          summary,
+          accepted: summary.accepted,
+          candidate: summary.candidate,
+          decision: outcome.decision,
+          promoted: outcome.decision === "promoted",
+          rolledBack: outcome.decision === "rollback",
+          ...(outcome.decision === "rollback" ? {
+            rollback: {
+              fromRevision: revision,
+              toRevision: planned.rollback.toRevision,
+              revision: finalRevision
+            }
+          } : {}),
+          nextCall: { tool: "flow_read", arguments: { id: flowId, view: "edit", expected_revision: finalRevision } },
+          next: rsiDecisionInstruction(outcome.decision, outcome.config, { source: outcome.entry.source })
+        };
+      };
+      if (action === "reset") {
+        const result = await host.uiState.updateRsiState(sessionId, (state) => resetRsiState(state, flowId));
+        return {
+          ok: true,
+          sessionId,
+leo@LeodeMacBook-Air DSH-CVR % node --test extensions/deepseek-flow/test/editor-contract.test.mjs
+node:internal/fs/promises:1345
+  return new FileHandle(await PromisePrototypeThen(
+                        ^
+
+Error: ENOENT: no such file or directory, open '/Users/leo/Documents/pnpm-workspace.yaml'
+    at async open (node:internal/fs/promises:1345:25)
+    at async readFile (node:internal/fs/promises:2003:14)
+    at async file:///Users/leo/Documents/GitHub/DSH-CVR/extensions/deepseek-flow/test/editor-contract.test.mjs:20:25 {
+  errno: -2,
+  code: 'ENOENT',
+  syscall: 'open',
+  path: '/Users/leo/Documents/pnpm-workspace.yaml'
+}
+
+Node.js v24.24.0
+✖ extensions/deepseek-flow/test/editor-contract.test.mjs (83.025333ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 0
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 90.6395
+
+✖ failing tests:
+
+test at extensions/deepseek-flow/test/editor-contract.test.mjs:1:1
+✖ extensions/deepseek-flow/test/editor-contract.test.mjs (83.025333ms)
+  'test failed'
+leo@LeodeMacBook-Air DSH-CVR % rm -rf .test-tmp
+leo@LeodeMacBook-Air DSH-CVR % node --test extensions/deepseek-flow/test/editor-contract.test.mjs
+node:internal/fs/promises:1345
+node:internal/fs/promises:1345
+  return new FileHandle(await PromisePrototypeThen(
+                        ^
+
+Error: ENOENT: no such file or directory, open '/Users/leo/Documents/pnpm-workspace.yaml'
+    at async open (node:internal/fs/promises:1345:25)
+    at async readFile (node:internal/fs/promises:2003:14)
+    at async file:///Users/leo/Documents/GitHub/DSH-CVR/extensions/deepseek-flow/test/editor-contract.test.mjs:20:25 {
+  errno: -2,
+  code: 'ENOENT',
+  syscall: 'open',
+  path: '/Users/leo/Documents/pnpm-workspace.yaml'
+}
+
+Node.js v24.24.0
+✖ extensions/deepseek-flow/test/editor-contract.test.mjs (59.131458ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 0
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 66.883166
+
+✖ failing tests:
+
+test at extensions/deepseek-flow/test/editor-contract.test.mjs:1:1
+✖ extensions/deepseek-flow/test/editor-contract.test.mjs (59.131458ms)
+  'test failed'
+zsh: no such file or directory: node:internal/fs/promises:1345
+leo@LeodeMacBook-Air DSH-CVR % 

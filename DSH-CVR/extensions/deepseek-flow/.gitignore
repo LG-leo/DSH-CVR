@@ -1,0 +1,5 @@
+node_modules/
+*.tmp
+.DS_Store
+qa/ui-preview-*.svg
+.test-tmp/

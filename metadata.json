@@ -1,0 +1,8 @@
+{
+  "name": "DeepSeek Harness (DSH) Control Panel",
+  "description": "Web control panel, session harness, and configuration inspector for DeepSeek Harness (DSH)",
+  "capabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ],
+  "permissions": []
+}
