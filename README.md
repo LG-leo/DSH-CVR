@@ -49,6 +49,17 @@
 
 **桌面端打包配置（按需）**：运行 `pnpm --filter @deepseek-ai/dsh-desktop run check:package` 或正式打包前，需将 `apps/desktop/.env.macos.example` 复制为本地 `apps/desktop/.env.macos` 并填写配置（切勿提交到仓库）。
 
+---
+
+#### web - 验证：
+
+1. clash verge rev mihomo-MetaCubeX core没有加入到里面
+2. 插件类正常运作
+3. 不知道为什么，deepseek harness账号是同步官方版本的
+4. 但是model不同步官方版本
+5. 然后到话，extension（dsh-deepseek-flow）没有被正确加载
+
+
 ### 常用验证命令（zsh）
 
 ```zsh
