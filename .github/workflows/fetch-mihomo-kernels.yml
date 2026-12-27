@@ -1,4 +1,4 @@
-name: Fetch Clash (Mihomo) Kernels (Linux & Windows)
+name: Fetch Clash (Mihomo) Kernels (Linux, Windows & macOS)
 
 on:
   workflow_dispatch:
@@ -29,10 +29,10 @@ permissions:
 
 jobs:
   fetch-kernels:
-    name: Download & verify 8 mihomo kernels
+    name: Download & verify 12 mihomo kernels
     runs-on: ubuntu-latest
     steps:
-      - name: Download, extract, and verify Linux & Windows mihomo kernels
+      - name: Download, extract, and verify Linux, Windows & macOS mihomo kernels
         env:
           GH_TOKEN: ${{ github.token }}
           STABLE_REQ: ${{ inputs.stable_version || 'v1.19.36' }}
@@ -43,6 +43,7 @@ jobs:
           OUT_ROOT="mihomo-kernels"
           LINUX_DIR="$OUT_ROOT/clash-verge-内核- Linux"
           WIN_DIR="$OUT_ROOT/clash-verge-内核- Windows"
+          MAC_DIR="$OUT_ROOT/clash-verge-内核- macOS"
           TMP_DIR="$(mktemp -d)"
           trap 'rm -rf "$TMP_DIR"' EXIT
 
@@ -50,7 +51,9 @@ jobs:
             "$LINUX_DIR/amd64" \
             "$LINUX_DIR/arm64" \
             "$WIN_DIR/amd64" \
-            "$WIN_DIR/arm64"
+            "$WIN_DIR/arm64" \
+            "$MAC_DIR/amd64" \
+            "$MAC_DIR/arm64"
 
           # Query MetaCubeX/mihomo releases for exact asset URLs and SHA-256 digests.
           fetch_release_json() {
@@ -138,7 +141,7 @@ jobs:
             mv "$exe" "$target"
           }
 
-          # 4 Stable (v1.19.36)
+          # 6 Stable (Linux, Windows, macOS)
           download_and_verify "$TMP_DIR/stable.json" "mihomo-linux-amd64-${STABLE_TAG}.gz"
           extract_gz "mihomo-linux-amd64-${STABLE_TAG}.gz" "$LINUX_DIR/amd64/verge-mihomo"
 
@@ -151,7 +154,13 @@ jobs:
           download_and_verify "$TMP_DIR/stable.json" "mihomo-windows-arm64-${STABLE_TAG}.zip"
           extract_zip_exe "mihomo-windows-arm64-${STABLE_TAG}.zip" "$WIN_DIR/arm64/verge-mihomo.exe"
 
-          # 4 Alpha (alpha-500a0d7 or latest)
+          download_and_verify "$TMP_DIR/stable.json" "mihomo-darwin-amd64-${STABLE_TAG}.gz"
+          extract_gz "mihomo-darwin-amd64-${STABLE_TAG}.gz" "$MAC_DIR/amd64/verge-mihomo"
+
+          download_and_verify "$TMP_DIR/stable.json" "mihomo-darwin-arm64-${STABLE_TAG}.gz"
+          extract_gz "mihomo-darwin-arm64-${STABLE_TAG}.gz" "$MAC_DIR/arm64/verge-mihomo"
+
+          # 6 Alpha (Linux, Windows, macOS)
           download_and_verify "$TMP_DIR/alpha.json" "mihomo-linux-amd64-${ALPHA_VER}.gz"
           extract_gz "mihomo-linux-amd64-${ALPHA_VER}.gz" "$LINUX_DIR/amd64/verge-mihomo-alpha"
 
@@ -164,36 +173,50 @@ jobs:
           download_and_verify "$TMP_DIR/alpha.json" "mihomo-windows-arm64-${ALPHA_VER}.zip"
           extract_zip_exe "mihomo-windows-arm64-${ALPHA_VER}.zip" "$WIN_DIR/arm64/verge-mihomo-alpha.exe"
 
+          download_and_verify "$TMP_DIR/alpha.json" "mihomo-darwin-amd64-${ALPHA_VER}.gz"
+          extract_gz "mihomo-darwin-amd64-${ALPHA_VER}.gz" "$MAC_DIR/amd64/verge-mihomo-alpha"
+
+          download_and_verify "$TMP_DIR/alpha.json" "mihomo-darwin-arm64-${ALPHA_VER}.gz"
+          extract_gz "mihomo-darwin-arm64-${ALPHA_VER}.gz" "$MAC_DIR/arm64/verge-mihomo-alpha"
+
           # Verify expected binary format and CPU architecture (case-insensitive).
           check_arch() {
             local f="$1"
             local expected_fmt="$2"
-            local expected_arch="$3"
+            local expected_arch_re="$3"
             local info
             info="$(file -b "$f")"
             echo "$f -> $info"
             shopt -s nocasematch
-            if [[ "$info" != *"$expected_fmt"* || "$info" != *"$expected_arch"* ]]; then
+            if [[ "$info" != *"$expected_fmt"* || ! "$info" =~ ($expected_arch_re) ]]; then
               shopt -u nocasematch
-              echo "Architecture check failed for $f: expected '$expected_fmt' + '$expected_arch', got '$info'" >&2
+              echo "Architecture check failed for $f: expected '$expected_fmt' + /${expected_arch_re}/i, got '$info'" >&2
               exit 1
             fi
             shopt -u nocasematch
           }
 
-          check_arch "$LINUX_DIR/amd64/verge-mihomo" "ELF 64-bit" "x86-64"
-          check_arch "$LINUX_DIR/amd64/verge-mihomo-alpha" "ELF 64-bit" "x86-64"
-          check_arch "$LINUX_DIR/arm64/verge-mihomo" "ELF 64-bit" "aarch64"
-          check_arch "$LINUX_DIR/arm64/verge-mihomo-alpha" "ELF 64-bit" "aarch64"
-          check_arch "$WIN_DIR/amd64/verge-mihomo.exe" "PE32+" "x86-64"
-          check_arch "$WIN_DIR/amd64/verge-mihomo-alpha.exe" "PE32+" "x86-64"
-          check_arch "$WIN_DIR/arm64/verge-mihomo.exe" "PE32+" "aarch64"
-          check_arch "$WIN_DIR/arm64/verge-mihomo-alpha.exe" "PE32+" "aarch64"
+          check_arch "$LINUX_DIR/amd64/verge-mihomo" "ELF 64-bit" "x86-64|x86_64"
+          check_arch "$LINUX_DIR/amd64/verge-mihomo-alpha" "ELF 64-bit" "x86-64|x86_64"
+          check_arch "$LINUX_DIR/arm64/verge-mihomo" "ELF 64-bit" "aarch64|arm64"
+          check_arch "$LINUX_DIR/arm64/verge-mihomo-alpha" "ELF 64-bit" "aarch64|arm64"
+          check_arch "$WIN_DIR/amd64/verge-mihomo.exe" "PE32+" "x86-64|x86_64"
+          check_arch "$WIN_DIR/amd64/verge-mihomo-alpha.exe" "PE32+" "x86-64|x86_64"
+          check_arch "$WIN_DIR/arm64/verge-mihomo.exe" "PE32+" "aarch64|arm64"
+          check_arch "$WIN_DIR/arm64/verge-mihomo-alpha.exe" "PE32+" "aarch64|arm64"
+          check_arch "$MAC_DIR/amd64/verge-mihomo" "Mach-O 64-bit" "x86-64|x86_64"
+          check_arch "$MAC_DIR/amd64/verge-mihomo-alpha" "Mach-O 64-bit" "x86-64|x86_64"
+          check_arch "$MAC_DIR/arm64/verge-mihomo" "Mach-O 64-bit" "aarch64|arm64"
+          check_arch "$MAC_DIR/arm64/verge-mihomo-alpha" "Mach-O 64-bit" "aarch64|arm64"
 
           test -x "$LINUX_DIR/amd64/verge-mihomo"
           test -x "$LINUX_DIR/amd64/verge-mihomo-alpha"
           test -x "$LINUX_DIR/arm64/verge-mihomo"
           test -x "$LINUX_DIR/arm64/verge-mihomo-alpha"
+          test -x "$MAC_DIR/amd64/verge-mihomo"
+          test -x "$MAC_DIR/amd64/verge-mihomo-alpha"
+          test -x "$MAC_DIR/arm64/verge-mihomo"
+          test -x "$MAC_DIR/arm64/verge-mihomo-alpha"
 
           (
             cd "$OUT_ROOT"
@@ -206,6 +229,10 @@ jobs:
               "clash-verge-内核- Windows/amd64/verge-mihomo-alpha.exe" \
               "clash-verge-内核- Windows/arm64/verge-mihomo.exe" \
               "clash-verge-内核- Windows/arm64/verge-mihomo-alpha.exe" \
+              "clash-verge-内核- macOS/amd64/verge-mihomo" \
+              "clash-verge-内核- macOS/amd64/verge-mihomo-alpha" \
+              "clash-verge-内核- macOS/arm64/verge-mihomo" \
+              "clash-verge-内核- macOS/arm64/verge-mihomo-alpha" \
               > SHA256SUMS.txt
           )
 
@@ -219,13 +246,13 @@ jobs:
             cat "$OUT_ROOT/SHA256SUMS.txt"
             echo '```'
             echo ""
-            echo "> Note: GitHub Actions artifact zip strips POSIX \`+x\` bits; run \`chmod +x\` on the 4 Linux binaries after extracting on Linux/macOS."
+            echo "> Note: GitHub Actions artifact zip strips POSIX \`+x\` bits; run \`chmod +x\` on the 4 Linux and 4 macOS binaries after extracting on Linux/macOS."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload kernels artifact
         uses: actions/upload-artifact@v4
         with:
-          name: mihomo-kernels-linux-windows
+          name: mihomo-kernels-linux-windows-macos
           path: mihomo-kernels/
           if-no-files-found: error
           retention-days: 30
