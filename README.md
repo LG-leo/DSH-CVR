@@ -41,10 +41,13 @@
 
 ### 待办 / 还缺什么
 
-1. **桌面端打包配置（按需）**：运行 `pnpm --filter @deepseek-ai/dsh-desktop run check:package` 或正式打包前，需将 `apps/desktop/.env.macos.example` 复制为本地 `apps/desktop/.env.macos` 并填写配置（切勿提交到仓库）。
-2. **拉取 Mihomo 内核（按需）**：在 GitHub Actions 手动运行 **Fetch Clash (Mihomo) Kernels (Linux & Windows)**，下载并解压至仓库根目录；Linux/macOS 解压后需补执行权限 `chmod +x`。
-3. **文档同步（可选）**：`extensions/deepseek-flow/CHANGELOG.md` 仍保留旧的 RSI v1 描述，而代码、`SKILL.md` 和测试已统一为 v2，后续可顺手补充一条 v2 说明；`packages/util/official-bundles/` 中的离线展示目录 `CONNECTOR_BUNDLES` / `OFFICIAL_CONNECTOR_CATALOG` 若后续不再需要展示也可再清理。
-4. **全量复检（可选）**：在本地完整仓库执行一次 `pnpm run build:check` 与 `pnpm run lint` 确认全仓零回归。
+1. 验证web的基础功能
+2. desktop打包流程验证
+3. 成功打包desktop
+4. 添加新功能
+5. 发布DeepSeek-Harness-Clash-Verge-Rev(DSH-CVR)0.1r.c.
+
+**桌面端打包配置（按需）**：运行 `pnpm --filter @deepseek-ai/dsh-desktop run check:package` 或正式打包前，需将 `apps/desktop/.env.macos.example` 复制为本地 `apps/desktop/.env.macos` 并填写配置（切勿提交到仓库）。
 
 ### 常用验证命令（zsh）
 
