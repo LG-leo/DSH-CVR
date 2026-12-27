@@ -128,13 +128,16 @@ export function resolveKernelBinary(
   if (fromDataDir) return fromDataDir
 
   if (options.resourcesPath !== undefined && options.resourcesPath.trim() !== '') {
+    const resourceDir = join(options.resourcesPath, 'cvr-kernel')
     const siblingDir = join(dirname(options.resourcesPath), 'cvr-kernel')
-    const siblingCandidate = firstExistingBinary([
+    const resourceCandidate = firstExistingBinary([
+      join(resourceDir, archSubdir()),
+      resourceDir,
       join(siblingDir, archSubdir()),
       siblingDir,
     ])
-    const fromSibling = check(siblingCandidate, 'app-sibling')
-    if (fromSibling) return fromSibling
+    const fromResources = check(resourceCandidate, 'app-sibling')
+    if (fromResources) return fromResources
   }
 
   if (options.devRepoRoot !== undefined && options.devRepoRoot.trim() !== '') {
@@ -192,6 +195,7 @@ export class CvrKernelManager {
   private readonly logBuffer: string[] = []
   private readonly options: KernelPathsOptions
   private stopping = false
+  private startGeneration = 0
 
   constructor(options: KernelPathsOptions) {
     this.options = options
@@ -244,6 +248,7 @@ export class CvrKernelManager {
     if (this.child !== undefined && this.state === 'running') return
     if (this.child !== undefined) await this.stop()
 
+    const generation = ++this.startGeneration
     this.state = 'starting'
     this.lastError = undefined
     this.version = undefined
@@ -318,14 +323,16 @@ export class CvrKernelManager {
       this.state = 'running'
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      if (spawned !== undefined) {
-        await this.stop()
+      if (this.startGeneration === generation) {
+        if (spawned !== undefined && this.child === spawned) {
+          await this.stop()
+        }
+        this.state = 'error'
+        this.lastError = message
+        this.controllerUrl = undefined
+        this.secret = undefined
+        this.version = undefined
       }
-      this.state = 'error'
-      this.lastError = message
-      this.controllerUrl = undefined
-      this.secret = undefined
-      this.version = undefined
       throw error
     }
   }
@@ -405,11 +412,13 @@ export class CvrKernelManager {
       }
       sendSignal('SIGTERM')
     })
-    if (this.child === child) this.child = undefined
-    this.state = 'stopped'
-    this.controllerUrl = undefined
-    this.secret = undefined
-    this.version = undefined
+    if (this.child === child) {
+      this.child = undefined
+      this.state = 'stopped'
+      this.controllerUrl = undefined
+      this.secret = undefined
+      this.version = undefined
+    }
   }
 
   async reload(config: CvrProxyConfig): Promise<void> {

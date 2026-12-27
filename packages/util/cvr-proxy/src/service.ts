@@ -41,6 +41,13 @@ export class CvrProxyService {
   private disposeGlobalProxy: (() => Promise<void>) | undefined
   private activePolicy: ProxyPolicy | undefined
   private readonly hasCvrLlm: boolean
+  private operationChain: Promise<void> = Promise.resolve()
+
+  private enqueue<T>(operation: () => Promise<T>): Promise<T> {
+    const next = this.operationChain.then(operation, operation)
+    this.operationChain = next.then(() => undefined, () => undefined)
+    return next
+  }
 
   constructor(
     initialConfig: CvrProxyConfigPatch,
@@ -133,51 +140,57 @@ export class CvrProxyService {
 
   /** Apply a partial config update and bring gateway/sidecar/global proxy in sync. */
   async applyConfig(patch: CvrProxyConfigPatch): Promise<CvrProxyStatus> {
-    const previous = this.config
-    this.config = mergeCvrProxyConfig(previous, patch)
+    return await this.enqueue(async () => {
+      const previous = this.config
+      this.config = mergeCvrProxyConfig(previous, patch)
 
-    const sidecarNeeded = this.config.mode === 'cvr-sidecar'
-    const sidecarChanged = previous.cvrMixedPort !== this.config.cvrMixedPort
-      || previous.cvrControllerPort !== this.config.cvrControllerPort
-      || previous.kernelPath !== this.config.kernelPath
-      || previous.processName !== this.config.processName
-      || previous.profilePath !== this.config.profilePath
+      const sidecarNeeded = this.config.mode === 'cvr-sidecar'
+      const sidecarChanged = previous.cvrMixedPort !== this.config.cvrMixedPort
+        || previous.cvrControllerPort !== this.config.cvrControllerPort
+        || previous.kernelPath !== this.config.kernelPath
+        || previous.processName !== this.config.processName
+        || previous.profilePath !== this.config.profilePath
 
-    if (!sidecarNeeded && this.kernel.currentState !== 'stopped') {
-      await this.kernel.stop()
-    } else if (sidecarNeeded && sidecarChanged && this.kernel.currentState === 'running') {
-      await this.kernel.stop()
-    }
-
-    if (previous.gatewayPort !== this.config.gatewayPort && this.gateway.isRunning) {
-      await this.releaseGlobalProxy()
-      await this.gateway.stop()
-    }
-
-    if (sidecarNeeded && this.kernel.currentState !== 'running') {
-      try {
-        await this.kernel.start(this.config)
-      } catch (_error) {
-        // Keep the gateway running so fail-closed policy blocks leaks instead of bypassing.
+      if (!sidecarNeeded && this.kernel.currentState !== 'stopped') {
+        await this.kernel.stop()
+      } else if (sidecarNeeded && sidecarChanged && this.kernel.currentState === 'running') {
+        await this.kernel.stop()
       }
-    }
 
-    await this.syncRouting()
-    return this.getStatus()
+      if (previous.gatewayPort !== this.config.gatewayPort && this.gateway.isRunning) {
+        await this.releaseGlobalProxy()
+        await this.gateway.stop()
+      }
+
+      if (sidecarNeeded && this.kernel.currentState !== 'running') {
+        try {
+          await this.kernel.start(this.config)
+        } catch (_error) {
+          // Keep the gateway running so fail-closed policy blocks leaks instead of bypassing.
+        }
+      }
+
+      await this.syncRouting()
+      return this.getStatus()
+    })
   }
 
   /** Explicitly start the isolated MetaCubeX/Mihomo sidecar process. */
   async startKernel(): Promise<CvrProxyStatus> {
-    await this.kernel.start(this.config)
-    await this.syncRouting()
-    return this.getStatus()
+    return await this.enqueue(async () => {
+      await this.kernel.start(this.config)
+      await this.syncRouting()
+      return this.getStatus()
+    })
   }
 
   /** Explicitly stop the isolated MetaCubeX/Mihomo sidecar process. */
   async stopKernel(): Promise<CvrProxyStatus> {
-    await this.kernel.stop()
-    await this.syncRouting()
-    return this.getStatus()
+    return await this.enqueue(async () => {
+      await this.kernel.stop()
+      await this.syncRouting()
+      return this.getStatus()
+    })
   }
 
   /** List selectable proxy groups from the running isolated sidecar. */
@@ -237,8 +250,10 @@ export class CvrProxyService {
 
   /** Tear down global proxy hooks, the gateway listener, and the isolated sidecar process. */
   async dispose(): Promise<void> {
-    await this.releaseGlobalProxy()
-    await this.gateway.stop()
-    await this.kernel.stop()
+    await this.enqueue(async () => {
+      await this.releaseGlobalProxy()
+      await this.gateway.stop()
+      await this.kernel.stop()
+    })
   }
 }
