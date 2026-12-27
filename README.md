@@ -41,8 +41,8 @@
 
 ### 待办 / 还缺什么
 
-1. 验证web的基础功能
-2. desktop打包流程验证
+1. 验证web的基础功能《基本通过》
+2. desktop打包流程验证《正在制作》
 3. 成功打包desktop
 4. 添加新功能
 5. 发布DeepSeek-Harness-Clash-Verge-Rev(DSH-CVR)0.1r.c.
@@ -54,11 +54,6 @@
 #### web - 验证：
 
 1. clash verge rev mihomo-MetaCubeX core没有加入到里面
-2. 插件类正常运作
-3. 不知道为什么，deepseek harness账号是同步官方版本的
-4. 但是model不同步官方版本
-5. 然后到话，extension（dsh-deepseek-flow）没有被正确加载
-
 
 ### 常用验证命令（zsh）
 
@@ -72,7 +67,8 @@ pnpm run build:check
 
 `pnpm run start:web`
 
-website wrong:project-doc-site: docs/user/guide/index.zh.md
-links to missing path "../../../README.zh.md".
+[ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL] @deepseek-ai/website@0.0.1 dev: `vitepress dev . --host 127.0.0.1 --port 5173`
+Exit status 1
 
 `pnpm --filter @deepseek-ai/website build`
+
