@@ -80,7 +80,7 @@ export const en = {
 export type CvrProxyLocaleKey = keyof typeof en
 
 /** Simplified Chinese dictionary. */
-export const zh = {
+export const zh: Record<CvrProxyLocaleKey, string> = {
   nav: 'CVR 代理',
   title: 'DSH-CVR 出口代理',
   intro: '将 AI 请求、受管子进程和内置浏览器统一收敛到一个仅监听回环地址的 DSH-CVR 网关，并由独立外部的 MetaCubeX/Mihomo 侧车进程转发。',
@@ -153,10 +153,10 @@ export const zh = {
   stateRunning: '运行中',
   stateError: '错误',
   unavailable: '当前部署未挂载 dsh-cvr-proxy 宿主插件。',
-} satisfies Record<CvrProxyLocaleKey, string>
+}
 
 /** Japanese dictionary. */
-export const ja = {
+export const ja: Record<CvrProxyLocaleKey, string> = {
   ...en,
   nav: 'CVR プロキシ',
   title: 'DSH-CVR 送信プロキシ',
@@ -169,10 +169,10 @@ export const ja = {
   stateStarting: '起動中',
   stateRunning: '実行中',
   stateError: 'エラー',
-} satisfies Record<CvrProxyLocaleKey, string>
+}
 
 /** Spanish dictionary. */
-export const es = {
+export const es: Record<CvrProxyLocaleKey, string> = {
   ...en,
   nav: 'Proxy CVR',
   title: 'Proxy de salida DSH-CVR',
@@ -185,10 +185,10 @@ export const es = {
   stateStarting: 'Iniciando',
   stateRunning: 'En ejecución',
   stateError: 'Error',
-} satisfies Record<CvrProxyLocaleKey, string>
+}
 
 /** French dictionary. */
-export const fr = {
+export const fr: Record<CvrProxyLocaleKey, string> = {
   ...en,
   nav: 'Proxy CVR',
   title: 'Proxy sortant DSH-CVR',
@@ -201,10 +201,10 @@ export const fr = {
   stateStarting: 'Démarrage',
   stateRunning: 'Actif',
   stateError: 'Erreur',
-} satisfies Record<CvrProxyLocaleKey, string>
+}
 
 /** German dictionary. */
-export const de = {
+export const de: Record<CvrProxyLocaleKey, string> = {
   ...en,
   nav: 'CVR-Proxy',
   title: 'DSH-CVR-Ausgangsproxy',
@@ -217,10 +217,10 @@ export const de = {
   stateStarting: 'Startet',
   stateRunning: 'Läuft',
   stateError: 'Fehler',
-} satisfies Record<CvrProxyLocaleKey, string>
+}
 
 /** Russian dictionary. */
-export const ru = {
+export const ru: Record<CvrProxyLocaleKey, string> = {
   ...en,
   nav: 'CVR Прокси',
   title: 'Исходящий прокси DSH-CVR',
@@ -233,10 +233,10 @@ export const ru = {
   stateStarting: 'Запуск',
   stateRunning: 'Работает',
   stateError: 'Ошибка',
-} satisfies Record<CvrProxyLocaleKey, string>
+}
 
 /** Portuguese dictionary. */
-export const pt = {
+export const pt: Record<CvrProxyLocaleKey, string> = {
   ...en,
   nav: 'Proxy CVR',
   title: 'Proxy de saída DSH-CVR',
@@ -249,4 +249,4 @@ export const pt = {
   stateStarting: 'Iniciando',
   stateRunning: 'Em execução',
   stateError: 'Erro',
-} satisfies Record<CvrProxyLocaleKey, string>
+}

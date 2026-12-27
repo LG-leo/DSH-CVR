@@ -3,7 +3,7 @@
  * alongside Models (API Key).
  */
 
-import { useCallback, useEffect, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useState } from 'react'
 import clsx from 'clsx'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { CvrDelayResult, CvrProxyGroup, CvrProxyMode, CvrProxyStatus } from '../types.ts'
@@ -69,7 +69,7 @@ function parsePort(raw: string, fallback: number): number {
  * Render the DSH-CVR egress proxy & isolated MetaCubeX/Mihomo settings page.
  * @param props - runtime and locale props injected by the Settings shell.
  */
-export function CvrProxySection({ t }: CvrProxySectionProps) {
+export function CvrProxySection({ t }: CvrProxySectionProps): ReactNode {
   const [status, setStatus] = useState<CvrProxyStatus | undefined>(undefined)
   const [draft, setDraft] = useState<DraftState | undefined>(undefined)
   const [groups, setGroups] = useState<readonly CvrProxyGroup[]>([])

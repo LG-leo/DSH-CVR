@@ -51,7 +51,7 @@ declare module '@deepseek-ai/cordis' {
 }
 
 /** Validated configuration schema for `cvr-proxy`. */
-export const Config = z.object({
+export const Config: z<Config> = z.object({
   mode: z.union(['off', 'gateway-direct', 'cvr-sidecar', 'external-proxy'] as const).default('off'),
   gatewayPort: z.number().default(DEFAULT_CVR_GATEWAY_PORT),
   cvrMixedPort: z.number().default(DEFAULT_CVR_MIXED_PORT),

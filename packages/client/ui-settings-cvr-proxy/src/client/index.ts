@@ -26,7 +26,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 const NS = 'settings.cvrProxy'
 
 /** Required client services. */
-export const inject = ['slots', 'locale']
+export const inject = ['slots', 'locale'] as const
 
 function CvrProxyNavIcon({ size }: PropsRuntime<'settings.section.icon'>) {
   return createElement(IconGlobeOutlineMedium, { size })

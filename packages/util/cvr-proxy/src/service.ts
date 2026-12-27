@@ -64,7 +64,11 @@ export class CvrProxyService {
   }
 
   /** Compute the active Electron `session.setProxy` configuration derived from the gateway policy. */
-  getElectronProxyConfig() {
+  getElectronProxyConfig(): {
+    readonly mode: 'direct' | 'fixed_servers'
+    readonly proxyRules?: string
+    readonly proxyBypassRules?: string
+  } {
     if (this.activePolicy === undefined) return { mode: 'direct' as const }
     return resolveElectronProxyConfig(this.activePolicy)
   }
