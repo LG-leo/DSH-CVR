@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   createScaffoldFlow,
   documentWorkflowInternals,
@@ -13,9 +14,7 @@ import {
 } from "../lib/document-workflow.js";
 
 async function fixture() {
-  const testRoot = join(process.cwd(), ".test-tmp");
-  await mkdir(testRoot, { recursive: true });
-  const root = await mkdtemp(join(testRoot, "deepseek-flow-test-"));
+  const root = await mkdtemp(join(tmpdir(), "deepseek-flow-test-"));
   const flow = normalizeDocumentFlow(createScaffoldFlow({
     id: "release-flow",
     name: "发布工作流",
@@ -164,9 +163,7 @@ test("bounded feedback loops preserve deterministic document order and render th
 });
 
 test("generated WORKFLOW.md records executable gate formulas and input predicates", async () => {
-  const testRoot = join(process.cwd(), ".test-tmp");
-  await mkdir(testRoot, { recursive: true });
-  const root = await mkdtemp(join(testRoot, "deepseek-flow-logic-doc-"));
+  const root = await mkdtemp(join(tmpdir(), "deepseek-flow-logic-doc-"));
   const flow = normalizeDocumentFlow(createScaffoldFlow({
     id: "logic-doc",
     name: "逻辑语义",
@@ -224,7 +221,7 @@ test("rejects document paths that escape docRoot", async () => {
 });
 
 test("bundled debug and quality workflow resolves every Markdown step", async () => {
-  const exampleRoot = join(process.cwd(), "examples", "debug-quality-workflow");
+  const exampleRoot = fileURLToPath(new URL("../examples/debug-quality-workflow", import.meta.url));
   const definition = JSON.parse(await readFile(join(exampleRoot, "flow.json"), "utf8"));
   const loaded = await loadFlowDocuments(normalizeDocumentFlow({ ...definition, docRoot: exampleRoot }, {
     storageRoot: process.cwd(),
@@ -237,20 +234,17 @@ test("bundled debug and quality workflow resolves every Markdown step", async ()
 });
 
 test("scaffold carries gate-style prompts and built-in RSI that survives updates", async () => {
-  const testRoot = join(process.cwd(), ".test-tmp");
-  await mkdir(testRoot, { recursive: true });
-  const root = await mkdtemp(join(testRoot, "deepseek-flow-rsi-"));
+  const root = await mkdtemp(join(tmpdir(), "deepseek-flow-rsi-"));
   const created = createScaffoldFlow({
     id: "rsi-flow",
     name: "RSI Flow",
     language: "en",
-    rsi: { benchmark: "Tests pass", metric: "pass rate", loss: "1 - pass rate", target: 0.1, window: 3 }
+    rsi: { benchmark: "Tests pass", metric: "pass rate", loss: "1 - pass rate", target: 0.1 }
   });
 
   assert.equal(created.language, "en");
   assert.equal(created.rsi.benchmark, "Tests pass");
-  assert.equal(created.rsi.window, 3);
-  const executable = created.nodes.find((node) => node.kind === "agent" && node.data.label === "Execute");
+    const executable = created.nodes.find((node) => node.kind === "agent" && node.data.label === "Execute");
   assert.match(executable.data.prompt, /^Routing gate:/);
   assert.match(executable.data.prompt, /Benchmark gate:/);
 
@@ -267,16 +261,17 @@ test("scaffold carries gate-style prompts and built-in RSI that survives updates
   assert.match(workflow, /## RSI/);
   assert.match(workflow, /- Benchmark gate: Tests pass/);
   assert.match(workflow, /- Loss: 1 - pass rate \(target <= 0\.1, lower is better\)/);
-  assert.match(workflow, /- Stability: 3 consecutive passing evaluations/);
+  assert.match(workflow, /- Cadence:/);
+  assert.match(workflow, /- Rollout:/);
   assert.match(workflow, /never append lessons/);
   assert.match(workflow, /## Routing gate/);
   assert.match(workflow, /## Benchmark gate/);
 
   const changed = normalizeDocumentFlow(
-    { ...normalized, rsi: { benchmark: "New gate", window: 5 } },
+    { ...normalized, rsi: { benchmark: "New gate", target: 0.25 } },
     { storageRoot: root, scope: "session-rsi", previousFlow: normalized }
   );
-  assert.equal(changed.rsi.window, 5);
+  assert.equal(changed.rsi.benchmark, "New gate");
   assert.equal(changed.rsi.metric, "benchmark pass rate");
 });
 

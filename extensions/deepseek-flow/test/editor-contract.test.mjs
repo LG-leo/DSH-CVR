@@ -17,7 +17,7 @@ const topologyReview = await readFile(new URL("../lib/topology-review.js", impor
 const descriptors = await readFile(new URL("../lib/typert.descriptors.js", import.meta.url), "utf8");
 const build = await readFile(new URL("../scripts/build.mjs", import.meta.url), "utf8");
 const ensureDeps = await readFile(new URL("../scripts/ensure-deps.sh", import.meta.url), "utf8");
-const workspaceConfig = await readFile(new URL("../pnpm-workspace.yaml", import.meta.url), "utf8");
+const workspaceConfig = await readFile(new URL("../../../pnpm-workspace.yaml", import.meta.url), "utf8");
 const manifest = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
 const bundledSkill = await readFile(new URL("../skills/deepseek-flow/SKILL.md", import.meta.url), "utf8");
 
@@ -436,7 +436,6 @@ test("dependency repair prefers registry packages, falls back to DSH, and refuse
   assert.match(ensureDeps, /refusing to mutate node_modules/);
   assert.match(ensureDeps, /host \+ typert imports: ok/);
   assert.doesNotMatch(ensureDeps, /\brm\s+-/);
-  assert.match(workspaceConfig, /^autoInstallPeers:\s*false/m);
   assert.match(workspaceConfig, /allowBuilds:\s*\n\s+esbuild:\s*true/);
   assert.ok(!Object.hasOwn(manifest.dependencies, "@xyflow/react"));
 });

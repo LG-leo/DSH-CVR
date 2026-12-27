@@ -27,8 +27,10 @@ Use `flow_evaluate` with upstream results keyed by ID. A judgment step must emit
 
 ## Benchmark gate
 
-After each run call `flow_rsi` with finite nonnegative loss, boolean passed and brief evidence. Missing evidence fails. Default loss is 1 - pass rate, target 0, window 2. If the user rejects the result, immediately record `action: "feedback"` with their issue against the relevant flow, even after stabilization.
+After each single run call `flow_rsi` with finite nonnegative `loss`, boolean `passed` and brief evidence. Missing evidence fails. Default loss is `1 - pass rate (lower is better)`, target `0`. If the user rejects the result, immediately record `action: "feedback"` with their issue against the relevant flow.
 
-- `iterate` requires a full rewrite via `flow_put`. Fix the cause across the workflow and affected steps, never append lessons. The rewrite saves and activates immediately. Reload the latest revision with `flow_use` and rerun within the task's limits. Never wait for a Studio save.
-- `confirm` keeps documents unchanged. Evaluate again with fresh evidence.
-- `stabilize` stops edits until inputs, materials or environment change.
+- Do not rerun the workflow in the same invocation; deliver the result and finish.
+- `recorded` records the accepted baseline. Prepare exactly one next-run candidate by calling `flow_read(id, view="edit", expected_revision=<current>)` and saving a full rewrite of the workflow and affected steps in English via `flow_put(flow, expected_revision, candidate=true)`; never append lessons.
+- `promoted` means the candidate beat the accepted baseline and is now accepted. Prepare one new candidate for the next run if further improvement is needed.
+- `rollback` means the candidate failed, tied or was rejected by user feedback, so the accepted baseline was restored automatically. Address the cause in the next candidate instead of rerunning now.
+- `reset` clears RSI history; the next run establishes a new baseline.

@@ -5,7 +5,7 @@ import { finished } from 'node:stream/promises'
 export const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADElEQVQImWNgZGIGAAAOAAeCcsnOAAAAAElFTkSuQmCC'
 
 /**
- * @param selectorPid Process ID accepted by getApp, when the fixture supports PID selection.
+ * @param [selectorPid] Process ID accepted by getApp, when the fixture supports PID selection.
  * @returns An isolated desktop substitute and its observable native requests.
  */
 export function createNativeFixture(selectorPid) {

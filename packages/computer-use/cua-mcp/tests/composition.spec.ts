@@ -150,7 +150,7 @@ async function setup(options: SetupOptions = {}) {
   onTestFinished(async () => {
     try { await ctx.fiber.dispose() } finally { await rm(directory, { recursive: true, force: true }) }
   })
-  const native = createNativeFixture()
+  const native = createNativeFixture(undefined)
   const modules = {
     llm: LlmRuntime, sessions: SessionStore, sessionData: PersistedSessionDataService, projections: SessionProjectionRegistry,
     systemPrompt: SystemPrompt,
