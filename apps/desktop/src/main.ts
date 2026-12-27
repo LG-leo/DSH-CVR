@@ -1,7 +1,6 @@
 /** Electron shell: desktop project ownership, custom protocol, windows, and lifecycle. */
 
 import { installFileActions } from './file-actions.ts'
-import { installDesktopCvrProxyBridge } from './cvr-proxy-bridge.ts'
 import { configurationFailure, channelSaveFailure, configurationMessage } from './update-configuration.ts'
 import type { DesktopChannelState, DesktopChannelChangeResult } from '@deepseek-ai/dsh-client-ui-settings-general/types'
 import { DesktopUpdateSettings, type DesktopUpdateConfigVersion } from './update-settings.ts'
@@ -425,11 +424,6 @@ async function main(): Promise<void> {
   const manifest: unknown = JSON.parse(await readFile(join(app.getAppPath(), 'package.json'), 'utf8'))
   const defaultChannel = typeof manifest === 'object' && manifest !== null
     && 'dshDesktopUpdateChannel' in manifest && manifest.dshDesktopUpdateChannel === 'develop' ? 'develop' : 'stable'
-  const urlScheme = typeof manifest === 'object' && manifest !== null
-    && 'dshDesktopUrlScheme' in manifest && typeof manifest.dshDesktopUrlScheme === 'string'
-    && /^[a-z][a-z0-9+.-]*$/u.test(manifest.dshDesktopUrlScheme)
-    ? manifest.dshDesktopUrlScheme
-    : 'dsh'
   const desktopSettings = await readDesktopSettings(app.getPath('userData'), defaultChannel)
   void pruneCrashReports(app.getPath('logs'))
   const journalDirectory = process.env.DSH_DESKTOP_UPDATE_JOURNAL_DIR
@@ -1063,13 +1057,6 @@ async function main(): Promise<void> {
   ipcMain.handle(DESKTOP_IPC.onboardingApiKey, async (event) => {
     assertProductSender(event)
     return (await readWelcomeState()).hasApiKey
-  })
-  const cvrProxy = installDesktopCvrProxyBridge({
-    ipcMain,
-    targetSession: session.defaultSession,
-    dataDir: app.getPath('userData'),
-    resourcesPath: app.isPackaged ? process.resourcesPath : undefined,
-    assertSender: assertProductSender,
   })
   const fromProductDocument = (event: IpcMainEvent): boolean => {
     const window = mainWindow
@@ -1712,7 +1699,7 @@ async function main(): Promise<void> {
       console.warn('Could not register the Linux AppImage desktop entry. Check desktop-file-utils (update-desktop-database) and XDG data directory permissions.', error)
     })
     await appImageWork
-  } else if (app.isPackaged || process.env.DSH_DESKTOP_DEV_APP === '1') app.setAsDefaultProtocolClient(urlScheme)
+  } else if (app.isPackaged || process.env.DSH_DESKTOP_DEV_APP === '1') app.setAsDefaultProtocolClient('dsh')
 
   focusPrimaryWindow = (secondLaunch = false) => {
     if (quitting) return
@@ -1743,7 +1730,7 @@ async function main(): Promise<void> {
 
   app.on('open-url', (event, url) => {
     event.preventDefault()
-    if (url === `${urlScheme}://open` || url === `${urlScheme}://open/`) focusPrimaryWindow()
+    if (url === 'dsh://open' || url === 'dsh://open/') focusPrimaryWindow()
   })
 
   app.on('activate', (_event, hasVisibleWindows) => {
@@ -1772,7 +1759,6 @@ async function main(): Promise<void> {
         throw error
       }),
       platformView.dispose(),
-      cvrProxy.dispose(),
       disposeFileDrag(),
     ].map(cleanup => cleanup.catch((error: unknown) => { console.error(error) })))
       .then(() => { app.quit() })
