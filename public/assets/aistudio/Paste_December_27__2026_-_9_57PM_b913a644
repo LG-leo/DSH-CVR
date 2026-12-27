@@ -1,0 +1,898 @@
+
+Annotations
+10 errors and 1 warning
+Package desktop artifact: packages/boot/app-boot/src/config-schema/index.ts#L5
+File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/collect.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Package desktop artifact: packages/boot/app-boot/src/config-schema/index.ts#L5
+File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/collect.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Package desktop artifact: packages/boot/app-boot/src/config-schema/document.ts#L3
+File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/projector.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Package desktop artifact: packages/boot/app-boot/src/config-schema/document.ts#L3
+File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/projector.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Package desktop artifact: packages/boot/app-boot/src/config-schema/collect.ts#L11
+File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/document.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Package desktop artifact: packages/boot/app-boot/src/config-schema/collect.ts#L11
+File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/document.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Package desktop artifact: packages/boot/app-boot/src/compatibility-preflight.ts#L15
+File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/include-filename.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Package desktop artifact: packages/boot/app-boot/src/compatibility-preflight.ts#L15
+File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/include-filename.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Package desktop artifact: packages/boot/app-boot/src/bundle-platform.ts#L2
+File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/index.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Package desktop artifact: packages/boot/app-boot/src/bundle-platform.ts#L2
+File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/index.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Complete job
+Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4, actions/setup-node@v4, pnpm/action-setup@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
+Build linux-x64 (with-kernel)
+failed 17 minutes ago in 1m 43s
+1s
+Current runner version: '2.338.2'
+Runner Image Provisioner
+Operating System
+Runner Image
+GITHUB_TOKEN Permissions
+Secret source: Actions
+Cache mode: write
+Prepare workflow directory
+Prepare all required actions
+Getting action download info
+Download action repository 'actions/checkout@v4' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+Download action repository 'pnpm/action-setup@v4' (SHA:b906affcce14559ad1aafd4ab0e942779e9f58b1)
+Download action repository 'actions/setup-node@v4' (SHA:49933ea5288caeca8642d1e84afbd3f7d6820020)
+Download action repository 'actions/upload-artifact@v4' (SHA:ea165f8d65b6e75b540449e92b4886f43607fa02)
+Complete job name: Build linux-x64 (with-kernel)
+0s
+Run node -e '
+4s
+Run actions/checkout@v4
+Syncing repository: LG-leo/DSH-CVR
+Getting Git version info
+Temporarily overriding HOME='/home/runner/work/_temp/d7320744-dd12-4a26-9576-56144cb5b0e9' before making global git config changes
+Adding repository directory to the temporary git global config as a safe directory
+/usr/bin/git config --global --add safe.directory /home/runner/work/DSH-CVR/DSH-CVR
+Deleting the contents of '/home/runner/work/DSH-CVR/DSH-CVR'
+Initializing the repository
+Disabling automatic garbage collection
+Setting up auth
+Fetching the repository
+Determining the checkout info
+/usr/bin/git sparse-checkout disable
+/usr/bin/git config --local --unset-all extensions.worktreeConfig
+Checking out the ref
+/usr/bin/git log -1 --format=%H
+35ed49524608a819a3299f2fca447839bd76d1c9
+1s
+Run pnpm/action-setup@v4
+Running self-installer...
+Installation Completed!
+1s
+Run actions/setup-node@v4
+(node:2148) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+Found in cache @ /opt/hostedtoolcache/node/22.24.0/x64
+Environment details
+/home/runner/setup-pnpm/node_modules/.bin/pnpm store path --silent
+/home/runner/setup-pnpm/node_modules/.bin/store/v11
+pnpm cache is not found
+21s
+1s
+0s
+0s
+1m 13s
+Run set -euo pipefail
+.                                        | [WARN] Unsupported engine: wanted: {"node":"^24.22.3 || >=26.13.1"} (current: {"node":"v22.24.0","pnpm":"11.28.5"})
+apps/cli                                 | [WARN] Unsupported engine: wanted: {"node":"^24.22.3 || >=26.13.1"} (current: {"node":"v22.24.0","pnpm":"11.28.5"})
+native/system/packages/darwin-arm64      | [WARN] Unsupported platform: wanted: {"cpu":["arm64"],"os":["darwin"],"libc":["any"]} (current: {"os":"linux","cpu":"x64","libc":"glibc"})
+native/system/packages/darwin-x64        | [WARN] Unsupported platform: wanted: {"cpu":["x64"],"os":["darwin"],"libc":["any"]} (current: {"os":"linux","cpu":"x64","libc":"glibc"})
+native/system/packages/linux-arm64       | [WARN] Unsupported platform: wanted: {"cpu":["arm64"],"os":["linux"],"libc":["any"]} (current: {"os":"linux","cpu":"x64","libc":"glibc"})
+packages/computer-use/cua-macos          | [WARN] Unsupported platform: wanted: {"cpu":["any"],"os":["darwin"],"libc":["any"]} (current: {"os":"linux","cpu":"x64","libc":"glibc"})
+scripts/review-workbench                 | [WARN] Unsupported engine: wanted: {"node":"^24.22.3 || >=26.13.1"} (current: {"node":"v22.24.0","pnpm":"11.28.5"})
+desktop package: linux-x64 builds 0.4.0-alpha.1
+DESKTOP_PACKAGING_RECORD /home/runner/work/DSH-CVR/DSH-CVR/apps/desktop/.desktop-build/packaging-runs/2026-12-27T13-38-11.773Z-mv9uaE
+[WARN] Unsupported engine: wanted: {"node":"^24.22.3 || >=26.13.1"} (current: {"node":"v22.24.0","pnpm":"11.28.5"})
+$ tsx scripts/build.ts --stage-dsh-docs --profile local
+build: TypeScript compiler typescript6 6.0.3
+run-gates: build running 10 gate(s) with 4 worker(s) from 4 available CPU(s).
+run-gates: start native addon
+run-gates: start Host Typert
+run-gates: PASS native addon (0.91s)
+run-gates: PASS Host Typert (7.97s)
+run-gates: start host compiler
+
+== FAILED host compiler (60.90s) ==
+command: tsc -b <tsconfig.host.json references>
+outcome: exit 2
+
+== SKIPPED Host bundle (0.00s) ==
+command: pnpm exec tsdown --config-loader native --env.DSH_BUILD_FACE host
+outcome: dependency failed or skipped: host-src
+
+== SKIPPED Desktop bundle (0.00s) ==
+command: pnpm --filter @deepseek-ai/dsh-desktop run bundle
+outcome: dependency failed or skipped: host-bundle
+
+== SKIPPED client compiler (0.00s) ==
+command: tsc -b <tsconfig.client.json references>
+outcome: dependency failed or skipped: desktop-bundle
+
+== SKIPPED Client bundle (0.00s) ==
+command: pnpm exec tsdown --config-loader native --env.DSH_BUILD_FACE client
+outcome: dependency failed or skipped: client-src
+
+== SKIPPED Web build (0.00s) ==
+command: pnpm run build:web
+outcome: dependency failed or skipped: client-bundle
+
+== SKIPPED host aggregate check (0.00s) ==
+command: tsc -p tsconfig.host.json
+outcome: dependency failed or skipped: host-src
+
+== SKIPPED client aggregate check (0.00s) ==
+command: tsc -p tsconfig.client.json
+outcome: dependency failed or skipped: client-src
+run-gates: unsuccessful gates:
+  - FAILED host compiler (60.90s, exit 2)
+    tsc -b <tsconfig.host.json references>
+  - SKIPPED Host bundle (0.00s, dependency failed or skipped: host-src)
+    pnpm exec tsdown --config-loader native --env.DSH_BUILD_FACE host
+  - SKIPPED Desktop bundle (0.00s, dependency failed or skipped: host-bundle)
+    pnpm --filter @deepseek-ai/dsh-desktop run bundle
+  - SKIPPED client compiler (0.00s, dependency failed or skipped: desktop-bundle)
+    tsc -b <tsconfig.client.json references>
+  - SKIPPED Client bundle (0.00s, dependency failed or skipped: client-src)
+    pnpm exec tsdown --config-loader native --env.DSH_BUILD_FACE client
+  - SKIPPED Web build (0.00s, dependency failed or skipped: client-bundle)
+    pnpm run build:web
+  - SKIPPED host aggregate check (0.00s, dependency failed or skipped: host-src)
+    tsc -p tsconfig.host.json
+  - SKIPPED client aggregate check (0.00s, dependency failed or skipped: client-src)
+    tsc -p tsconfig.client.json
+Error: packages/boot/app-boot/src/bundle-platform.ts(2,50): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/index.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Error: packages/boot/app-boot/src/bundle-platform.ts(2,50): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/index.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Error: packages/boot/app-boot/src/compatibility-preflight.ts(15,33): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/include-filename.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via './include-filename.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/compatibility-preflight.ts'
+    Imported via '../include-filename.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/collect.ts'
+Error: packages/boot/app-boot/src/compatibility-preflight.ts(15,33): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/include-filename.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via './include-filename.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/compatibility-preflight.ts'
+    Imported via '../include-filename.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/collect.ts'
+Error: packages/boot/app-boot/src/config-schema/collect.ts(11,43): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/document.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Error: packages/boot/app-boot/src/config-schema/collect.ts(11,43): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/document.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Error: packages/boot/app-boot/src/config-schema/document.ts(3,65): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/projector.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via './projector.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/document.ts'
+    Imported via './config-schema/projector.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+Error: packages/boot/app-boot/src/config-schema/document.ts(3,65): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/projector.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via './projector.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/document.ts'
+    Imported via './config-schema/projector.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+Error: packages/boot/app-boot/src/config-schema/index.ts(5,38): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/collect.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Error: packages/boot/app-boot/src/config-schema/index.ts(5,38): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/collect.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Error: packages/boot/app-boot/src/config-schema/projector.ts(3,83): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/types.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/projector.ts'
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/native.ts'
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/document.ts'
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/collect.ts'
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/index.ts'
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/index.ts'
+Error: packages/boot/app-boot/src/config-schema/projector.ts(3,83): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/types.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/projector.ts'
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/native.ts'
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/document.ts'
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/collect.ts'
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/index.ts'
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/index.ts'
+Error: packages/boot/app-boot/src/config-schema/projector.ts(4,38): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/native.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via './native.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/projector.ts'
+    Imported via './native.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/collect.ts'
+    Imported via './config-schema/native.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+Error: packages/boot/app-boot/src/config-schema/projector.ts(4,38): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/native.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via './native.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/projector.ts'
+    Imported via './native.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/collect.ts'
+    Imported via './config-schema/native.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+Error: packages/boot/app-boot/src/config-schema/projector.ts(5,36): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/pattern.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Error: packages/boot/app-boot/src/config-schema/projector.ts(5,36): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/pattern.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Error: packages/boot/app-boot/src/index.ts(12,78): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/startup-diagnostics.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via './startup-diagnostics.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+    Imported via './startup-diagnostics.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+Error: packages/boot/app-boot/src/index.ts(12,78): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/startup-diagnostics.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via './startup-diagnostics.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+    Imported via './startup-diagnostics.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+Error: packages/boot/app-boot/src/index.ts(20,19): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/vendor/group/src/index.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via '@deepseek-ai/cordis-plugin-group' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+    Imported via '@deepseek-ai/cordis-plugin-group' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/collect.ts'
+Error: packages/boot/app-boot/src/index.ts(20,19): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/vendor/group/src/index.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via '@deepseek-ai/cordis-plugin-group' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+    Imported via '@deepseek-ai/cordis-plugin-group' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/collect.ts'
+Error: packages/boot/app-boot/src/index.ts(22,81): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/launch-environment/src/index.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Error: packages/boot/app-boot/src/index.ts(22,81): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/launch-environment/src/index.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Error: packages/boot/app-boot/src/index.ts(23,127): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-context.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via './profile-context.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+    Imported via './profile-context.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/compatibility-preflight.ts'
+Error: packages/boot/app-boot/src/index.ts(23,127): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-context.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via './profile-context.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+    Imported via './profile-context.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/compatibility-preflight.ts'
+Error: packages/boot/app-boot/src/index.ts(24,33): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-sanitize.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Error: packages/boot/app-boot/src/index.ts(24,33): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-sanitize.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Error: packages/boot/app-boot/src/index.ts(30,39): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/compatibility-preflight.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via './compatibility-preflight.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+    Imported via './compatibility-preflight.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+Error: packages/boot/app-boot/src/index.ts(30,39): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/compatibility-preflight.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via './compatibility-preflight.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+    Imported via './compatibility-preflight.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+Error: packages/boot/app-boot/src/index.ts(35,86): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/index.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Error: packages/boot/app-boot/src/index.ts(35,86): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/index.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Error: packages/boot/app-boot/src/profile-compatibility.ts(6,47): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/atomic-write/src/index.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via '@deepseek-ai/dsh-atomic-write' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-compatibility.ts'
+    Imported via '@deepseek-ai/dsh-atomic-write' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/config-editor/src/index.ts'
+Error: packages/boot/app-boot/src/profile-compatibility.ts(6,47): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/atomic-write/src/index.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via '@deepseek-ai/dsh-atomic-write' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-compatibility.ts'
+    Imported via '@deepseek-ai/dsh-atomic-write' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/config-editor/src/index.ts'
+Error: packages/boot/app-boot/src/profile-resolution/resolver.ts(10,64): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via '../profile.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-resolution/resolver.ts'
+    Imported via './profile.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/migrate-cua.ts'
+    Imported via '../profile.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-resolution/service.ts'
+    Imported via './profile.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-context.ts'
+    Imported via './profile.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-sanitize.ts'
+    Imported via './profile.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-plugins.ts'
+    Imported via './profile.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+    Imported via '../profile.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/index.ts'
+    Imported via '../profile.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/collect.ts'
+    Imported via './profile.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+Error: packages/boot/app-boot/src/profile-resolution/resolver.ts(10,64): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via '../profile.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-resolution/resolver.ts'
+    Imported via './profile.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/migrate-cua.ts'
+    Imported via '../profile.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-resolution/service.ts'
+    Imported via './profile.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-context.ts'
+    Imported via './profile.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-sanitize.ts'
+    Imported via './profile.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-plugins.ts'
+    Imported via './profile.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+    Imported via '../profile.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/index.ts'
+    Imported via '../profile.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/collect.ts'
+    Imported via './profile.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+Error: packages/boot/app-boot/src/profile-resolution/service.ts(7,42): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/package-manifest/src/index.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via '@deepseek-ai/dsh-package-manifest' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-resolution/service.ts'
+    Imported via '@deepseek-ai/dsh-package-manifest' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile.ts'
+    Imported via '@deepseek-ai/dsh-package-manifest' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/official-bundles/src/index.ts'
+    Imported via '@deepseek-ai/dsh-package-manifest' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/package-meta.ts'
+Error: packages/boot/app-boot/src/profile-resolution/service.ts(7,42): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/package-manifest/src/index.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via '@deepseek-ai/dsh-package-manifest' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-resolution/service.ts'
+    Imported via '@deepseek-ai/dsh-package-manifest' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile.ts'
+    Imported via '@deepseek-ai/dsh-package-manifest' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/official-bundles/src/index.ts'
+    Imported via '@deepseek-ai/dsh-package-manifest' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/package-meta.ts'
+Error: packages/boot/app-boot/src/profile-resolution/service.ts(13,8): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-resolution/resolver.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via './resolver.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-resolution/service.ts'
+    Imported via './profile-resolution/resolver.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile.ts'
+    Imported via './profile-resolution/resolver.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/package-meta.ts'
+    Imported via './profile-resolution/resolver.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/compatibility-preflight.ts'
+    Imported via './profile-resolution/resolver.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+    Imported via '../profile-resolution/resolver.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/collect.ts'
+    Imported via './profile-resolution/resolver.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+Error: packages/boot/app-boot/src/profile-resolution/service.ts(13,8): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-resolution/resolver.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via './resolver.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-resolution/service.ts'
+    Imported via './profile-resolution/resolver.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile.ts'
+    Imported via './profile-resolution/resolver.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/package-meta.ts'
+    Imported via './profile-resolution/resolver.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/compatibility-preflight.ts'
+    Imported via './profile-resolution/resolver.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+    Imported via '../profile-resolution/resolver.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/collect.ts'
+    Imported via './profile-resolution/resolver.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+Error: packages/boot/app-boot/src/profile-resolution/service.ts(15,32): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/package-meta.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via '../package-meta.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-resolution/service.ts'
+    Imported via './package-meta.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/compatibility-preflight.ts'
+    Imported via './package-meta.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+Error: packages/boot/app-boot/src/profile-resolution/service.ts(15,32): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/package-meta.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via '../package-meta.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-resolution/service.ts'
+    Imported via './package-meta.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/compatibility-preflight.ts'
+    Imported via './package-meta.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+Error: packages/boot/app-boot/src/profile-sanitize.ts(6,37): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-plugins.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via './profile-plugins.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-sanitize.ts'
+    Imported via './profile-plugins.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+Error: packages/boot/app-boot/src/profile-sanitize.ts(6,37): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-plugins.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via './profile-plugins.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-sanitize.ts'
+    Imported via './profile-plugins.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+Error: packages/boot/app-boot/src/profile.ts(16,87): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/official-bundles/src/index.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via '@deepseek-ai/dsh-official-bundles' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile.ts'
+    Imported via './index.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/official-bundles/src/catalog.generated.ts'
+Error: packages/boot/app-boot/src/profile.ts(16,87): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/official-bundles/src/index.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via '@deepseek-ai/dsh-official-bundles' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile.ts'
+    Imported via './index.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/official-bundles/src/catalog.generated.ts'
+Error: packages/boot/app-boot/src/profile.ts(17,34): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/migrate-cua.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Error: packages/boot/app-boot/src/profile.ts(17,34): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/migrate-cua.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Error: packages/boot/app-boot/src/profile.ts(18,38): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/bundle-platform.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via './bundle-platform.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile.ts'
+    Imported via './bundle-platform.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-plugins.ts'
+    Imported via './bundle-platform.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+Error: packages/boot/app-boot/src/profile.ts(18,38): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/bundle-platform.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via './bundle-platform.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile.ts'
+    Imported via './bundle-platform.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-plugins.ts'
+    Imported via './bundle-platform.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+Error: packages/boot/app-boot/src/profile.ts(19,73): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/plugin-compatibility.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via './plugin-compatibility.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile.ts'
+    Imported via './plugin-compatibility.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-compatibility.ts'
+    Imported via './plugin-compatibility.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+    Imported via './plugin-compatibility.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/compatibility-preflight.ts'
+Error: packages/boot/app-boot/src/profile.ts(19,73): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/plugin-compatibility.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via './plugin-compatibility.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile.ts'
+    Imported via './plugin-compatibility.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-compatibility.ts'
+    Imported via './plugin-compatibility.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+    Imported via './plugin-compatibility.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/compatibility-preflight.ts'
+Error: packages/boot/app-boot/src/profile.ts(20,46): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-compatibility.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via './profile-compatibility.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile.ts'
+    Imported via './profile-compatibility.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+    Imported via './profile-compatibility.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/compatibility-preflight.ts'
+Error: packages/boot/app-boot/src/profile.ts(20,46): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-compatibility.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via './profile-compatibility.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile.ts'
+    Imported via './profile-compatibility.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+    Imported via './profile-compatibility.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/compatibility-preflight.ts'
+Error: packages/boot/app-boot/src/profile.ts(22,37): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-resolution/legacy-links.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via './profile-resolution/legacy-links.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile.ts'
+    Imported via './profile-resolution/legacy-links.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/package-meta.ts'
+Error: packages/boot/app-boot/src/profile.ts(22,37): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-resolution/legacy-links.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via './profile-resolution/legacy-links.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile.ts'
+    Imported via './profile-resolution/legacy-links.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/package-meta.ts'
+Error: packages/boot/app-boot/src/startup-diagnostics.ts(5,21): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-resolution/service.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via './profile-resolution/service.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/startup-diagnostics.ts'
+    Imported via './profile-resolution/service.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/compatibility-preflight.ts'
+    Imported via './profile-resolution/service.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+Error: packages/boot/app-boot/src/startup-diagnostics.ts(5,21): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-resolution/service.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via './profile-resolution/service.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/startup-diagnostics.ts'
+    Imported via './profile-resolution/service.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/compatibility-preflight.ts'
+    Imported via './profile-resolution/service.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+Error: packages/boot/config-editor/src/index.ts(7,70): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/vendor/include/src/index.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via '@deepseek-ai/cordis-plugin-include' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/config-editor/src/index.ts'
+    Imported via '@deepseek-ai/cordis-plugin-include' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/hmr/src/index.ts'
+    Imported via '@deepseek-ai/cordis-plugin-include' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile.ts'
+    Imported via '@deepseek-ai/cordis-plugin-include' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+    Imported via '@deepseek-ai/cordis-plugin-include' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-context.ts'
+    Imported via '@deepseek-ai/cordis-plugin-include' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/compatibility-preflight.ts'
+    Imported via '@deepseek-ai/cordis-plugin-include' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/index.ts'
+    Imported via '@deepseek-ai/cordis-plugin-include' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/collect.ts'
+Error: packages/boot/config-editor/src/index.ts(7,70): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/vendor/include/src/index.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via '@deepseek-ai/cordis-plugin-include' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/config-editor/src/index.ts'
+    Imported via '@deepseek-ai/cordis-plugin-include' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/hmr/src/index.ts'
+    Imported via '@deepseek-ai/cordis-plugin-include' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile.ts'
+    Imported via '@deepseek-ai/cordis-plugin-include' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+    Imported via '@deepseek-ai/cordis-plugin-include' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-context.ts'
+    Imported via '@deepseek-ai/cordis-plugin-include' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/compatibility-preflight.ts'
+    Imported via '@deepseek-ai/cordis-plugin-include' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/index.ts'
+    Imported via '@deepseek-ai/cordis-plugin-include' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/collect.ts'
+Error: packages/boot/config-editor/src/index.ts(9,21): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/hmr/src/index.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Error: packages/boot/config-editor/src/index.ts(9,21): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/hmr/src/index.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Error: packages/boot/hmr/src/index.ts(4,49): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/hmr/src/watch-config.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Error: packages/boot/hmr/src/index.ts(4,49): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/hmr/src/watch-config.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Error: packages/boot/hmr/src/index.ts(13,8): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via '@deepseek-ai/dsh-app-boot' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/hmr/src/index.ts'
+    Imported via './index.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile.ts'
+    Imported via './index.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-context.ts'
+    Imported via '@deepseek-ai/dsh-app-boot' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/config-editor/src/index.ts'
+    Imported via '@deepseek-ai/dsh-app-boot' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/settings/settings/src/index.ts'
+Error: packages/boot/hmr/src/index.ts(13,8): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via '@deepseek-ai/dsh-app-boot' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/hmr/src/index.ts'
+    Imported via './index.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile.ts'
+    Imported via './index.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-context.ts'
+    Imported via '@deepseek-ai/dsh-app-boot' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/config-editor/src/index.ts'
+    Imported via '@deepseek-ai/dsh-app-boot' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/settings/settings/src/index.ts'
+Error: packages/boot/hmr/src/index.ts(14,21): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/cmdline/src/index.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Error: packages/boot/hmr/src/index.ts(14,21): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/cmdline/src/index.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Error: packages/boot/hmr/src/index.ts(15,29): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/hmr/src/error.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Error: packages/boot/hmr/src/index.ts(15,29): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/hmr/src/error.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Error: packages/boot/hmr/src/index.ts(16,34): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/hmr/src/package-manifest.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Error: packages/boot/hmr/src/index.ts(16,34): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/hmr/src/package-manifest.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Error: packages/boot/hmr/src/index.ts(17,29): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/hmr/src/module-files.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Error: packages/boot/hmr/src/index.ts(17,29): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/hmr/src/module-files.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Error: packages/boot/hmr/src/index.ts(18,21): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/vendor/timer/src/index.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Error: packages/boot/hmr/src/index.ts(18,21): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/vendor/timer/src/index.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Error: packages/host/webserver/src/index.ts(17,32): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/index.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Error: packages/host/webserver/src/index.ts(17,32): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/index.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Error: packages/host/webserver/src/index.ts(21,39): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/host/webserver/src/injections.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via './injections.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/host/webserver/src/index.ts'
+    Imported via './injections.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/host/webserver/src/index.ts'
+Error: packages/host/webserver/src/index.ts(21,39): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/host/webserver/src/injections.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via './injections.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/host/webserver/src/index.ts'
+    Imported via './injections.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/host/webserver/src/index.ts'
+Error: packages/host/webserver/src/injections.ts(11,62): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/host/webserver/src/types.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/host/webserver/src/injections.ts'
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/host/webserver/src/injections.ts'
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/host/webserver/src/index.ts'
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/host/webserver/src/index.ts'
+Error: packages/host/webserver/src/injections.ts(11,62): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/host/webserver/src/types.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/host/webserver/src/injections.ts'
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/host/webserver/src/injections.ts'
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/host/webserver/src/index.ts'
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/host/webserver/src/index.ts'
+Error: packages/settings/settings/src/index.ts(8,41): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/index.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via '@deepseek-ai/cordis-plugin-loader' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/settings/settings/src/index.ts'
+    Imported via '../index.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/config/entry.ts'
+    Imported via '@deepseek-ai/cordis-plugin-loader' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/include/src/index.ts'
+    Imported via '@deepseek-ai/cordis-plugin-loader' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/include/src/journal.ts'
+    Imported via '@deepseek-ai/cordis-plugin-loader' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/include/src/patch.ts'
+    Imported via '@deepseek-ai/cordis-plugin-loader' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/config-editor/src/index.ts'
+    Imported via '@deepseek-ai/cordis-plugin-loader' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/hmr/src/index.ts'
+    Imported via '@deepseek-ai/cordis-plugin-loader' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/startup-diagnostics.ts'
+    Imported via '@deepseek-ai/cordis-plugin-loader' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-resolution/resolver.ts'
+    Imported via '@deepseek-ai/cordis-plugin-loader' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile.ts'
+    Imported via '@deepseek-ai/cordis-plugin-loader' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/package-meta.ts'
+    Imported via '@deepseek-ai/cordis-plugin-loader' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+    Imported via '@deepseek-ai/cordis-plugin-loader' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/group/src/index.ts'
+    Imported via '@deepseek-ai/cordis-plugin-loader' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/compatibility-preflight.ts'
+    Imported via '@deepseek-ai/cordis-plugin-loader' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/collect.ts'
+Error: packages/settings/settings/src/index.ts(8,41): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/index.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via '@deepseek-ai/cordis-plugin-loader' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/settings/settings/src/index.ts'
+    Imported via '../index.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/config/entry.ts'
+    Imported via '@deepseek-ai/cordis-plugin-loader' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/include/src/index.ts'
+    Imported via '@deepseek-ai/cordis-plugin-loader' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/include/src/journal.ts'
+    Imported via '@deepseek-ai/cordis-plugin-loader' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/include/src/patch.ts'
+    Imported via '@deepseek-ai/cordis-plugin-loader' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/config-editor/src/index.ts'
+    Imported via '@deepseek-ai/cordis-plugin-loader' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/hmr/src/index.ts'
+    Imported via '@deepseek-ai/cordis-plugin-loader' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/startup-diagnostics.ts'
+    Imported via '@deepseek-ai/cordis-plugin-loader' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile-resolution/resolver.ts'
+    Imported via '@deepseek-ai/cordis-plugin-loader' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/profile.ts'
+    Imported via '@deepseek-ai/cordis-plugin-loader' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/package-meta.ts'
+    Imported via '@deepseek-ai/cordis-plugin-loader' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/index.ts'
+    Imported via '@deepseek-ai/cordis-plugin-loader' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/group/src/index.ts'
+    Imported via '@deepseek-ai/cordis-plugin-loader' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/compatibility-preflight.ts'
+    Imported via '@deepseek-ai/cordis-plugin-loader' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/app-boot/src/config-schema/collect.ts'
+Error: packages/settings/settings/src/index.ts(9,21): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/config-editor/src/index.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Error: packages/settings/settings/src/index.ts(9,21): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/boot/config-editor/src/index.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Error: packages/settings/settings/src/index.ts(11,52): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/settings/settings/src/redact.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via './redact.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/settings/settings/src/index.ts'
+    Imported via './redact.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/settings/settings/src/schema.ts'
+    Imported via './redact.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/settings/settings/src/index.ts'
+    Imported via './redact.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/settings/settings/src/index.ts'
+Error: packages/settings/settings/src/index.ts(11,52): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/settings/settings/src/redact.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via './redact.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/settings/settings/src/index.ts'
+    Imported via './redact.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/settings/settings/src/schema.ts'
+    Imported via './redact.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/settings/settings/src/index.ts'
+    Imported via './redact.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/settings/settings/src/index.ts'
+Error: packages/settings/settings/src/index.ts(12,72): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/settings/settings/src/schema.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Error: packages/settings/settings/src/index.ts(12,72): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/settings/settings/src/schema.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Error: packages/settings/settings/src/index.ts(13,40): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/settings/settings/src/types.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/settings/settings/src/index.ts'
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/settings/settings/src/index.ts'
+Error: packages/settings/settings/src/index.ts(13,40): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/settings/settings/src/types.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/settings/settings/src/index.ts'
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/settings/settings/src/index.ts'
+Error: packages/typert/protocol/src/index.ts(14,8): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/types.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/index.ts'
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/remote-error.ts'
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/remote-info.ts'
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/principal.ts'
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/remote-access.ts'
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/index.ts'
+Error: packages/typert/protocol/src/index.ts(14,8): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/types.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/index.ts'
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/remote-error.ts'
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/remote-info.ts'
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/principal.ts'
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/remote-access.ts'
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/index.ts'
+Error: packages/typert/protocol/src/index.ts(19,55): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/json-value.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Error: packages/typert/protocol/src/index.ts(19,55): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/json-value.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Error: packages/typert/protocol/src/index.ts(20,62): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/remote-info.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Error: packages/typert/protocol/src/index.ts(20,62): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/remote-info.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Error: packages/typert/protocol/src/index.ts(21,29): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/principal.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Error: packages/typert/protocol/src/index.ts(21,29): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/principal.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Error: packages/typert/protocol/src/index.ts(22,93): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/remote-access.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Error: packages/typert/protocol/src/index.ts(22,93): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/remote-access.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Error: packages/typert/protocol/src/json-value.ts(9,35): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/values/src/index.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via '@deepseek-ai/dsh-util-values' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/json-value.ts'
+    Imported via './index.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/values/src/partial-json.ts'
+    Imported via '@deepseek-ai/dsh-util-values' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/settings/settings/src/types.ts'
+Error: packages/typert/protocol/src/json-value.ts(9,35): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/values/src/index.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via '@deepseek-ai/dsh-util-values' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/json-value.ts'
+    Imported via './index.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/values/src/partial-json.ts'
+    Imported via '@deepseek-ai/dsh-util-values' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/settings/settings/src/types.ts'
+Error: packages/typert/protocol/src/remote-error.ts(3,30): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/error/src/index.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via '@deepseek-ai/dsh-error' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/remote-error.ts'
+    Imported via '@deepseek-ai/dsh-error' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/atomic-write/src/index.ts'
+Error: packages/typert/protocol/src/remote-error.ts(3,30): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/error/src/index.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via '@deepseek-ai/dsh-error' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/remote-error.ts'
+    Imported via '@deepseek-ai/dsh-error' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/atomic-write/src/index.ts'
+Error: packages/typert/protocol/src/types.ts(8,30): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/brand/src/index.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via '@deepseek-ai/dsh-brand' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/types.ts'
+    Imported via '@deepseek-ai/dsh-brand' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/settings/settings/src/types.ts'
+Error: packages/typert/protocol/src/types.ts(8,30): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/brand/src/index.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via '@deepseek-ai/dsh-brand' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/types.ts'
+    Imported via '@deepseek-ai/dsh-brand' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/settings/settings/src/types.ts'
+Error: packages/typert/protocol/src/types.ts(10,39): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/owned-value.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via './owned-value.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/types.ts'
+    Imported via './owned-value.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/index.ts'
+    Imported via './owned-value.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/index.ts'
+Error: packages/typert/protocol/src/types.ts(10,39): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/owned-value.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via './owned-value.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/types.ts'
+    Imported via './owned-value.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/index.ts'
+    Imported via './owned-value.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/index.ts'
+Error: packages/typert/protocol/src/types.ts(120,37): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/remote-error.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via './remote-error.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/types.ts'
+    Imported via './remote-error.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/index.ts'
+Error: packages/typert/protocol/src/types.ts(120,37): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/remote-error.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via './remote-error.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/types.ts'
+    Imported via './remote-error.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/typert/protocol/src/index.ts'
+Error: packages/util/cvr-proxy/src/index.ts(13,21): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/host/webserver/src/index.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Error: packages/util/cvr-proxy/src/index.ts(13,21): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/host/webserver/src/index.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Error: packages/util/cvr-proxy/src/index.ts(14,21): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/settings/settings/src/index.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Error: packages/util/cvr-proxy/src/index.ts(14,21): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/settings/settings/src/index.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Error: packages/util/cvr-proxy/src/index.ts(174,54): error TS2379: Argument of type '{ dataDir: string; devRepoRoot: string; resourcesPath: string | undefined; }' is not assignable to parameter of type 'KernelPathsOptions' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'resourcesPath' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+Error: packages/util/cvr-proxy/src/kernel.ts(272,50): error TS2379: Argument of type '{ mixedPort: number; controllerPort: number; secret: string; profileYaml: string | undefined; }' is not assignable to parameter of type 'IsolatedMihomoConfigInput' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'profileYaml' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+Error: packages/util/cvr-proxy/src/kernel.ts(433,48): error TS2379: Argument of type '{ mixedPort: number; controllerPort: number; secret: string; profileYaml: string | undefined; }' is not assignable to parameter of type 'IsolatedMihomoConfigInput' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'profileYaml' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+Error: packages/util/native-command/src/file-applications-linux.ts(5,84): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/desktop-entry.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via './desktop-entry.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/file-applications-linux.ts'
+    Imported via './desktop-entry.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/index.ts'
+Error: packages/util/native-command/src/file-applications-linux.ts(5,84): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/desktop-entry.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via './desktop-entry.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/file-applications-linux.ts'
+    Imported via './desktop-entry.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/index.ts'
+Error: packages/util/native-command/src/file-applications-linux.ts(7,44): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/types.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/file-applications-linux.ts'
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/file-applications.ts'
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/index.ts'
+Error: packages/util/native-command/src/file-applications-linux.ts(7,44): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/types.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/file-applications-linux.ts'
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/file-applications.ts'
+    Imported via './types.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/index.ts'
+Error: packages/util/native-command/src/file-applications.ts(3,39): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/file-applications-linux.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Error: packages/util/native-command/src/file-applications.ts(3,39): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/file-applications-linux.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Error: packages/util/native-command/src/file-applications.ts(4,41): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/file-applications-windows.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Error: packages/util/native-command/src/file-applications.ts(4,41): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/file-applications-windows.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Error: packages/util/native-command/src/index.ts(6,34): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/runner.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via './runner.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/index.ts'
+    Imported via './runner.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/index.ts'
+    Imported via './runner.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/path-opener.ts'
+    Imported via './runner.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/file-applications.ts'
+    Imported via './runner.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/file-applications-linux.ts'
+    Imported via './runner.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/file-applications-windows.ts'
+Error: packages/util/native-command/src/index.ts(6,34): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/runner.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via './runner.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/index.ts'
+    Imported via './runner.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/index.ts'
+    Imported via './runner.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/path-opener.ts'
+    Imported via './runner.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/file-applications.ts'
+    Imported via './runner.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/file-applications-linux.ts'
+    Imported via './runner.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/file-applications-windows.ts'
+Error: packages/util/native-command/src/index.ts(7,23): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/host-environment.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via './host-environment.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/index.ts'
+    Imported via './host-environment.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/index.ts'
+    Imported via './host-environment.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/path-opener.ts'
+Error: packages/util/native-command/src/index.ts(7,23): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/host-environment.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via './host-environment.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/index.ts'
+    Imported via './host-environment.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/index.ts'
+    Imported via './host-environment.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/path-opener.ts'
+Error: packages/util/native-command/src/index.ts(17,8): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/path-opener.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via './path-opener.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/index.ts'
+    Imported via './path-opener.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/index.ts'
+    Imported via './path-opener.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/file-applications.ts'
+    Imported via './path-opener.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/file-applications.ts'
+Error: packages/util/native-command/src/index.ts(17,8): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/path-opener.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via './path-opener.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/index.ts'
+    Imported via './path-opener.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/index.ts'
+    Imported via './path-opener.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/file-applications.ts'
+    Imported via './path-opener.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/file-applications.ts'
+Error: packages/util/native-command/src/index.ts(24,67): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/file-applications.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Error: packages/util/native-command/src/index.ts(24,67): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/native-command/src/file-applications.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Error: packages/util/official-bundles/src/index.ts(11,8): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/official-bundles/src/bundles.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Error: packages/util/official-bundles/src/index.ts(11,8): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/official-bundles/src/bundles.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Error: packages/util/official-bundles/src/index.ts(12,128): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/official-bundles/src/plugin-manager.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Error: packages/util/official-bundles/src/index.ts(12,128): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/official-bundles/src/plugin-manager.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Error: packages/util/official-bundles/src/index.ts(31,72): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/official-bundles/src/catalog.generated.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Error: packages/util/official-bundles/src/index.ts(31,72): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/official-bundles/src/catalog.generated.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Error: packages/util/package-manifest/src/index.ts(15,8): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/package-manifest/src/client-module.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Error: packages/util/package-manifest/src/index.ts(15,8): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/package-manifest/src/client-module.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Error: packages/util/package-manifest/src/index.ts(26,8): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/package-manifest/src/types.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Error: packages/util/package-manifest/src/index.ts(26,8): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/package-manifest/src/types.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Error: packages/util/values/src/index.ts(309,56): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/values/src/browser-user-agent.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Error: packages/util/values/src/index.ts(309,56): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/values/src/browser-user-agent.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Error: packages/util/values/src/index.ts(310,58): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/values/src/partial-json.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Error: packages/util/values/src/index.ts(310,58): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/values/src/partial-json.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Error: vendor/include/src/index.ts(13,79): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/vendor/include/src/journal.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via './journal.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/include/src/index.ts'
+    Imported via './journal.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/include/src/patch.ts'
+Error: vendor/include/src/index.ts(13,79): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/vendor/include/src/journal.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via './journal.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/include/src/index.ts'
+    Imported via './journal.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/include/src/patch.ts'
+Error: vendor/include/src/index.ts(14,108): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/vendor/include/src/patch.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via './patch.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/include/src/index.ts'
+    Imported via './patch.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/include/src/index.ts'
+    Imported via './patch.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/include/src/index.ts'
+Error: vendor/include/src/index.ts(14,108): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/vendor/include/src/patch.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via './patch.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/include/src/index.ts'
+    Imported via './patch.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/include/src/index.ts'
+    Imported via './patch.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/include/src/index.ts'
+Error: vendor/include/src/index.ts(30,28): error TS2379: Argument of type 'Scalar<any> & { type: Type | undefined; }' is not assignable to parameter of type 'Scalar<unknown> | StringifyScalar' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Type 'Scalar<any> & { type: Type | undefined; }' is not assignable to type 'Scalar<unknown>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+    Types of property 'type' are incompatible.
+      Type 'Type | undefined' is not assignable to type 'Type'.
+        Type 'undefined' is not assignable to type 'Type'.
+Error: vendor/include/src/index.ts(148,3): error TS4114: This member must have an 'override' modifier because it overrides a member in the base class 'Error'.
+Error: vendor/include/src/index.ts(159,3): error TS4114: This member must have an 'override' modifier because it overrides a member in the base class 'Error'.
+Error: vendor/include/src/index.ts(319,5): error TS2412: Type 'undefined' is not assignable to type 'EntryOptions[]' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the type of the target.
+Error: vendor/include/src/index.ts(371,7): error TS2412: Type 'undefined' is not assignable to type 'Promise<void>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the type of the target.
+Error: vendor/include/src/index.ts(432,68): error TS2532: Object is possibly 'undefined'.
+Error: vendor/include/src/index.ts(466,5): error TS2375: Type '{ content: string; data: any[]; syntax: Syntax | undefined; }' is not assignable to type 'Snapshot' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'syntax' are incompatible.
+    Type 'Syntax | undefined' is not assignable to type 'Syntax'.
+      Type 'undefined' is not assignable to type 'Syntax'.
+Error: vendor/include/src/index.ts(588,3): error TS4114: This member must have an 'override' modifier because it overrides a member in the base class 'EntryTree'.
+Error: vendor/include/src/index.ts(599,32): error TS2532: Object is possibly 'undefined'.
+Error: vendor/include/src/index.ts(655,58): error TS7053: Element implicitly has an 'any' type because expression of type 'string' can't be used to index type 'EntryOptions'.
+  No index signature with a parameter of type 'string' was found on type 'EntryOptions'.
+Error: vendor/include/src/index.ts(673,11): error TS2412: Type 'undefined' is not assignable to type 'EntryOptions[]' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the type of the target.
+Error: vendor/include/src/index.ts(677,9): error TS2412: Type 'undefined' is not assignable to type 'Promise<void>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the type of the target.
+Error: vendor/include/src/journal.ts(38,19): error TS7053: Element implicitly has an 'any' type because expression of type 'string' can't be used to index type 'EntryOptions'.
+  No index signature with a parameter of type 'string' was found on type 'EntryOptions'.
+Error: vendor/include/src/journal.ts(38,32): error TS7053: Element implicitly has an 'any' type because expression of type 'string' can't be used to index type 'EntryOptions'.
+  No index signature with a parameter of type 'string' was found on type 'EntryOptions'.
+Error: vendor/include/src/journal.ts(39,20): error TS7053: Element implicitly has an 'any' type because expression of type 'string' can't be used to index type 'EntryOptions'.
+  No index signature with a parameter of type 'string' was found on type 'EntryOptions'.
+Error: vendor/include/src/journal.ts(113,14): error TS7053: Element implicitly has an 'any' type because expression of type 'string' can't be used to index type 'EntryOptions'.
+  No index signature with a parameter of type 'string' was found on type 'EntryOptions'.
+Error: vendor/include/src/journal.ts(115,7): error TS7053: Element implicitly has an 'any' type because expression of type 'string' can't be used to index type 'EntryOptions'.
+  No index signature with a parameter of type 'string' was found on type 'EntryOptions'.
+Error: vendor/include/src/journal.ts(226,18): error TS7053: Element implicitly has an 'any' type because expression of type 'string' can't be used to index type 'EntryOptions'.
+  No index signature with a parameter of type 'string' was found on type 'EntryOptions'.
+Error: vendor/include/src/journal.ts(227,18): error TS7053: Element implicitly has an 'any' type because expression of type 'string' can't be used to index type 'EntryOptions'.
+  No index signature with a parameter of type 'string' was found on type 'EntryOptions'.
+Error: vendor/include/src/patch.ts(168,7): error TS7053: Element implicitly has an 'any' type because expression of type 'string' can't be used to index type 'EntryOptions'.
+  No index signature with a parameter of type 'string' was found on type 'EntryOptions'.
+Error: vendor/include/src/patch.ts(202,20): error TS18048: 'patch' is possibly 'undefined'.
+Error: vendor/include/src/patch.ts(202,64): error TS18048: 'patch' is possibly 'undefined'.
+Error: vendor/include/src/patch.ts(210,22): error TS2532: Object is possibly 'undefined'.
+Error: vendor/include/src/patch.ts(268,28): error TS7015: Element implicitly has an 'any' type because index expression is not of type 'number'.
+Error: vendor/loader/src/config/entry.ts(4,28): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/config/group.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via './group.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/config/entry.ts'
+    Imported via './group.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/config/tree.ts'
+    Imported via './config/group.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/index.ts'
+    Imported via './config/group.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/index.ts'
+Error: vendor/loader/src/config/entry.ts(4,28): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/config/group.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via './group.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/config/entry.ts'
+    Imported via './group.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/config/tree.ts'
+    Imported via './config/group.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/index.ts'
+    Imported via './config/group.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/index.ts'
+Error: vendor/loader/src/config/entry.ts(7,37): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/config/diff.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Error: vendor/loader/src/config/entry.ts(7,37): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/config/diff.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Error: vendor/loader/src/config/entry.ts(29,23): error TS7053: Element implicitly has an 'any' type because expression of type 'string' can't be used to index type '{}'.
+  No index signature with a parameter of type 'string' was found on type '{}'.
+Error: vendor/loader/src/config/entry.ts(30,12): error TS7053: Element implicitly has an 'any' type because expression of type 'string' can't be used to index type '{}'.
+  No index signature with a parameter of type 'string' was found on type '{}'.
+Error: vendor/loader/src/config/entry.ts(72,16): error TS7053: Element implicitly has an 'any' type because expression of type 'string' can't be used to index type 'Partial<EntryOptions>'.
+  No index signature with a parameter of type 'string' was found on type 'Partial<EntryOptions>'.
+Error: vendor/loader/src/config/entry.ts(74,9): error TS7053: Element implicitly has an 'any' type because expression of type 'string' can't be used to index type 'Partial<EntryOptions>'.
+  No index signature with a parameter of type 'string' was found on type 'Partial<EntryOptions>'.
+Error: vendor/loader/src/config/entry.ts(158,35): error TS7053: Element implicitly has an 'any' type because expression of type 'string' can't be used to index type 'EntryOptions'.
+  No index signature with a parameter of type 'string' was found on type 'EntryOptions'.
+Error: vendor/loader/src/config/entry.ts(158,54): error TS7053: Element implicitly has an 'any' type because expression of type 'string' can't be used to index type '{ id: string; name: string; config?: any; group?: boolean | null; disabled?: boolean | null; inject?: Inject | null; intercept?: Dict | null; isolate?: Dict<string | true> | null; }'.
+  No index signature with a parameter of type 'string' was found on type '{ id: string; name: string; config?: any; group?: boolean | null; disabled?: boolean | null; inject?: Inject | null; intercept?: Dict | null; isolate?: Dict<string | true> | null; }'.
+Error: vendor/loader/src/config/entry.ts(203,5): error TS7053: Element implicitly has an 'any' type because expression of type 'unique symbol' can't be used to index type 'Context'.
+  Property '["../../../cordis/src/context.ts".Context.filter]' does not exist on type 'Context'.
+Error: vendor/loader/src/config/entry.ts(255,7): error TS2412: Type 'undefined' is not assignable to type 'Promise<void>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the type of the target.
+Error: vendor/loader/src/config/group.ts(4,27): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/config/tree.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via './tree.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/config/group.ts'
+    Imported via './tree.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/config/entry.ts'
+    Imported via './config/tree.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/index.ts'
+    Imported via './config/tree.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/index.ts'
+Error: vendor/loader/src/config/group.ts(4,27): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/config/tree.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via './tree.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/config/group.ts'
+    Imported via './tree.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/config/entry.ts'
+    Imported via './config/tree.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/index.ts'
+    Imported via './config/tree.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/index.ts'
+Error: vendor/loader/src/config/group.ts(118,15): error TS4115: This parameter property must have an 'override' modifier because it overrides a member in base class 'EntryGroup'.
+Error: vendor/loader/src/config/isolate.ts(118,7): error TS7053: Element implicitly has an 'any' type because expression of type 'symbol' can't be used to index type 'Context'.
+Error: vendor/loader/src/config/isolate.ts(127,23): error TS2322: Type 'symbol | undefined' is not assignable to type 'symbol'.
+  Type 'undefined' is not assignable to type 'symbol'.
+Error: vendor/loader/src/config/isolate.ts(127,37): error TS2322: Type 'symbol | undefined' is not assignable to type 'symbol'.
+  Type 'undefined' is not assignable to type 'symbol'.
+Error: vendor/loader/src/config/isolate.ts(127,51): error TS7053: Element implicitly has an 'any' type because expression of type 'symbol' can't be used to index type 'Context'.
+Error: vendor/loader/src/config/isolate.ts(127,69): error TS7053: Element implicitly has an 'any' type because expression of type 'symbol' can't be used to index type 'Context'.
+Error: vendor/loader/src/config/isolate.ts(128,13): error TS7053: Element implicitly has an 'any' type because expression of type 'symbol' can't be used to index type 'Context'.
+Error: vendor/loader/src/config/isolate.ts(128,34): error TS7053: Element implicitly has an 'any' type because expression of type 'symbol' can't be used to index type 'Context'.
+Error: vendor/loader/src/config/isolate.ts(153,13): error TS2488: Type '[symbol, symbol, symbol, symbol] | undefined' must have a '[Symbol.iterator]()' method that returns an iterator.
+Error: vendor/loader/src/config/isolate.ts(155,25): error TS2538: Type 'undefined' cannot be used as an index type.
+Error: vendor/loader/src/config/isolate.ts(162,26): error TS2538: Type 'undefined' cannot be used as an index type.
+Error: vendor/loader/src/config/tree.ts(6,76): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/config/utils.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via './utils.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/config/tree.ts'
+    Imported via './utils.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/config/group.ts'
+    Imported via './utils.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/config/entry.ts'
+    Imported via './utils.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/config/diff.ts'
+    Imported via './config/utils.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/index.ts'
+    Imported via './config/utils.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/index.ts'
+Error: vendor/loader/src/config/tree.ts(6,76): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/config/utils.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via './utils.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/config/tree.ts'
+    Imported via './utils.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/config/group.ts'
+    Imported via './utils.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/config/entry.ts'
+    Imported via './utils.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/config/diff.ts'
+    Imported via './config/utils.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/index.ts'
+    Imported via './config/utils.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/index.ts'
+Error: vendor/loader/src/config/tree.ts(7,31): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/resolve.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+Error: vendor/loader/src/config/tree.ts(7,31): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/resolve.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+Error: vendor/loader/src/config/tree.ts(18,17): error TS18048: 'first' is possibly 'undefined'.
+Error: vendor/loader/src/config/tree.ts(32,3): error TS4114: This member must have an 'override' modifier because it overrides a member in the base class 'Error'.
+Error: vendor/loader/src/config/tree.ts(217,32): error TS2379: Argument of type '{ id: string; group: EntryGroup; from: EntryGroup | undefined; options: EntryOptions; legacy: { id: string; name: string; config?: any; group?: boolean | null; disabled?: boolean | null; inject?: Inject | null; intercept?: Dict | null; isolate?: Dict<true | string> | null; }; }' is not assignable to parameter of type 'EntryChange' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'from' are incompatible.
+    Type 'EntryGroup | undefined' is not assignable to type 'EntryGroup'.
+      Type 'undefined' is not assignable to type 'EntryGroup'.
+Error: vendor/loader/src/config/utils.ts(12,17): error TS7023: 'interpolate' implicitly has return type 'any' because it does not have a return type annotation and is referenced directly or indirectly in one of its return expressions.
+Error: vendor/loader/src/config/utils.ts(18,22): error TS7024: Function implicitly has return type 'any' because it does not have a return type annotation and is referenced directly or indirectly in one of its return expressions.
+Error: vendor/loader/src/config/utils.ts(20,28): error TS7024: Function implicitly has return type 'any' because it does not have a return type annotation and is referenced directly or indirectly in one of its return expressions.
+Error: vendor/loader/src/config/utils.ts(100,3): error TS4114: This member must have an 'override' modifier because it overrides a member in the base class 'TypeError'.
+Error: vendor/loader/src/index.ts(3,30): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/internal.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via './internal.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/index.ts'
+    Imported via './internal.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/index.ts'
+Error: vendor/loader/src/index.ts(3,30): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/internal.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via './internal.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/index.ts'
+    Imported via './internal.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/index.ts'
+Error: vendor/loader/src/index.ts(4,42): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/config/entry.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via './config/entry.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/index.ts'
+    Imported via './entry.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/config/group.ts'
+    Imported via './entry.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/config/tree.ts'
+    Imported via './entry.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/config/isolate.ts'
+    Imported via './config/entry.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/index.ts'
+Error: vendor/loader/src/index.ts(4,42): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/config/entry.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via './config/entry.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/index.ts'
+    Imported via './entry.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/config/group.ts'
+    Imported via './entry.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/config/tree.ts'
+    Imported via './entry.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/config/isolate.ts'
+    Imported via './config/entry.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/index.ts'
+Error: vendor/loader/src/index.ts(6,21): error TS6059: File '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/config/isolate.ts' is not under 'rootDir' '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/src'. 'rootDir' is expected to contain all source files.
+  The file is in the program because:
+    Imported via './config/isolate.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/index.ts'
+    Imported via './config/isolate.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/index.ts'
+Error: vendor/loader/src/index.ts(6,21): error TS6307: File '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/config/isolate.ts' is not listed within the file list of project '/home/runner/work/DSH-CVR/DSH-CVR/packages/util/cvr-proxy/tsconfig.json'. Projects must list all files or use an 'include' pattern.
+  The file is in the program because:
+    Imported via './config/isolate.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/index.ts'
+    Imported via './config/isolate.ts' from file '/home/runner/work/DSH-CVR/DSH-CVR/vendor/loader/src/index.ts'
+Error: vendor/loader/src/index.ts(129,11): error TS7053: Element implicitly has an 'any' type because expression of type 'unique symbol' can't be used to index type 'Function'.
+  Property '["./config/group.ts".EntryGroup.key]' does not exist on type 'Function'.
+Error: vendor/loader/src/index.ts(136,23): error TS7053: Element implicitly has an 'any' type because expression of type '"simplify"' can't be used to index type 'StandardSchemaV1<unknown, unknown>'.
+  Property 'simplify' does not exist on type 'StandardSchemaV1<unknown, unknown>'.
+Error: vendor/loader/src/index.ts(143,41): error TS6133: 'config' is declared but its value is never read.
+Error: vendor/loader/src/index.ts(151,11): error TS7053: Element implicitly has an 'any' type because expression of type 'unique symbol' can't be used to index type 'Context'.
+  Property '["./config/entry.ts".Entry.key]' does not exist on type 'Context'.
+Error: vendor/loader/src/index.ts(152,23): error TS7053: Element implicitly has an 'any' type because expression of type 'unique symbol' can't be used to index type 'Context'.
+  Property '["./config/entry.ts".Entry.key]' does not exist on type 'Context'.
+Error: vendor/loader/src/internal.ts(134,9): error TS18048: 'major' is possibly 'undefined'.
+Error: packages/client/ui-settings-cvr-proxy/src/client/CvrProxySection.tsx(7,18): error TS2307: Cannot find module 'clsx' or its corresponding type declarations.
+Error: apps/desktop/src/cvr-proxy-bridge.ts(34,32): error TS2379: Argument of type '{ mode: "fixed_servers"; proxyRules: string | undefined; proxyBypassRules: string | undefined; }' is not assignable to parameter of type 'ProxyConfig' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'proxyBypassRules' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+Error: apps/desktop/src/cvr-proxy-bridge.ts(55,50): error TS2379: Argument of type '{ dataDir: string; resourcesPath: string | undefined; }' is not assignable to parameter of type 'KernelPathsOptions' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'resourcesPath' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+Error: apps/desktop/src/main.ts(1067,49): error TS2379: Argument of type '{ ipcMain: Electron.IpcMain; targetSession: Electron.Session; dataDir: string; resourcesPath: string | undefined; assertSender: (event: IpcMainInvokeEvent) => BrowserWindow; }' is not assignable to parameter of type '{ readonly ipcMain: IpcMain; readonly targetSession: Session; readonly dataDir: string; readonly resourcesPath?: string; readonly assertSender: (event: IpcMainInvokeEvent) => void; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'resourcesPath' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+
+run-gates: 2 passed, 1 failed, 7 skipped in 68.87s.
+[ELIFECYCLE] Command failed with exit code 1.
+Error: desktop package: run build --profile local failed; evidence: /home/runner/work/DSH-CVR/DSH-CVR/apps/desktop/.desktop-build/packaging-runs/2026-12-27T13-38-11.773Z-mv9uaE
+    at Object.run (file:///home/runner/work/DSH-CVR/DSH-CVR/apps/desktop/scripts/packaging-run.mjs:154:15)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at packageTarget (file:///home/runner/work/DSH-CVR/DSH-CVR/apps/desktop/scripts/package-target.ts:6:4019)
+    at packagingStep (file:///home/runner/work/DSH-CVR/DSH-CVR/apps/desktop/scripts/packaging-step.mjs:19:20)
+    at main (file:///home/runner/work/DSH-CVR/DSH-CVR/apps/desktop/scripts/package-target.ts:4:1670)
+    at file:///home/runner/work/DSH-CVR/DSH-CVR/apps/desktop/scripts/package-target.ts:6:9765
+desktop package: failed; see /home/runner/work/DSH-CVR/DSH-CVR/apps/desktop/.desktop-build/packaging-runs/2026-12-27T13-38-11.773Z-mv9uaE/events.jsonl
+undefined
+/home/runner/work/DSH-CVR/DSH-CVR/apps/desktop:
+[ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL] Command failed with exit code 1: tsx scripts/package-target.ts linux-x64 --unsigned --with-kernel --kernel-dir /home/runner/work/DSH-CVR/DSH-CVR/apps/desktop/.desktop-build/cvr-kernel/linux-x64
+Error: Process completed with exit code 1.
+0s
+0s
+0s
+0s
+0s
+Post job cleanup.
+Pruning is unnecessary.
+0s
+Post job cleanup.
+/usr/bin/git version
+git version 2.56.1
+Temporarily overriding HOME='/home/runner/work/_temp/f4432d02-0037-4000-ae69-e9010a8d2151' before making global git config changes
+Adding repository directory to the temporary git global config as a safe directory
+/usr/bin/git config --global --add safe.directory /home/runner/work/DSH-CVR/DSH-CVR
+/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+http.https://github.com/.extraheader
+/usr/bin/git config --local --unset-all http.https://github.com/.extraheader
+/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+0s
+Cleaning up orphan processes
+Warning: Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4, actions/setup-node@v4, pnpm/action-setup@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/

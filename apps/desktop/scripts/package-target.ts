@@ -155,7 +155,10 @@ function writeReleaseRecord(
     schemaVersion: 1,
     target: target.name,
     version: buildVersion,
+<<<<<<< HEAD
+=======
     bundleMode: environment.DSH_DESKTOP_BUNDLE_KERNEL === '1' ? 'with-kernel' : 'slim',
+>>>>>>> 35ed49524608a819a3299f2fca447839bd76d1c9
     environment: update.environment,
     channel: update.channel,
     publicUrl: update.publicUrl,
@@ -206,8 +209,11 @@ interface DesktopPackageInvocation {
   readonly unsigned: boolean
   readonly skipNotarization: boolean
   readonly check: boolean
+<<<<<<< HEAD
+=======
   readonly bundleKernel: boolean
   readonly kernelDir: string | undefined
+>>>>>>> 35ed49524608a819a3299f2fca447839bd76d1c9
   /** Build identifier to publish under, when this build does not publish the product version. */
   readonly requestedBuildVersion: string | undefined
 }
@@ -241,15 +247,23 @@ export function parseDesktopPackageInvocation(
       unsigned: { type: 'boolean', default: false },
       'skip-notarization': { type: 'boolean', default: false },
       check: { type: 'boolean', default: false },
+<<<<<<< HEAD
+=======
       'with-kernel': { type: 'boolean', default: false },
       slim: { type: 'boolean', default: false },
       'kernel-dir': { type: 'string' },
+>>>>>>> 35ed49524608a819a3299f2fca447839bd76d1c9
       'build-version': { type: 'string' },
     },
   })
   if (positionals.length > 1) throw new Error('desktop package: expected at most one target')
   const name = positionals[0] ?? hostTargetName(hostPlatform, hostArch)
   if (values.unsigned && values['prepare-only']) throw new Error('desktop package: --unsigned cannot use --prepare-only')
+<<<<<<< HEAD
+  if (values['skip-notarization'] && (!name.startsWith('mac-') || values.unsigned || values['prepare-only'])) {
+    throw new Error('desktop package: --skip-notarization requires a signed macOS build, without --prepare-only')
+  }
+=======
   if (values['with-kernel'] && values.slim) throw new Error('desktop package: --with-kernel and --slim are mutually exclusive')
   if (values['skip-notarization'] && (!name.startsWith('mac-') || values.unsigned || values['prepare-only'])) {
     throw new Error('desktop package: --skip-notarization requires a signed macOS build, without --prepare-only')
@@ -258,6 +272,7 @@ export function parseDesktopPackageInvocation(
   if (values['kernel-dir'] !== undefined && (kernelDir === undefined || kernelDir === '')) {
     throw new Error('desktop package: --kernel-dir requires a path')
   }
+>>>>>>> 35ed49524608a819a3299f2fca447839bd76d1c9
   const requestedBuildVersion = values['build-version']?.trim()
   if (values['build-version'] !== undefined && (requestedBuildVersion === undefined || requestedBuildVersion === '')) {
     throw new Error('desktop package: --build-version requires a value')
@@ -269,8 +284,11 @@ export function parseDesktopPackageInvocation(
     unsigned: values.unsigned,
     skipNotarization: values['skip-notarization'],
     check: values.check,
+<<<<<<< HEAD
+=======
     bundleKernel: values['with-kernel'],
     kernelDir,
+>>>>>>> 35ed49524608a819a3299f2fca447839bd76d1c9
     requestedBuildVersion,
   }
 }
@@ -316,12 +334,18 @@ function runPnpm(
   if (pnpmEntry === undefined || pnpmEntry === '') {
     throw new Error('desktop package: invoke this script through a pnpm package command')
   }
+<<<<<<< HEAD
+  if (run !== undefined) return run.run(args.join(' '), process.execPath, [pnpmEntry, ...args], { cwd, env })
+  return new Promise((resolvePromise, reject) => {
+    const child = spawn(process.execPath, [pnpmEntry, ...args], {
+=======
   const isScript = /\.(?:cjs|mjs|js)$/iu.test(pnpmEntry)
   const command = isScript ? process.execPath : pnpmEntry
   const commandArgs = isScript ? [pnpmEntry, ...args] : args
   if (run !== undefined) return run.run(args.join(' '), command, commandArgs, { cwd, env })
   return new Promise((resolvePromise, reject) => {
     const child = spawn(command, commandArgs, {
+>>>>>>> 35ed49524608a819a3299f2fca447839bd76d1c9
       cwd,
       env,
       stdio: 'inherit',
@@ -366,7 +390,11 @@ async function main(): Promise<void> {
   if (invocation.skipNotarization) {
     process.stdout.write('desktop package: skipping notarization and stapling; internal debugging only, not qualified for distribution or update publishing\n')
   }
+<<<<<<< HEAD
+  const environment = (target.platform !== 'win32' && invocation.unsigned)
+=======
   const environment = invocation.unsigned
+>>>>>>> 35ed49524608a819a3299f2fca447839bd76d1c9
     ? localUnsignedPackageEnvironment()
     : loadDesktopPackageEnvironment(target.platform, process.env, APP_ROOT, {
       unsigned: invocation.unsigned, prepareOnly: invocation.prepareOnly,
@@ -424,9 +452,13 @@ async function main(): Promise<void> {
   if (success && target.platform === 'darwin' && !invocation.directory && !invocation.prepareOnly) {
     const paths = desktopTargetBuildPaths(target.name, environment)
     const output = desktopArtifactOutput(paths, invocation)
+<<<<<<< HEAD
+    const filename = `deepseek-harness-${buildVersion}-mac-${target.arch}${output.suffix}.dmg`
+=======
     const artifactPrefix = invocation.unsigned ? 'dsh-cvr-harness' : 'deepseek-harness'
     const bundleSuffix = invocation.bundleKernel ? '-with-kernel' : '-slim'
     const filename = `${artifactPrefix}-${buildVersion}-mac-${target.arch}${bundleSuffix}${output.suffix}.dmg`
+>>>>>>> 35ed49524608a819a3299f2fca447839bd76d1c9
     console.log(`DMG: ${join(output.directory, filename)}`)
   }
 }
@@ -464,8 +496,11 @@ export async function packageTarget(
     DSH_DESKTOP_MACOS_SKIP_NOTARIZATION: invocation.skipNotarization ? '1' : '0',
     DSH_DESKTOP_TARGET_PLATFORM: target.platform,
     DSH_DESKTOP_TARGET_ARCH: target.arch,
+<<<<<<< HEAD
+=======
     DSH_DESKTOP_BUNDLE_KERNEL: invocation.bundleKernel ? '1' : '0',
     ...(invocation.kernelDir === undefined ? {} : { DSH_DESKTOP_KERNEL_DIR: resolve(invocation.kernelDir) }),
+>>>>>>> 35ed49524608a819a3299f2fca447839bd76d1c9
   }
   const downloadEnv = macOSDownloadEnvironment(targetEnv, mac?.downloadProxy)
   const electronBuilderEnv = desktopElectronBuilderEnvironment(downloadEnv, invocation.unsigned)
@@ -548,6 +583,8 @@ export async function packageTarget(
       '--pack-destination',
       buildPaths.packedDsh,
     ], buildEnv, REPOSITORY_ROOT)
+<<<<<<< HEAD
+=======
     await executePreparation([
       '--dir',
       'extensions/deepseek-flow',
@@ -555,6 +592,7 @@ export async function packageTarget(
       '--pack-destination',
       buildPaths.packedDsh,
     ], buildEnv, REPOSITORY_ROOT)
+>>>>>>> 35ed49524608a819a3299f2fca447839bd76d1c9
     await executePreparation(['run', 'release:pack', '--family', 'vendor', '--out', buildPaths.packedVendor, ...packArguments], buildEnv, REPOSITORY_ROOT)
     rmSync(buildPaths.packedLandlock, { recursive: true, force: true })
     mkdirSync(buildPaths.packedLandlock, { recursive: true })
@@ -597,7 +635,10 @@ export async function packageTarget(
       version: resolveDesktopBuildVersion(environment, packageVersion(join(APP_ROOT, 'package.json'), 'desktop package')),
       artifactsRoot: buildPaths.artifacts,
       environment: electronBuilderEnv,
+<<<<<<< HEAD
+=======
       bundleSuffix: invocation.bundleKernel ? '-with-kernel' : '-slim',
+>>>>>>> 35ed49524608a819a3299f2fca447839bd76d1c9
     }, buildMacArtifact), undefined, undefined, proxyEvent)
   } else if (target.platform === 'darwin' && !invocation.unsigned && !invocation.skipNotarization) {
     await execute([...desktopElectronBuilderArguments(target, true), '--config.mac.notarize=false'], electronBuilderEnv)

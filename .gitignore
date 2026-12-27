@@ -6,8 +6,11 @@ apps/desktop/.env.macos
 apps/desktop/*.p12
 node_modules/
 lib/
+<<<<<<< HEAD
+=======
 !/extensions/deepseek-flow/lib/
 !/extensions/deepseek-flow/lib/**
+>>>>>>> 35ed49524608a819a3299f2fca447839bd76d1c9
 *.tsbuildinfo
 pnpm-debug.log
 .pnpm-store/
@@ -60,6 +63,11 @@ native/system/test/bin/
 /Heap.*.heapsnapshot
 /report.*.json
 /review-*.html
+<<<<<<< HEAD
+.DS_Store
+.DS_Store
+.DS_Store
+=======
 
 .env.local
 
@@ -72,3 +80,4 @@ native/system/test/bin/
 /clash-verge-内核- macOS/
 /clash-verge-内核- MAC OS/
 apply-dsh-cvr-fixes.sh
+>>>>>>> 35ed49524608a819a3299f2fca447839bd76d1c9

@@ -1,0 +1,270 @@
+leo@LeodeMacBook-Air DSH-CVR % >....                                                                        
+  edit2.flow.workflowContent = "# Candidate 3";
+  await tools.get("flow_put").execute({ flow: edit2.flow, expected_revision: 2, candidate: true }, exec);
+
+  const feedback = await tools.get("flow_rsi").execute({
+    action: "feedback",
+    feedback: "The action list missed the owner column.",
+    loss: 0,
+    note: "user rejected the result"
+  }, exec);
+  assert.equal(feedback.decision, "rollback");
+  assert.equal(feedback.rolledBack, true);
+  assert.equal(feedback.rollback.fromRevision, 3);
+  assert.equal(feedback.rollback.toRevision, 2);
+  assert.equal(feedback.action, "feedback");
+  assert.equal(feedback.evaluation.passed, false);
+  assert.equal(feedback.evaluation.source, "user_feedback");
+  assert.equal(feedback.evaluation.feedback, "The action list missed the owner column.");
+  assert.equal(feedback.evaluation.loss, 0);
+  assert.match(feedback.next, /user's feedback/);
+
+  const withFeedback = await tools.get("flow_read").execute({ id: created.id }, exec);
+  assert.equal(withFeedback.rsiState.evaluations, 3);
+  assert.equal(withFeedback.rsiState.latest.source, "user_feedback");
+
+  const reset = await tools.get("flow_rsi").execute({ action: "reset" }, exec);
+  assert.equal(reset.cleared, true);
+  assert.equal(reset.decision, "reset");
+  assert.equal((await tools.get("flow_read").execute({ id: created.id }, exec)).rsiState.evaluations, 0);
+});
+`;
+});
+NODE
+rm -rf .test-tmp && node --test extensions/deepseek-flow/test/*.test.mjs
+unchanged: extensions/deepseek-flow/skills/deepseek-flow/SKILL.md
+unchanged: extensions/deepseek-flow/test/editor-contract.test.mjs
+unchanged: extensions/deepseek-flow/test/document-workflow.test.mjs
+unchanged: extensions/deepseek-flow/test/execution-contract.test.mjs
+updated: extensions/deepseek-flow/test/rsi.test.mjs
+✔ logic Agent prompt contains every Markdown document and graph edge (3.563167ms)
+✔ logic Agent prompt keeps feedback policy separate from condition branches (0.576792ms)
+✔ single-document Agent prompt includes only the selected Markdown content (0.501ms)
+✔ Agent JSON parsing accepts fenced output and normalizes clickable document targets (3.1845ms)
+✔ manual assist starts a one-shot child Agent, returns its structured result, and disposes it (1.41275ms)
+✔ whole-workflow optimization mode is rejected before starting a child Agent (0.497083ms)
+✔ explicit assistant selection with provider outranks host config and session default (0.418625ms)
+✔ cancel aborts the active child Agent and still disposes its run (0.738375ms)
+✔ managed Harness reviews use caller delivery, host depth and the original parent (0.71875ms)
+✔ gate types and legacy labels normalize to the persisted gate model (3.369916ms)
+✔ legacy condition nodes infer their gate from existing arrows (0.231875ms)
+✔ IF/ELSE exposes one Yes and one No branch and rejects a third arrow (2.393584ms)
+✔ AND and OR auto branches can fan out while enforcing their label (0.434291ms)
+✔ NAND, NOR, XOR and XNOR auto-label and fan out with exact gate semantics (0.281583ms)
+✔ NOT allows exactly one automatically labeled outgoing arrow (0.1335ms)
+✔ flow revisions reject stale and missing updates but allow an explicit force (1.721416ms)
+✔ session updates are serialized so concurrent writers cannot lose state (119.068083ms)
+✔ creates WORKFLOW.md and one STEP.md workspace per node (73.209875ms)
+✔ disk Markdown overrides node content when a flow is loaded (24.075584ms)
+✔ flow-first document policy keeps an explicit JSON prompt and disk-first remains opt-in (25.435209ms)
+✔ generated step directories follow label changes while explicit document paths stay stable (40.254584ms)
+✔ topological ties follow explicit order and canvas coordinates before array order (0.694583ms)
+✔ flow_create can build a validated branch-shaped scaffold with stable step ids (23.081166ms)
+✔ flow_create refuses to fake an aggregate gate with a linear single input (0.993917ms)
+✔ bounded feedback loops preserve deterministic document order and render their policy (25.143583ms)
+✔ generated WORKFLOW.md records executable gate formulas and input predicates (26.078875ms)
+✔ editing workflowContent writes the same WORKFLOW.md (24.259667ms)
+✔ graph structure changes refresh only the generated WORKFLOW section (63.641417ms)
+✔ rejects document paths that escape docRoot (2.5155ms)
+✔ bundled debug and quality workflow resolves every Markdown step (16.256375ms)
+✔ scaffold carries gate-style prompts and built-in RSI that survives updates (26.664833ms)
+✔ writeFlowDocuments skips unchanged files to avoid SSD write amplification (24.520041ms)
+✔ DSF naming forces a DSF- display name and a lowercase dsf- technical id (81.953208ms)
+✔ DSF skill descriptions keep the trigger suffix within the catalog description budget (0.775416ms)
+✔ flow_create produces a DSF skill, SKILL.md mapping, and DSF fields in list/read (204.0965ms)
+✔ flow_use resolves a DSF skill, imports it, activates it, and lets flow_progress report on it (113.168167ms)
+✔ DSF runtime registrations stay in sync on create, rename, and delete (160.572959ms)
+✔ DSF sync backfills SKILL.md for legacy flows and registers their DSF identity (122.388125ms)
+✔ remote list, history and revisions expose derived DSF identity for legacy flows (43.133834ms)
+✔ flow_use switches the Studio graph when a Session moves between two DSF skills (133.577792ms)
+✔ both side panels resize from their edges and collapse below a threshold (2.950833ms)
+✔ every flow box owns exactly one left and one right handle and every edge has a closed arrow (1.310584ms)
+✔ condition boxes choose a gate first and enforce labeled outgoing branches (2.157125ms)
+✔ arrows stay prominent across themes, never fill, and long flows can fit (1.954458ms)
+✔ Flow view hides only the current Harness composer and restores it on unmount (0.619833ms)
+✔ client visual colors use host theme tokens instead of fixed literals (1.304417ms)
+✔ DeepSeekFlow reports live progress without a workflow execution endpoint (2.013542ms)
+✔ DeepSeekFlow shows stored live progress in the Studio without executing a workflow (1.552791ms)
+✔ current Session can read the complete flow and evaluate gates without running Agent steps (1.87725ms)
+✔ bottom assistant manually delegates validation and optimization to a one-shot Agent (4.200833ms)
+✔ document navigation centers nodes with a slow interruptible animation (0.427083ms)
+✔ assistant columns keep findings and full Markdown independently scrollable (0.599375ms)
+✔ unused top-level New button is removed while flow-box creation remains (0.602292ms)
+✔ Error and Warn counters are real toggle filters (1.194792ms)
+✔ client manifest mirrors services and slot packages actually consumed (1.663542ms)
+✔ client source imports every React hook it calls without a namespace (0.98575ms)
+✔ DeepSeekFlow exposes only workflow tools and does not own unrelated vision execution (0.564042ms)
+✔ editor convenience includes undo redo, validation, layout, pan and zoom without a minimap (1.289125ms)
+✔ client build carries a visible content revision for cache diagnosis (0.280708ms)
+✔ Studio serializes autosaves while carrying the latest persisted revision (0.181916ms)
+✔ topology edits require an explicit bottom-right main-Session review before persistence (0.634ms)
+✔ external file topology uses an invisible direct-finalize path while canvas edits keep review (0.899333ms)
+✔ flow deletion and draft-discard switching are explicit guarded actions (0.718334ms)
+✔ canvas drag stays local until pointer-up and background sync is revision-gated (0.963ms)
+✔ AI results and unapplied drafts survive view switches and host restarts (0.617667ms)
+✔ I/O and polling safeguards prevent write amplification and runaway loops (0.336417ms)
+✖ bundled skill always has a real body and teaches executable gate JSON (3.64225ms)
+✔ RSI is built into scaffolds, documents, tools, and the bundled skill (0.614791ms)
+✔ dependency repair prefers registry packages, falls back to DSH, and refuses live-web mutation (0.409416ms)
+✔ tools resolve the current Session from agent id or nested session only (0.221542ms)
+✔ all plugin-authored instructions stay English across presentation locales (331.913041ms)
+✔ activation routes without leaking branch bodies, running fetches the live STEP.md (81.158959ms)
+✔ a missing workflow cannot replace an active skill and fuzzy matches never run (241.457083ms)
+✔ parallel progress stays on an active sibling and never counts an unreported step (45.909667ms)
+✔ a Studio switch cannot silently redirect implicit progress or feedback (142.681625ms)
+✔ an edit round trip preserves topology, refreshes discovery and rejects stale reports (85.950375ms)
+✔ discovery includes importable skills without sharing the original documents (110.2335ms)
+✔ baseline evaluation persists, feedback rolls back a candidate, and promotion updates the baseline (50.013167ms)
+✔ version previews survive restart, restore as a new revision and remain scoped (134.470542ms)
+✔ upgrading a workflow without snapshots pins the earliest recoverable revision (63.270875ms)
+✔ new Sessions inherit the latest RSI rewrite or restore and can roll back independently (65.269333ms)
+✔ saving unrelated edits preserves disk Markdown and conflicting edits fail cleanly (18.202ms)
+✔ a late conflict rolls back earlier replacements while preserving the external edit (4.584417ms)
+✔ step aliases cannot overwrite WORKFLOW.md or SKILL.md (15.151708ms)
+✔ a fresh read lets Studio and the agent merge external Markdown without force (25.47875ms)
+✔ file changes between reconciliation and staging survive a failed save (2.118917ms)
+✔ distinct imported IDs cannot collide after workspace name normalization (47.042375ms)
+✔ a warm slash menu adds only missing DSF skills from the current user catalog (0.6825ms)
+✔ session catalogs prefer the local copy and global discovery keeps the original (28.577583ms)
+✔ allFlows lists flows from every session file on disk, surviving restarts (55.085917ms)
+✔ activating a flow from another session imports an independent copy and persists the pointer (178.827458ms)
+✔ pointer to a deleted flow is ignored instead of surfacing a dead id (96.886ms)
+✔ flow_list never fires a switch notice on first use, only when the pointer really changed (172.974625ms)
+[deepseek-flow] skip unreadable session file session-broken.json: Expected property name or '}' in JSON at position 2 (line 1 column 3)
+✔ allFlows skips a corrupted session file instead of emptying the whole history list (5.1275ms)
+[deepseek-flow] active workflow pointer update failed: disk not writable
+✔ a failed active-pointer write never throws: pointer update is a best-effort side effect (4.678542ms)
+✔ a complete acyclic branch graph validates and produces deterministic levels (85.491917ms)
+✔ ordinary cycles stay rejected until the return edge is explicit bounded feedback (1.407708ms)
+✔ feedback loops require a bounded policy and a real executable return path (1.772875ms)
+✔ a bounded self-feedback edge is valid and does not make the executable graph cyclic (0.647084ms)
+✔ validation reports multiple graph issues on separate readable lines (0.6255ms)
+✔ validation rejects empty ids and unknown box kinds from unstructured Agent output (0.55625ms)
+✔ aggregate and unary gates enforce semantic input arity (1.39675ms)
+✔ feedback edges stay outside the executable DAG order (2.370083ms)
+✔ ordinary cycles remain visible to the executable DAG analysis (59.179416ms)
+✔ flow conversion infers legacy gates and localizes automatic edge labels (3.233917ms)
+✔ serialization removes view-only fields and preserves gate semantics (1.799375ms)
+✔ feedback serialization retains retry policy and keeps layout deterministic (0.643416ms)
+✔ connection validation centralizes duplicates, branch limits, and warnings (1.00725ms)
+✔ graph helpers keep reconnects immutable and layout deterministic (0.627625ms)
+✔ logic snapshots contain semantic content without canvas-only metadata (0.88625ms)
+✔ portable JSON excludes machine-specific state and round-trips branch handles (1.684125ms)
+✔ run state tracks step transitions, trims removed steps, and exposes a compact public shape (4.52425ms)
+✔ stale running progress expires to cancelled and closed steps become skipped (0.541833ms)
+✔ ui-state run methods persist across reopen, clear explicitly, and expire stale runs (18.972125ms)
+✔ flow_progress tool drives the per-session run projection for the active workflow (158.349208ms)
+✔ every basic gate has deterministic Boolean truth semantics (2.287792ms)
+✔ predicates deterministically coerce upstream step results (0.2525ms)
+✔ invalid natural-language predicates explain the Boolean normalization contract (1.169833ms)
+✔ each incoming source can override the condition's default predicate (46.785167ms)
+✔ false gate results propagate into downstream gates instead of disappearing (0.657375ms)
+✔ true aggregate results fan out and activate ordinary targets (0.523625ms)
+✔ missing upstream values stay explicit instead of being guessed (0.412792ms)
+✔ IF/ELSE selects exactly the matching truth branch (1.022583ms)
+✔ logic evaluation ignores explicit feedback edges while exposing their bounded policy (1.828459ms)
+✔ the exported contract contains formulas, operands, predicates and output modes (1.58475ms)
+✔ resident settings persist as null/true/false without losing other fields (36.778083ms)
+[deepseek-flow] settings.json is not valid JSON; using default settings: Expected property name or '}' in JSON at position 1 (line 1 column 2)
+✔ resident settings fall back to defaults when settings.json is malformed (3.480083ms)
+✔ resident prompt and creator skill carry the always-on replacement policy (1.115333ms)
+✔ resident controller registers one prompt section and skill-creator alias, then disposes cleanly (0.9235ms)
+✔ resident remote methods persist the choice and sync immediately (12.174417ms)
+file:///Users/leo/Documents/GitHub/DSH-CVR/extensions/deepseek-flow/test/rsi.test.mjs:42
+test("RSI config normalizes defaults and rejects malformed values", () => {
+^
+
+ReferenceError: test is not defined
+    at file:///Users/leo/Documents/GitHub/DSH-CVR/extensions/deepseek-flow/test/rsi.test.mjs:42:1
+    at ModuleJob.run (node:internal/modules/esm/module_job:561:25)
+    at async node:internal/modules/esm/loader:647:26
+    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:101:5)
+
+Node.js v24.24.0
+✖ extensions/deepseek-flow/test/rsi.test.mjs (139.050625ms)
+✔ tool arguments accept native JSON values and Web GUI JSON strings (2.811583ms)
+✔ tool arguments reject malformed JSON and incorrect parameter shapes (1.320625ms)
+✔ Web GUI stringified JSON reaches real flow tool executors without topology loss (140.133125ms)
+✔ real flow tool executors reject malformed stringified JSON instead of falling back (3.72525ms)
+✔ topology signatures ignore Markdown and node positions, but detect boxes, arrows and labels (5.841584ms)
+✔ topology signatures preserve bounded feedback policy and reviewed topology (1.338875ms)
+✔ Markdown auto-save keeps persisted topology and documents for draft-removed nodes (1.447667ms)
+✔ reviewed topology preserves latest existing Markdown and initializes new boxes safely (0.865125ms)
+✔ Session-saved topology is adopted without a redundant canvas review (0.7455ms)
+✔ RSI refreshes stale canvas and undo documents while keeping unsaved topology (4.612417ms)
+✔ topology review prompt treats Markdown as immutable context and requests topology only (4.806708ms)
+✔ main-session topology review uses the live Session Agent as parent and never creates an isolated Session (1.857333ms)
+✔ topology review normalization rejects incomplete results (0.625834ms)
+✔ every Typert invocation exposes strict callable codec projections (4.005167ms)
+✔ Typert descriptors cover all registered DeepSeek Flow remote methods (0.383583ms)
+✔ assist entries persist to disk, survive a new store instance, and cap by count (125.725334ms)
+✔ drafts save, survive reopen, and clear explicitly (8.96025ms)
+✔ running entries interrupted by a restart are rewritten instead of polling forever (8.424042ms)
+✔ ttl applies only when explicitly configured and corrupted files rebuild cleanly (6.553ms)
+✔ assist and drafts live in separate files so draft saves never rewrite history (18.180208ms)
+✔ deleting a managed flow archives its workspace instead of permanently deleting it (19.41175ms)
+✔ external custom document roots are never moved automatically (2.681083ms)
+✔ removed or renamed generated STEP directories move to trash after an update (7.636792ms)
+ℹ tests 154
+ℹ suites 0
+ℹ pass 152
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1767.189916
+
+✖ failing tests:
+
+test at extensions/deepseek-flow/test/editor-contract.test.mjs:391:1
+✖ bundled skill always has a real body and teaches executable gate JSON (3.64225ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /never append lessons/. Input:
+  
+  '# DeepSeek Flow\n' +
+    '\n' +
+    '## Routing gate\n' +
+    '\n' +
+    "- **Run** a named DSF skill with `flow_use` first, once per invocation. Use its exact technical name or flow ID. On `skillSwitchNotice` discard previous instructions and step documents. On `activeFlowNotice` follow the user's new Studio selection. Never combine two flows' instructions.\n" +
+    '- **Capture** repeated tasks, recurring corrections, fixed checklists, templates or reusable scripts. Check `flow_list` across sessions first. Reuse or update a match. For a clear new procedure, briefly explain what you are saving and call `flow_create`. Offer once for weak signals and respect a refusal. Skip unsolicited capture of one-offs, live connector data and general preferences.\n' +
+    '- **Author** in English. Specify the trigger and deliverable in `description`. Give each step an ID, label, routing gate (inputs, handoff and branch) and benchmark gate (observable checks). Keep mandatory constraints and output formats. Leave implementation choices open.\n' +
+    '- **Edit** with `flow_read(id, view="edit")` and `flow_put(flow, expected_revision)`. On conflict reload and merge. Both create and put save immediately. Do **not** ask the user to click "Apply changes" in Studio. After direct edits to existing Markdown files use `flow_finalize_canvas`. Never finalize a user\'s pending canvas draft.\n' +
+    '\n' +
+    '## Execution\n' +
+    '\n' +
+    'Read WORKFLOW.md from `flow_use`. The Session executes the graph. Pass the returned `revision` as `expected_revision`. Use the returned `id` as `flow_id` for `flow_progress` and `flow_rsi`, and as `id` for `flow_read` and `flow_evaluate`. For each reached node call `flow_progress(step_id, status="running")` and follow only the returned `step.content` from STEP.md. Report `done`, `failed` or `skipped` with evidence. Finish with `completed`, `failed` or `cancelled` without a step ID.\n' +
+    '\n' +
+    'Use `flow_evaluate` with upstream results keyed by ID. A judgment step must emit a JSON Boolean. Conditions use `data.gateType` and `predicate` or `inputPredicates` (truthy, falsy, nonEmpty).\n' +
+    '\n' +
+    '- IF/ELSE and NOT take one input. For `{"gateType": "ifElse", "predicate": "truthy"}` use outgoing `"branch": "true"` and `"branch": "false"`.\n' +
+    '- and, or, nand, nor, xor, xnor take at least two distinct inputs. Non-IF gates use their gate name as branch. False still propagates to downstream gates.\n' +
+    '- Ordinary edges are acyclic. A retry edge has no branch. Check `feedback.exitCondition` before each retry and stop at `feedback.maxIterations` (1–1000). Report exhaustion.\n' +
+    '\n' +
+    '## Benchmark gate\n' +
+    '\n' +
+    'After each single run call `flow_rsi` with finite nonnegative `loss`, boolean `passed` and brief evidence. Missing evidence fails. Default loss is `1 - pass rate (lower is better)`, target `0`. If the user rejects the result, immediately record `action: "feedback"` with their issue against the relevant flow.\n' +
+    '\n' +
+    '- Do not rerun the workflow in the same invocation; deliver the result and finish.\n' +
+    '- `recorded` records the accepted baseline. Prepare exactly one next-run candidate by calling `flow_read(id, view="edit", expected_revision=<current>)` and saving a full rewrite of the workflow and affected steps in English via `flow_put(flow, expected_revision, candidate=true)`. Never append lessons.\n' +
+    '- `promoted` means the candidate beat the accepted baseline and is now accepted. Prepare one new candidate for the next run if further improvement is needed.\n' +
+    '- `rollback` means the candidate failed, tied or was rejected by user feedback, so the accepted baseline was restored automatically. Address the cause in the next candidate instead of rerunning now.\n' +
+    '- `reset` clears RSI history; the next run establishes a new baseline.'
+  
+      at TestContext.<anonymous> (file:///Users/leo/Documents/GitHub/DSH-CVR/extensions/deepseek-flow/test/editor-contract.test.mjs:407:10)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '# DeepSeek Flow\n\n## Routing gate\n\n- **Run** a named DSF skill with `flow_use` first, once per invocation. Use its exact technical name or flow ID. On `skillSwitchNotice` discard previous instructions and step documents. On `activeFlowNotice` follow the user\'s new Studio selection. Never combine two flows\' instructions.\n- **Capture** repeated tasks, recurring corrections, fixed checklists, templates or reusable scripts. Check `flow_list` across sessions first. Reuse or update a match. For a clear new procedure, briefly explain what you are saving and call `flow_create`. Offer once for weak signals and respect a refusal. Skip unsolicited capture of one-offs, live connector data and general preferences.\n- **Author** in English. Specify the trigger and deliverable in `description`. Give each step an ID, label, routing gate (inputs, handoff and branch) and benchmark gate (observable checks). Keep mandatory constraints and output formats. Leave implementation choices open.\n- **Edit** with `flow_read(id, view="edit")` and `flow_put(flow, expected_revision)`. On conflict reload and merge. Both create and put save immediately. Do **not** ask the user to click "Apply changes" in Studio. After direct edits to existing Markdown files use `flow_finalize_canvas`. Never finalize a user\'s pending canvas draft.\n\n## Execution\n\nRead WORKFLOW.md from `flow_use`. The Session executes the graph. Pass the returned `revision` as `expected_revision`. Use the returned `id` as `flow_id` for `flow_progress` and `flow_rsi`, and as `id` for `flow_read` and `flow_evaluate`. For each reached node call `flow_progress(step_id, status="running")` and follow only the returned `step.content` from STEP.md. Report `done`, `failed` or `skipped` with evidence. Finish with `completed`, `failed` or `cancelled` without a step ID.\n\nUse `flow_evaluate` with upstream results keyed by ID. A judgment step must emit a JSON Boolean. Conditions use `data.gateType` and `predicate` or `inputPredicates` (truthy, falsy, nonEmpty).\n\n- IF/ELSE and NOT take one input. For `{"gateType": "ifElse", "predicate": "truthy"}` use outgoing `"branch": "true"` and `"branch": "false"`.\n- and, or, nand, nor, xor, xnor take at least two distinct inputs. Non-IF gates use their gate name as branch. False still propagates to downstream gates.\n- Ordinary edges are acyclic. A retry edge has no branch. Check `feedback.exitCondition` before each retry and stop at `feedback.maxIterations` (1–1000). Report exhaustion.\n\n## Benchmark gate\n\nAfter each single run call `flow_rsi` with finite nonnegative `loss`, boolean `passed` and brief evidence. Missing evidence fails. Default loss is `1 - pass rate (lower is better)`, target `0`. If the user rejects the result, immediately record `action: "feedback"` with their issue against the relevant flow.\n\n- Do not rerun the workflow in the same invocation; deliver the result and finish.\n- `recorded` records the accepted baseline. Prepare exactly one next-run candidate by calling `flow_read(id, view="edit", expected_revision=<current>)` and saving a full rewrite of the workflow and affected steps in English via `flow_put(flow, expected_revision, candidate=true)`. Never append lessons.\n- `promoted` means the candidate beat the accepted baseline and is now accepted. Prepare one new candidate for the next run if further improvement is needed.\n- `rollback` means the candidate failed, tied or was rejected by user feedback, so the accepted baseline was restored automatically. Address the cause in the next candidate instead of rerunning now.\n- `reset` clears RSI history; the next run establishes a new baseline.',
+    expected: /never append lessons/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at extensions/deepseek-flow/test/rsi.test.mjs:1:1
+✖ extensions/deepseek-flow/test/rsi.test.mjs (139.050625ms)
+  'test failed'
+leo@LeodeMacBook-Air DSH-CVR % 

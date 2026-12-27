@@ -5,15 +5,25 @@ export interface DesktopElectronBuilderConfig {
   readonly appId: string
   readonly copyright: string
   readonly artifactName: string
+<<<<<<< HEAD
+  readonly protocols: readonly [{ readonly name: 'DeepSeek Harness'; readonly schemes: readonly ['dsh'] }]
+=======
   readonly productName: string
   readonly protocols: readonly [{ readonly name: string; readonly schemes: readonly [string] }]
+>>>>>>> 35ed49524608a819a3299f2fca447839bd76d1c9
   readonly directories: {
     readonly output: string
   }
   readonly files: readonly [...string[], { readonly from: string, readonly to: 'dsh', readonly filter: readonly ['**/*'] }, { readonly from: string, readonly to: 'dsh/node_modules', readonly filter: readonly ['**/*'] }]
+<<<<<<< HEAD
+  readonly extraMetadata: { readonly dshDesktopAppId: string }
+  readonly asarUnpack: readonly string[]
+  readonly extraResources: readonly { readonly from: string, readonly to: 'runtime' | 'icon.png' | 'tray.ico' }[]
+=======
   readonly extraMetadata: { readonly dshDesktopAppId: string; readonly dshDesktopUrlScheme?: string; readonly dshDesktopBundleMode?: 'with-kernel' | 'slim' }
   readonly asarUnpack: readonly string[]
   readonly extraResources: readonly { readonly from: string, readonly to: 'runtime' | 'icon.png' | 'tray.ico' | 'cvr-kernel', readonly filter?: readonly string[] }[]
+>>>>>>> 35ed49524608a819a3299f2fca447839bd76d1c9
   readonly mac: {
     readonly extendInfo: {
       readonly CFBundleLocalizations: readonly string[]

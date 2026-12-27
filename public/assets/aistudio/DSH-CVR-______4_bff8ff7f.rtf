@@ -1,0 +1,467 @@
+{\rtf1\ansi\ansicpg936\cocoartf2908
+\cocoatextscaling0\cocoaplatform0{\fonttbl\f0\fnil\fcharset0 Menlo-Regular;\f1\fnil\fcharset0 Menlo-Bold;}
+{\colortbl;\red255\green255\blue255;\red224\green224\blue224;\red25\green29\blue39;\red91\green157\blue93;
+\red55\green74\blue89;\red163\green65\blue56;\red183\green157\blue80;\red91\green131\blue165;\red40\green51\blue59;
+\red107\green192\blue194;\red174\green98\blue194;\red105\green107\blue113;\red52\green80\blue61;\red237\green237\blue237;
+}
+{\*\expandedcolortbl;;\csgenericrgb\c87761\c87761\c87761;\csgenericrgb\c9839\c11388\c15260\c95000;\cssrgb\c42416\c66728\c44152;
+\cssrgb\c27633\c36260\c42606;\cssrgb\c70509\c33572\c28115;\cssrgb\c76863\c67451\c38431;\cssrgb\c42745\c58824\c70588;\cssrgb\c20822\c25887\c29614;
+\cssrgb\c48472\c79501\c80571;\cssrgb\c74118\c48235\c80392;\csgenericrgb\c41008\c41937\c44261\c97000;\csgenericrgb\c20218\c31406\c23817\c97000;\csgenericrgb\c92857\c92857\c92857;
+}
+\paperw11900\paperh16840\margl1440\margr1440\vieww11520\viewh8400\viewkind0
+\pard\tx560\tx1120\tx1680\tx2240\tx2800\tx3360\tx3920\tx4480\tx5040\tx5600\tx6160\tx6720\pardirnatural\partightenfactor0
+
+\f0\fs24 \cf2 \cb3 \CocoaLigature0 leo@LeodeMacBook-Air DSH-CVR % node --test extensions/deepseek-flow/test/*.test.mjs\
+pnpm vitest run packages/util/official-bundles/tests/official-bundles.spec.ts\
+\cf4 \uc0\u10004  logic Agent prompt contains every Markdown document and graph edge \cf5 (4.073292ms)\cf2 \
+\cf4 \uc0\u10004  logic Agent prompt keeps feedback policy separate from condition branches \cf5 (0.755541ms)\cf2 \
+\cf4 \uc0\u10004  single-document Agent prompt includes only the selected Markdown content \cf5 (0.47575ms)\cf2 \
+\cf4 \uc0\u10004  Agent JSON parsing accepts fenced output and normalizes clickable document targets \cf5 (2.610875ms)\cf2 \
+\cf4 \uc0\u10004  manual assist starts a one-shot child Agent, returns its structured result, and disposes it \cf5 (0.922875ms)\cf2 \
+\cf4 \uc0\u10004  whole-workflow optimization mode is rejected before starting a child Agent \cf5 (0.650334ms)\cf2 \
+\cf4 \uc0\u10004  explicit assistant selection with provider outranks host config and session default \cf5 (0.612583ms)\cf2 \
+\cf4 \uc0\u10004  cancel aborts the active child Agent and still disposes its run \cf5 (0.731625ms)\cf2 \
+\cf4 \uc0\u10004  managed Harness reviews use caller delivery, host depth and the original parent \cf5 (0.613541ms)\cf2 \
+\cf4 \uc0\u10004  gate types and legacy labels normalize to the persisted gate model \cf5 (7.376291ms)\cf2 \
+\cf4 \uc0\u10004  legacy condition nodes infer their gate from existing arrows \cf5 (0.762958ms)\cf2 \
+\cf4 \uc0\u10004  IF/ELSE exposes one Yes and one No branch and rejects a third arrow \cf5 (2.283833ms)\cf2 \
+\cf4 \uc0\u10004  AND and OR auto branches can fan out while enforcing their label \cf5 (0.288666ms)\cf2 \
+\cf4 \uc0\u10004  NAND, NOR, XOR and XNOR auto-label and fan out with exact gate semantics \cf5 (0.412084ms)\cf2 \
+\cf4 \uc0\u10004  NOT allows exactly one automatically labeled outgoing arrow \cf5 (0.252334ms)\cf2 \
+\cf4 \uc0\u10004  flow revisions reject stale and missing updates but allow an explicit force \cf5 (1.711625ms)\cf2 \
+\cf4 \uc0\u10004  session updates are serialized so concurrent writers cannot lose state \cf5 (129.891417ms)\cf2 \
+\cf4 \uc0\u10004  creates WORKFLOW.md and one STEP.md workspace per node \cf5 (42.13025ms)\cf2 \
+\cf4 \uc0\u10004  disk Markdown overrides node content when a flow is loaded \cf5 (28.52925ms)\cf2 \
+\cf4 \uc0\u10004  flow-first document policy keeps an explicit JSON prompt and disk-first remains opt-in \cf5 (276.641167ms)\cf2 \
+\cf4 \uc0\u10004  generated step directories follow label changes while explicit document paths stay stable \cf5 (24.770083ms)\cf2 \
+\cf4 \uc0\u10004  topological ties follow explicit order and canvas coordinates before array order \cf5 (0.808959ms)\cf2 \
+\cf4 \uc0\u10004  flow_create can build a validated branch-shaped scaffold with stable step ids \cf5 (19.870959ms)\cf2 \
+\cf4 \uc0\u10004  flow_create refuses to fake an aggregate gate with a linear single input \cf5 (0.9295ms)\cf2 \
+\cf4 \uc0\u10004  bounded feedback loops preserve deterministic document order and render their policy \cf5 (32.308042ms)\cf2 \
+\cf4 \uc0\u10004  generated WORKFLOW.md records executable gate formulas and input predicates \cf5 (62.870375ms)\cf2 \
+\cf4 \uc0\u10004  editing workflowContent writes the same WORKFLOW.md \cf5 (23.776417ms)\cf2 \
+\cf4 \uc0\u10004  graph structure changes refresh only the generated WORKFLOW section \cf5 (28.7965ms)\cf2 \
+\cf4 \uc0\u10004  rejects document paths that escape docRoot \cf5 (3.017125ms)\cf2 \
+\cf6 \uc0\u10006  bundled debug and quality workflow resolves every Markdown step \cf5 (1.706084ms)\cf2 \
+\cf6 \uc0\u10006  scaffold carries gate-style prompts and built-in RSI that survives updates \cf5 (6.474625ms)\cf2 \
+\cf4 \uc0\u10004  writeFlowDocuments skips unchanged files to avoid SSD write amplification \cf5 (19.707834ms)\cf2 \
+\cf4 \uc0\u10004  DSF naming forces a DSF- display name and a lowercase dsf- technical id \cf5 (92.649791ms)\cf2 \
+\cf4 \uc0\u10004  DSF skill descriptions keep the trigger suffix within the catalog description budget \cf5 (1.136291ms)\cf2 \
+\cf4 \uc0\u10004  flow_create produces a DSF skill, SKILL.md mapping, and DSF fields in list/read \cf5 (256.338417ms)\cf2 \
+\cf4 \uc0\u10004  flow_use resolves a DSF skill, imports it, activates it, and lets flow_progress report on it \cf5 (113.415ms)\cf2 \
+\cf4 \uc0\u10004  DSF runtime registrations stay in sync on create, rename, and delete \cf5 (64.669709ms)\cf2 \
+\cf4 \uc0\u10004  DSF sync backfills SKILL.md for legacy flows and registers their DSF identity \cf5 (471.769958ms)\cf2 \
+\cf4 \uc0\u10004  remote list, history and revisions expose derived DSF identity for legacy flows \cf5 (121.9005ms)\cf2 \
+\cf4 \uc0\u10004  flow_use switches the Studio graph when a Session moves between two DSF skills \cf5 (78.465083ms)\cf2 \
+node:internal/fs/promises:1345\
+  return new FileHandle(await PromisePrototypeThen(\
+                        ^\
+\
+Error: ENOENT: no such file or directory, open '/Users/leo/Documents/GitHub/DSH-CVR/extensions/deepseek-flow/pnpm-workspace.yaml'\
+\cf5     at async open (node:internal/fs/promises:1345:25)\cf2 \
+\cf5     at async readFile (node:internal/fs/promises:2003:14)\cf2 \
+    at async \cf5 file:///Users/leo/Documents/GitHub/DSH-CVR/\cf2 extensions/deepseek-flow/test/editor-contract.test.mjs:20:25 \{\
+  errno: \cf7 -2\cf2 ,\
+  code: \cf4 'ENOENT'\cf2 ,\
+  syscall: \cf4 'open'\cf2 ,\
+  path: \cf4 '/Users/leo/Documents/GitHub/DSH-CVR/extensions/deepseek-flow/pnpm-workspace.yaml'\cf2 \
+\}\
+\
+Node.js v24.24.0\
+\cf6 \uc0\u10006  extensions/deepseek-flow/test/editor-contract.test.mjs \cf5 (162.403917ms)\cf2 \
+\cf4 \uc0\u10004  all plugin-authored instructions stay English across presentation locales \cf5 (458.45375ms)\cf2 \
+\cf4 \uc0\u10004  activation routes without leaking branch bodies, running fetches the live STEP.md \cf5 (134.136792ms)\cf2 \
+\cf4 \uc0\u10004  a missing workflow cannot replace an active skill and fuzzy matches never run \cf5 (546.234708ms)\cf2 \
+\cf4 \uc0\u10004  parallel progress stays on an active sibling and never counts an unreported step \cf5 (51.833ms)\cf2 \
+\cf4 \uc0\u10004  a Studio switch cannot silently redirect implicit progress or feedback \cf5 (166.774917ms)\cf2 \
+\cf4 \uc0\u10004  an edit round trip preserves topology, refreshes discovery and rejects stale reports \cf5 (137.180833ms)\cf2 \
+\cf4 \uc0\u10004  discovery includes importable skills without sharing the original documents \cf5 (113.681208ms)\cf2 \
+\cf6 \uc0\u10006  passing scores stabilize, rejection persists, and a rewrite restarts the window \cf5 (24.578625ms)\cf2 \
+\cf4 \uc0\u10004  version previews survive restart, restore as a new revision and remain scoped \cf5 (191.501208ms)\cf2 \
+\cf4 \uc0\u10004  upgrading a workflow without snapshots pins the earliest recoverable revision \cf5 (79.919292ms)\cf2 \
+\cf6 \uc0\u10006  new Sessions inherit the latest RSI rewrite or restore and can roll back independently \cf5 (22.734041ms)\cf2 \
+\cf4 \uc0\u10004  saving unrelated edits preserves disk Markdown and conflicting edits fail cleanly \cf5 (18.953083ms)\cf2 \
+\cf4 \uc0\u10004  a late conflict rolls back earlier replacements while preserving the external edit \cf5 (5.808416ms)\cf2 \
+\cf4 \uc0\u10004  step aliases cannot overwrite WORKFLOW.md or SKILL.md \cf5 (18.359417ms)\cf2 \
+\cf4 \uc0\u10004  a fresh read lets Studio and the agent merge external Markdown without force \cf5 (23.415666ms)\cf2 \
+\cf4 \uc0\u10004  file changes between reconciliation and staging survive a failed save \cf5 (2.131625ms)\cf2 \
+\cf4 \uc0\u10004  distinct imported IDs cannot collide after workspace name normalization \cf5 (48.58175ms)\cf2 \
+\cf4 \uc0\u10004  a warm slash menu adds only missing DSF skills from the current user catalog \cf5 (0.77025ms)\cf2 \
+\cf4 \uc0\u10004  session catalogs prefer the local copy and global discovery keeps the original \cf5 (31.192209ms)\cf2 \
+\cf4 \uc0\u10004  allFlows lists flows from every session file on disk, surviving restarts \cf5 (49.069834ms)\cf2 \
+\cf4 \uc0\u10004  activating a flow from another session imports an independent copy and persists the pointer \cf5 (691.6575ms)\cf2 \
+\cf4 \uc0\u10004  pointer to a deleted flow is ignored instead of surfacing a dead id \cf5 (45.078458ms)\cf2 \
+\cf4 \uc0\u10004  flow_list never fires a switch notice on first use, only when the pointer really changed \cf5 (72.564625ms)\cf2 \
+[deepseek-flow] skip unreadable session file session-broken.json: Expected property name or '\}' in JSON at position 2 (line 1 column 3)\
+\cf4 \uc0\u10004  allFlows skips a corrupted session file instead of emptying the whole history list \cf5 (6.204417ms)\cf2 \
+[deepseek-flow] active workflow pointer update failed: disk not writable\
+\cf4 \uc0\u10004  a failed active-pointer write never throws: pointer update is a best-effort side effect \cf5 (6.030458ms)\cf2 \
+\cf4 \uc0\u10004  a complete acyclic branch graph validates and produces deterministic levels \cf5 (68.50325ms)\cf2 \
+\cf4 \uc0\u10004  ordinary cycles stay rejected until the return edge is explicit bounded feedback \cf5 (5.353125ms)\cf2 \
+\cf4 \uc0\u10004  feedback loops require a bounded policy and a real executable return path \cf5 (3.089583ms)\cf2 \
+\cf4 \uc0\u10004  a bounded self-feedback edge is valid and does not make the executable graph cyclic \cf5 (0.904416ms)\cf2 \
+\cf4 \uc0\u10004  validation reports multiple graph issues on separate readable lines \cf5 (0.52875ms)\cf2 \
+\cf4 \uc0\u10004  validation rejects empty ids and unknown box kinds from unstructured Agent output \cf5 (0.434541ms)\cf2 \
+\cf4 \uc0\u10004  aggregate and unary gates enforce semantic input arity \cf5 (0.773166ms)\cf2 \
+\cf4 \uc0\u10004  feedback edges stay outside the executable DAG order \cf5 (4.408125ms)\cf2 \
+\cf4 \uc0\u10004  ordinary cycles remain visible to the executable DAG analysis \cf5 (21.352417ms)\cf2 \
+\cf4 \uc0\u10004  flow conversion infers legacy gates and localizes automatic edge labels \cf5 (16.663958ms)\cf2 \
+\cf4 \uc0\u10004  serialization removes view-only fields and preserves gate semantics \cf5 (5.996958ms)\cf2 \
+\cf4 \uc0\u10004  feedback serialization retains retry policy and keeps layout deterministic \cf5 (0.97975ms)\cf2 \
+\cf4 \uc0\u10004  connection validation centralizes duplicates, branch limits, and warnings \cf5 (1.913792ms)\cf2 \
+\cf4 \uc0\u10004  graph helpers keep reconnects immutable and layout deterministic \cf5 (0.739625ms)\cf2 \
+\cf4 \uc0\u10004  logic snapshots contain semantic content without canvas-only metadata \cf5 (0.471667ms)\cf2 \
+\cf4 \uc0\u10004  portable JSON excludes machine-specific state and round-trips branch handles \cf5 (1.5065ms)\cf2 \
+\cf4 \uc0\u10004  run state tracks step transitions, trims removed steps, and exposes a compact public shape \cf5 (7.1605ms)\cf2 \
+\cf4 \uc0\u10004  stale running progress expires to cancelled and closed steps become skipped \cf5 (0.667416ms)\cf2 \
+\cf4 \uc0\u10004  ui-state run methods persist across reopen, clear explicitly, and expire stale runs \cf5 (81.811459ms)\cf2 \
+\cf4 \uc0\u10004  flow_progress tool drives the per-session run projection for the active workflow \cf5 (163.678667ms)\cf2 \
+\cf4 \uc0\u10004  every basic gate has deterministic Boolean truth semantics \cf5 (3.598333ms)\cf2 \
+\cf4 \uc0\u10004  predicates deterministically coerce upstream step results \cf5 (1.678ms)\cf2 \
+\cf4 \uc0\u10004  invalid natural-language predicates explain the Boolean normalization contract \cf5 (3.108291ms)\cf2 \
+\cf4 \uc0\u10004  each incoming source can override the condition's default predicate \cf5 (292.563583ms)\cf2 \
+\cf4 \uc0\u10004  false gate results propagate into downstream gates instead of disappearing \cf5 (5.556917ms)\cf2 \
+\cf4 \uc0\u10004  true aggregate results fan out and activate ordinary targets \cf5 (1.431958ms)\cf2 \
+\cf4 \uc0\u10004  missing upstream values stay explicit instead of being guessed \cf5 (0.415416ms)\cf2 \
+\cf4 \uc0\u10004  IF/ELSE selects exactly the matching truth branch \cf5 (0.616542ms)\cf2 \
+\cf4 \uc0\u10004  logic evaluation ignores explicit feedback edges while exposing their bounded policy \cf5 (1.134958ms)\cf2 \
+\cf4 \uc0\u10004  the exported contract contains formulas, operands, predicates and output modes \cf5 (2.043083ms)\cf2 \
+\cf4 \uc0\u10004  resident settings persist as null/true/false without losing other fields \cf5 (22.709458ms)\cf2 \
+[deepseek-flow] settings.json is not valid JSON; using default settings: Expected property name or '\}' in JSON at position 1 (line 1 column 2)\
+\cf4 \uc0\u10004  resident settings fall back to defaults when settings.json is malformed \cf5 (3.296542ms)\cf2 \
+\cf4 \uc0\u10004  resident prompt and creator skill carry the always-on replacement policy \cf5 (1.289583ms)\cf2 \
+\cf4 \uc0\u10004  resident controller registers one prompt section and skill-creator alias, then disposes cleanly \cf5 (1.377208ms)\cf2 \
+\cf4 \uc0\u10004  resident remote methods persist the choice and sync immediately \cf5 (13.365542ms)\cf2 \
+\cf6 \uc0\u10006  RSI config normalizes defaults and rejects malformed values \cf5 (4.678916ms)\cf2 \
+\cf6 \uc0\u10006  RSI decisions iterate, confirm, stabilize, and restart on a new revision \cf5 (1.814084ms)\cf2 \
+\cf6 \uc0\u10006  user feedback is recorded as a failed evaluation and always forces iterate \cf5 (0.677125ms)\cf2 \
+\cf4 \uc0\u10004  RSI history is capped and malformed persisted entries are discarded \cf5 (58.555375ms)\cf2 \
+\cf6 \uc0\u10006  ui-state RSI history persists across reopen and rejects a missing session \cf5 (60.406333ms)\cf2 \
+\cf6 \uc0\u10006  flow_rsi tool records loss decisions and flow_read exposes RSI state \cf5 (96.347917ms)\cf2 \
+\cf4 \uc0\u10004  tool arguments accept native JSON values and Web GUI JSON strings \cf5 (13.059375ms)\cf2 \
+\cf4 \uc0\u10004  tool arguments reject malformed JSON and incorrect parameter shapes \cf5 (1.963625ms)\cf2 \
+\cf4 \uc0\u10004  Web GUI stringified JSON reaches real flow tool executors without topology loss \cf5 (117.698875ms)\cf2 \
+\cf4 \uc0\u10004  real flow tool executors reject malformed stringified JSON instead of falling back \cf5 (3.080833ms)\cf2 \
+\cf4 \uc0\u10004  topology signatures ignore Markdown and node positions, but detect boxes, arrows and labels \cf5 (4.682584ms)\cf2 \
+\cf4 \uc0\u10004  topology signatures preserve bounded feedback policy and reviewed topology \cf5 (11.62425ms)\cf2 \
+\cf4 \uc0\u10004  Markdown auto-save keeps persisted topology and documents for draft-removed nodes \cf5 (1.673709ms)\cf2 \
+\cf4 \uc0\u10004  reviewed topology preserves latest existing Markdown and initializes new boxes safely \cf5 (0.582959ms)\cf2 \
+\cf4 \uc0\u10004  Session-saved topology is adopted without a redundant canvas review \cf5 (5.172791ms)\cf2 \
+\cf4 \uc0\u10004  RSI refreshes stale canvas and undo documents while keeping unsaved topology \cf5 (0.739792ms)\cf2 \
+\cf4 \uc0\u10004  topology review prompt treats Markdown as immutable context and requests topology only \cf5 (7.888542ms)\cf2 \
+\cf4 \uc0\u10004  main-session topology review uses the live Session Agent as parent and never creates an isolated Session \cf5 (2.831917ms)\cf2 \
+\cf4 \uc0\u10004  topology review normalization rejects incomplete results \cf5 (0.722834ms)\cf2 \
+\cf4 \uc0\u10004  every Typert invocation exposes strict callable codec projections \cf5 (12.223708ms)\cf2 \
+\cf4 \uc0\u10004  Typert descriptors cover all registered DeepSeek Flow remote methods \cf5 (1.2105ms)\cf2 \
+\cf4 \uc0\u10004  assist entries persist to disk, survive a new store instance, and cap by count \cf5 (112.13725ms)\cf2 \
+\cf4 \uc0\u10004  drafts save, survive reopen, and clear explicitly \cf5 (7.412416ms)\cf2 \
+\cf4 \uc0\u10004  running entries interrupted by a restart are rewritten instead of polling forever \cf5 (5.466958ms)\cf2 \
+\cf4 \uc0\u10004  ttl applies only when explicitly configured and corrupted files rebuild cleanly \cf5 (6.391708ms)\cf2 \
+\cf4 \uc0\u10004  assist and drafts live in separate files so draft saves never rewrite history \cf5 (20.265917ms)\cf2 \
+\cf4 \uc0\u10004  deleting a managed flow archives its workspace instead of permanently deleting it \cf5 (15.706084ms)\cf2 \
+\cf4 \uc0\u10004  external custom document roots are never moved automatically \cf5 (3.990042ms)\cf2 \
+\cf4 \uc0\u10004  removed or renamed generated STEP directories move to trash after an update \cf5 (7.688916ms)\cf2 \
+\cf8 \uc0\u8505  tests 130\cf2 \
+\cf8 \uc0\u8505  suites 0\cf2 \
+\cf8 \uc0\u8505  pass 120\cf2 \
+\cf8 \uc0\u8505  fail 10\cf2 \
+\cf8 \uc0\u8505  cancelled 0\cf2 \
+\cf8 \uc0\u8505  skipped 0\cf2 \
+\cf8 \uc0\u8505  todo 0\cf2 \
+\cf8 \uc0\u8505  duration_ms 2348.286667\cf2 \
+\
+\cf6 \uc0\u10006  failing tests:\cf2 \
+\
+test at extensions/deepseek-flow/test/document-workflow.test.mjs:226:1\
+\cf6 \uc0\u10006  bundled debug and quality workflow resolves every Markdown step \cf5 (1.706084ms)\cf2 \
+  Error: ENOENT: no such file or directory, open '/Users/leo/Documents/GitHub/DSH-CVR/examples/debug-quality-workflow/flow.json'\
+  \cf5     at async open (node:internal/fs/promises:1345:25)\cf2 \
+  \cf5     at async readFile (node:internal/fs/promises:2003:14)\cf2 \
+      at async TestContext.<anonymous> \cf5 (file:///Users/leo/Documents/GitHub/DSH-CVR/\cf2 extensions/deepseek-flow/test/document-workflow.test.mjs:228:33\cf5 )\cf2 \
+  \cf5     at async Test.run (node:internal/test_runner/test:1439:7)\cf2 \
+  \cf5     at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)\cf2  \{\
+    errno: \cf7 -2\cf2 ,\
+    code: \cf4 'ENOENT'\cf2 ,\
+    syscall: \cf4 'open'\cf2 ,\
+    path: \cf4 '/Users/leo/Documents/GitHub/DSH-CVR/examples/debug-quality-workflow/flow.json'\cf2 \
+  \}\
+\
+test at extensions/deepseek-flow/test/document-workflow.test.mjs:239:1\
+\cf6 \uc0\u10006  scaffold carries gate-style prompts and built-in RSI that survives updates \cf5 (6.474625ms)\cf2 \
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\
+  \
+  undefined !== 3\
+  \
+      at TestContext.<anonymous> \cf5 (file:///Users/leo/Documents/GitHub/DSH-CVR/\cf2 extensions/deepseek-flow/test/document-workflow.test.mjs:252:10\cf5 )\cf2 \
+  \cf5     at async Test.run (node:internal/test_runner/test:1439:7)\cf2 \
+  \cf5     at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)\cf2  \{\
+    generatedMessage: \cf7 true\cf2 ,\
+    code: \cf4 'ERR_ASSERTION'\cf2 ,\
+    actual: \cf5 undefined\cf2 ,\
+    expected: \cf7 3\cf2 ,\
+    operator: \cf4 'strictEqual'\cf2 ,\
+    diff: \cf4 'simple'\cf2 \
+  \}\
+\
+test at extensions/deepseek-flow/test/editor-contract.test.mjs:1:1\
+\cf6 \uc0\u10006  extensions/deepseek-flow/test/editor-contract.test.mjs \cf5 (162.403917ms)\cf2 \
+  \cf4 'test failed'\cf2 \
+\
+test at extensions/deepseek-flow/test/execution-contract.test.mjs:168:1\
+\cf6 \uc0\u10006  passing scores stabilize, rejection persists, and a rewrite restarts the window \cf5 (24.578625ms)\cf2 \
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\
+  \cf4 actual\cf2  \cf6 expected\cf2 \
+  \
+  '\cf4 re\cf2 co\cf6 nfi\cf2 r\cf4 ded\cf6 m\cf2 '\
+  \
+      at TestContext.<anonymous> \cf5 (file:///Users/leo/Documents/GitHub/DSH-CVR/\cf2 extensions/deepseek-flow/test/execution-contract.test.mjs:172:12\cf5 )\cf2 \
+  \cf5     at async Test.run (node:internal/test_runner/test:1439:7)\cf2 \
+  \cf5     at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)\cf2  \{\
+    generatedMessage: \cf7 true\cf2 ,\
+    code: \cf4 'ERR_ASSERTION'\cf2 ,\
+    actual: \cf4 'recorded'\cf2 ,\
+    expected: \cf4 'confirm'\cf2 ,\
+    operator: \cf4 'strictEqual'\cf2 ,\
+    diff: \cf4 'simple'\cf2 \
+  \}\
+\
+test at extensions/deepseek-flow/test/execution-contract.test.mjs:253:1\
+\cf6 \uc0\u10006  new Sessions inherit the latest RSI rewrite or restore and can roll back independently \cf5 (22.734041ms)\cf2 \
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\
+  \cf4 actual\cf2  \cf6 expected\cf2 \
+  \
+  '\cf4 r\cf6 it\cf2 e\cf4 co\cf2 r\cf4 d\cf6 at\cf2 e\cf4 d\cf2 '\
+  \
+      at TestContext.<anonymous> \cf5 (file:///Users/leo/Documents/GitHub/DSH-CVR/\cf2 extensions/deepseek-flow/test/execution-contract.test.mjs:258:10\cf5 )\cf2 \
+  \cf5     at async Test.run (node:internal/test_runner/test:1439:7)\cf2 \
+  \cf5     at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)\cf2  \{\
+    generatedMessage: \cf7 true\cf2 ,\
+    code: \cf4 'ERR_ASSERTION'\cf2 ,\
+    actual: \cf4 'recorded'\cf2 ,\
+    expected: \cf4 'iterate'\cf2 ,\
+    operator: \cf4 'strictEqual'\cf2 ,\
+    diff: \cf4 'simple'\cf2 \
+  \}\
+\
+test at extensions/deepseek-flow/test/rsi.test.mjs:43:1\
+\cf6 \uc0\u10006  RSI config normalizes defaults and rejects malformed values \cf5 (4.678916ms)\cf2 \
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:\
+  \cf4 + actual\cf2  \cf6 - expected\cf2 \
+  \
+    \{\
+      benchmark: 'Tests pass',\
+      loss: '1 - pass rate',\
+      metric: 'pass rate',\
+      target: 0.25,\
+  \cf6 -\cf2    window: 3\
+    \}\
+  \
+      at TestContext.<anonymous> \cf5 (file:///Users/leo/Documents/GitHub/DSH-CVR/\cf2 extensions/deepseek-flow/test/rsi.test.mjs:46:10\cf5 )\cf2 \
+  \cf5     at Test.runInAsyncScope (node:internal/test_runner/test:882:14)\cf2 \
+  \cf5     at Test.run (node:internal/test_runner/test:1432:25)\cf2 \
+  \cf5     at Test.start (node:internal/test_runner/test:1292:17)\cf2 \
+  \cf5     at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)\cf2  \{\
+    generatedMessage: \cf7 true\cf2 ,\
+    code: \cf4 'ERR_ASSERTION'\cf2 ,\
+    actual: \{ benchmark: \cf4 'Tests pass'\cf2 , metric: \cf4 'pass rate'\cf2 , loss: \cf4 '1 - pass rate'\cf2 , target: \cf7 0.25\cf2  \},\
+    expected: \{ benchmark: \cf4 'Tests pass'\cf2 , metric: \cf4 'pass rate'\cf2 , loss: \cf4 '1 - pass rate'\cf2 , target: \cf7 0.25\cf2 , window: \cf7 3\cf2  \},\
+    operator: \cf4 'deepStrictEqual'\cf2 ,\
+    diff: \cf4 'simple'\cf2 \
+  \}\
+\
+test at extensions/deepseek-flow/test/rsi.test.mjs:65:1\
+\cf6 \uc0\u10006  RSI decisions iterate, confirm, stabilize, and restart on a new revision \cf5 (1.814084ms)\cf2 \
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\
+  \cf4 actual\cf2  \cf6 expected\cf2 \
+  \
+  '\cf4 r\cf6 it\cf2 e\cf4 co\cf2 r\cf4 d\cf6 at\cf2 e\cf4 d\cf2 '\
+  \
+      at TestContext.<anonymous> \cf5 (file:///Users/leo/Documents/GitHub/DSH-CVR/\cf2 extensions/deepseek-flow/test/rsi.test.mjs:79:10\cf5 )\cf2 \
+  \cf5     at Test.runInAsyncScope (node:internal/test_runner/test:882:14)\cf2 \
+  \cf5     at Test.run (node:internal/test_runner/test:1432:25)\cf2 \
+  \cf5     at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)\cf2 \
+  \cf5     at Test.postRun (node:internal/test_runner/test:1572:19)\cf2 \
+  \cf5     at Test.run (node:internal/test_runner/test:1497:12)\cf2 \
+  \cf5     at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)\cf2  \{\
+    generatedMessage: \cf7 true\cf2 ,\
+    code: \cf4 'ERR_ASSERTION'\cf2 ,\
+    actual: \cf4 'recorded'\cf2 ,\
+    expected: \cf4 'iterate'\cf2 ,\
+    operator: \cf4 'strictEqual'\cf2 ,\
+    diff: \cf4 'simple'\cf2 \
+  \}\
+\
+test at extensions/deepseek-flow/test/rsi.test.mjs:110:1\
+\cf6 \uc0\u10006  user feedback is recorded as a failed evaluation and always forces iterate \cf5 (0.677125ms)\cf2 \
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\
+  \cf4 actual\cf2  \cf6 expected\cf2 \
+  \
+  '\cf4 r\cf6 stabiliz\cf2 e\cf4 corded\cf2 '\
+  \
+      at TestContext.<anonymous> \cf5 (file:///Users/leo/Documents/GitHub/DSH-CVR/\cf2 extensions/deepseek-flow/test/rsi.test.mjs:118:10\cf5 )\cf2 \
+  \cf5     at Test.runInAsyncScope (node:internal/test_runner/test:882:14)\cf2 \
+  \cf5     at Test.run (node:internal/test_runner/test:1432:25)\cf2 \
+  \cf5     at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)\cf2 \
+  \cf5     at Test.postRun (node:internal/test_runner/test:1572:19)\cf2 \
+  \cf5     at Test.run (node:internal/test_runner/test:1497:12)\cf2 \
+  \cf5     at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)\cf2  \{\
+    generatedMessage: \cf7 true\cf2 ,\
+    code: \cf4 'ERR_ASSERTION'\cf2 ,\
+    actual: \cf4 'recorded'\cf2 ,\
+    expected: \cf4 'stabilize'\cf2 ,\
+    operator: \cf4 'strictEqual'\cf2 ,\
+    diff: \cf4 'simple'\cf2 \
+  \}\
+\
+test at extensions/deepseek-flow/test/rsi.test.mjs:204:1\
+\cf6 \uc0\u10006  ui-state RSI history persists across reopen and rejects a missing session \cf5 (60.406333ms)\cf2 \
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\
+  \cf4 actual\cf2  \cf6 expected\cf2 \
+  \
+  '\cf4 re\cf2 co\cf6 nfi\cf2 r\cf4 ded\cf6 m\cf2 '\
+  \
+      at TestContext.<anonymous> \cf5 (file:///Users/leo/Documents/GitHub/DSH-CVR/\cf2 extensions/deepseek-flow/test/rsi.test.mjs:216:10\cf5 )\cf2 \
+  \cf5     at async Test.run (node:internal/test_runner/test:1439:7)\cf2 \
+  \cf5     at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)\cf2  \{\
+    generatedMessage: \cf7 true\cf2 ,\
+    code: \cf4 'ERR_ASSERTION'\cf2 ,\
+    actual: \cf4 'recorded'\cf2 ,\
+    expected: \cf4 'confirm'\cf2 ,\
+    operator: \cf4 'strictEqual'\cf2 ,\
+    diff: \cf4 'simple'\cf2 \
+  \}\
+\
+test at extensions/deepseek-flow/test/rsi.test.mjs:229:1\
+\cf6 \uc0\u10006  flow_rsi tool records loss decisions and flow_read exposes RSI state \cf5 (96.347917ms)\cf2 \
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\
+  \
+  undefined !== 2\
+  \
+      at TestContext.<anonymous> \cf5 (file:///Users/leo/Documents/GitHub/DSH-CVR/\cf2 extensions/deepseek-flow/test/rsi.test.mjs:246:10\cf5 )\cf2 \
+  \cf5     at async Test.run (node:internal/test_runner/test:1439:7)\cf2 \
+  \cf5     at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)\cf2  \{\
+    generatedMessage: \cf7 true\cf2 ,\
+    code: \cf4 'ERR_ASSERTION'\cf2 ,\
+    actual: \cf5 undefined\cf2 ,\
+    expected: \cf7 2\cf2 ,\
+    operator: \cf4 'strictEqual'\cf2 ,\
+    diff: \cf4 'simple'\cf2 \
+  \}\
+\cf7 The plugin "vite-tsconfig-paths" is detected. Vite now supports tsconfig paths resolution natively via the 
+\f1\b resolve.tsconfigPaths
+\f0\b0  option. You can remove the plugin and set 
+\f1\b resolve.tsconfigPaths: true
+\f0\b0  in your Vite config instead.\cf2 \
+\cf7 The plugin "vite-tsconfig-paths" is detected. Vite now supports tsconfig paths resolution natively via the 
+\f1\b resolve.tsconfigPaths
+\f0\b0  option. You can remove the plugin and set 
+\f1\b resolve.tsconfigPaths: true
+\f0\b0  in your Vite config instead.\cf2 \
+\cf7 The plugin "vite-tsconfig-paths" is detected. Vite now supports tsconfig paths resolution natively via the 
+\f1\b resolve.tsconfigPaths
+\f0\b0  option. You can remove the plugin and set 
+\f1\b resolve.tsconfigPaths: true
+\f0\b0  in your Vite config instead.\cf2 \
+\
+
+\f1\b \cf9 \cb10  RUN 
+\f0\b0 \cf2 \cb3  \cf10 v4.1.11 \cf5 /Users/leo/Documents/GitHub/DSH-CVR\cf2 \
+\
+ \cf4 \uc0\u10003 \cf2  \cf9 \cb11  thread-safe \cf2 \cb3  packages/util/official-bundles/tests/official-bundles.spec.ts \cf12 (6 tests)\cf4  9\cf13 ms\cf2 \
+   \cf4 \uc0\u10003 \cf2  Official catalogs \cf12 (3)\cf2 \
+     \cf4 \uc0\u10003 \cf2  offers exactly the two native subagent integrations on demand\cf4  3\cf13 ms\cf2 \
+     \cf4 \uc0\u10003 \cf2  embeds offline localized metadata for each on-demand bundle in list order\cf4  2\cf13 ms\cf2 \
+     \cf4 \uc0\u10003 \cf2  embeds offline localized metadata for each connector bundle in list order\cf4  1\cf13 ms\cf2 \
+   \cf4 \uc0\u10003 \cf2  Optional Office bundle \cf12 (1)\cf2 \
+     \cf4 \uc0\u10003 \cf2  ships disabled by default and appears in More with the Experimental badge\cf4  1\cf13 ms\cf2 \
+   \cf4 \uc0\u10003 \cf2  Shipped profile templates \cf12 (2)\cf2 \
+     \cf4 \uc0\u10003 \cf2  stack each mode bundle on base except the standalone minimal SDK and Computer Use MCP trees, and the preset roster on the SDK app\cf4  0\cf13 ms\cf2 \
+     \cf4 \uc0\u10003 \cf2  keep every template bundle off the plugin manager page and out of the optional list\cf4  1\cf13 ms\cf2 \
+\
+\cf12  Test Files \cf2  
+\f1\b \cf4 1 passed
+\f0\b0 \cf5  (1)\cf2 \
+\cf12       Tests \cf2  
+\f1\b \cf4 6 passed
+\f0\b0 \cf5  (6)\cf2 \
+\cf12    Start at \cf2  11:38:23\
+\cf12    Duration \cf2  280ms\cf12  (transform 85ms, setup 68ms, import 39ms, tests 9ms, environment 0ms)\cf2 \
+\
+leo@LeodeMacBook-Air DSH-CVR % tail -n 60 /tmp/build-desktop.log\
+\cf8 \uc0\u8505 \cf2  target: \cf8 es2024\cf2 \
+\cf8 \uc0\u8505 \cf2  tsconfig: \cf8 tsconfig.json\cf2 \
+\cf8 \uc0\u8505 \cf2  entry: \cf8 lib/types/preload-mandatory.js\cf2 \
+\cf8 \uc0\u8505 \cf2  target: \cf8 es2024\cf2 \
+\cf8 \uc0\u8505 \cf2  tsconfig: \cf8 tsconfig.json\cf2 \
+\cf8 \uc0\u8505 \cf2  entry: \cf8 lib/types/operation-report-worker.js\cf2 \
+\cf8 \uc0\u8505 \cf2  target: \cf8 es2024\cf2 \
+\cf8 \uc0\u8505 \cf2  tsconfig: \cf8 tsconfig.json\cf2 \
+\cf8 \uc0\u8505 \cf2  entry: \cf8 lib/types/preload-update-dialog.js\cf2 \
+\cf8 \uc0\u8505 \cf2  target: \cf8 es2024\cf2 \
+\cf8 \uc0\u8505 \cf2  tsconfig: \cf8 tsconfig.json\cf2 \
+\cf8 \uc0\u8505 \cf2  Build start\
+\cf8 \uc0\u8505 \cf2  \cf7 [CJS]\cf2  \cf12 lib/
+\f1\b \cf14 preload-update-dialog.cjs
+\f0\b0 \cf2   \cf12 1.11 kB\cf2  \cf12 \uc0\u9474  gzip: 0.52 kB\cf2 \
+\cf8 \uc0\u8505 \cf2  \cf7 [CJS]\cf2  1 files, total: 1.11 kB\
+\cf8 \uc0\u8505 \cf2  \cf7 [CJS]\cf2  \cf12 lib/
+\f1\b \cf14 preload-mandatory.cjs
+\f0\b0 \cf2   \cf12 1.03 kB\cf2  \cf12 \uc0\u9474  gzip: 0.47 kB\cf2 \
+\cf8 \uc0\u8505 \cf2  \cf7 [CJS]\cf2  1 files, total: 1.03 kB\
+\cf8 \uc0\u8505 \cf2  \cf7 [CJS]\cf2  \cf12 lib/
+\f1\b \cf14 preload-platform-account.cjs
+\f0\b0 \cf2   \cf12 2.10 kB\cf2  \cf12 \uc0\u9474  gzip: 0.91 kB\cf2 \
+\cf8 \uc0\u8505 \cf2  \cf7 [CJS]\cf2  1 files, total: 2.10 kB\
+\cf4 \uc0\u10004 \cf2  Build complete in \cf4 291ms\cf2 \
+\cf8 \uc0\u8505 \cf2  \cf7 [CJS]\cf2  \cf12 lib/
+\f1\b \cf14 preload-welcome.cjs
+\f0\b0 \cf2   \cf12 147.23 kB\cf2  \cf12 \uc0\u9474  gzip: 37.36 kB\cf2 \
+\cf8 \uc0\u8505 \cf2  \cf7 [CJS]\cf2  1 files, total: 147.23 kB\
+\cf8 \uc0\u8505 \cf2  \cf7 [CJS]\cf2  \cf12 lib/
+\f1\b \cf14 preload-app.cjs
+\f0\b0 \cf2   \cf12 171.87 kB\cf2  \cf12 \uc0\u9474  gzip: 44.23 kB\cf2 \
+\cf8 \uc0\u8505 \cf2  \cf7 [CJS]\cf2  1 files, total: 171.87 kB\
+\cf4 \uc0\u10004 \cf2  Build complete in \cf4 370ms\cf2 \
+\cf4 \uc0\u10004 \cf2  Build complete in \cf4 371ms\cf2 \
+\cf4 \uc0\u10004 \cf2  Build complete in \cf4 372ms\cf2 \
+\cf4 \uc0\u10004 \cf2  Build complete in \cf4 372ms\cf2 \
+\cf8 \uc0\u8505 \cf2  \cf8 [ESM]\cf2  \cf12 lib/
+\f1\b \cf14 command-manager-entry.js
+\f0\b0 \cf2   \cf12 27.88 kB\cf2  \cf12 \uc0\u9474  gzip: 8.47 kB\cf2 \
+\cf8 \uc0\u8505 \cf2  \cf8 [ESM]\cf2  1 files, total: 27.88 kB\
+\cf4 \uc0\u10004 \cf2  Build complete in \cf4 569ms\cf2 \
+\cf8 \uc0\u8505 \cf2  Hint: consider adding \cf8 deps.onlyBundle\cf2  option to avoid unintended bundling of dependencies, or set \cf8 deps.onlyBundle: false\cf2  to disable this hint.\
+See more at \ul https://tsdown.dev/options/dependencies#deps-onlybundle\ulnone \
+Detected dependencies in bundle:\
+- \cf8 zod\cf2 \
+\cf8 \uc0\u8505 \cf2  \cf8 [ESM]\cf2  \cf12 lib/
+\f1\b \cf14 operation-report-worker.js
+\f0\b0 \cf2   \cf12 187.68 kB\cf2  \cf12 \uc0\u9474  gzip: 42.83 kB\cf2 \
+\cf8 \uc0\u8505 \cf2  \cf8 [ESM]\cf2  1 files, total: 187.68 kB\
+\cf4 \uc0\u10004 \cf2  Build complete in \cf4 638ms\cf2 \
+\cf8 \uc0\u8505 \cf2  Hint: consider adding \cf8 deps.onlyBundle\cf2  option to avoid unintended bundling of dependencies, or set \cf8 deps.onlyBundle: false\cf2  to disable this hint.\
+See more at \ul https://tsdown.dev/options/dependencies#deps-onlybundle\ulnone \
+Detected dependencies in bundle:\
+- \cf8 mime\cf2 \
+- \cf8 zod\cf2 \
+- \cf8 yaml\cf2 \
+\cf8 \uc0\u8505 \cf2  \cf8 [ESM]\cf2  \cf12 lib/
+\f1\b \cf14 main.js
+\f0\b0 \cf2   \cf12 1.11 MB\cf2 \
+\cf8 \uc0\u8505 \cf2  \cf8 [ESM]\cf2  1 files, total: 1.11 MB\
+\cf4 \uc0\u10004 \cf2  Build complete in \cf4 1038ms\cf2 \
+vite v6.4.3 building for production...\
+transforming...\
+\uc0\u10003  38 modules transformed.\
+rendering chunks...\
+computing gzip size...\
+lib/welcome/Montserrat-OFL.txt          4.40 kB \uc0\u9474  gzip:  1.98 kB\
+lib/welcome/montserrat-light.woff2     61.55 kB\
+lib/welcome/montserrat-regular.woff2   62.01 kB\
+lib/welcome/montserrat-medium.woff2    62.15 kB\
+lib/welcome/brand-font.css              0.55 kB \uc0\u9474  gzip:  0.20 kB\
+lib/welcome/design-platform.css        30.33 kB \uc0\u9474  gzip:  4.14 kB\
+lib/welcome/welcome.css                45.22 kB \uc0\u9474  gzip:  6.27 kB\
+lib/welcome/welcome.js                336.06 kB \uc0\u9474  gzip: 97.59 kB\
+\uc0\u10003  built in 3.39s\
+leo@LeodeMacBook-Air DSH-CVR % }

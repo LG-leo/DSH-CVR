@@ -118,8 +118,12 @@
     "@deepseek-ai/dsh-client-ui-connectors": "workspace:*",
     "@deepseek-ai/dsh-office-frame-forwarding-bundle": "workspace:*",
     "@deepseek-ai/dsh-session-auto-resume": "workspace:*",
+<<<<<<< HEAD
+    "@deepseek-ai/dsh-client-ui-exec-host": "workspace:*"
+=======
     "@deepseek-ai/dsh-client-ui-exec-host": "workspace:*",
     "deepseek-flow": "workspace:*"
+>>>>>>> 35ed49524608a819a3299f2fca447839bd76d1c9
   },
   "devDependencies": {
     "@deepseek-ai/dsh-brand": "workspace:*",

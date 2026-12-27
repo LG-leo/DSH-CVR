@@ -32,8 +32,11 @@ export interface MacOSArtifactRequest {
   readonly version: string
   readonly artifactsRoot: string
   readonly environment: NodeJS.ProcessEnv
+<<<<<<< HEAD
+=======
   /** Optional bundle mode suffix (for example `-with-kernel` or `-slim`). */
   readonly bundleSuffix?: string
+>>>>>>> 35ed49524608a819a3299f2fca447839bd76d1c9
 }
 
 /** Apple-tool operations replaced by deterministic fixtures in orchestration tests. */
@@ -112,7 +115,11 @@ export async function packageMacOSArtifacts(
     await verifyMacOSAppUpdateConfig(dmgApp, update)
     apple.verifySignature(zipApp, expected)
     apple.verifySignature(dmgApp, expected)
+<<<<<<< HEAD
+    const base = `deepseek-harness-${version}-mac-${arch}`
+=======
     const base = `deepseek-harness-${version}-mac-${arch}${request.bundleSuffix ?? ''}`
+>>>>>>> 35ed49524608a819a3299f2fca447839bd76d1c9
     const artifacts = [
       [dmgOutput, `${base}.dmg`],
       [zipOutput, `${base}.zip`],

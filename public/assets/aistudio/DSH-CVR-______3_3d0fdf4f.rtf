@@ -1,0 +1,28 @@
+{\rtf1\ansi\ansicpg936\cocoartf2908
+\cocoatextscaling0\cocoaplatform0{\fonttbl\f0\fnil\fcharset0 Menlo-Regular;}
+{\colortbl;\red255\green255\blue255;\red224\green224\blue224;\red25\green29\blue39;}
+{\*\expandedcolortbl;;\csgenericrgb\c87761\c87761\c87761;\csgenericrgb\c9839\c11388\c15260\c95000;}
+\paperw11900\paperh16840\margl1440\margr1440\vieww11520\viewh8400\viewkind0
+\pard\tx560\tx1120\tx1680\tx2240\tx2800\tx3360\tx3920\tx4480\tx5040\tx5600\tx6160\tx6720\pardirnatural\partightenfactor0
+
+\f0\fs24 \cf2 \cb3 \CocoaLigature0 Last login: Sun Dec 27 11:32:07 on ttys001\
+Your user\'92s .npmrc file ($\{HOME\}/.npmrc)\
+has a `globalconfig` and/or a `prefix` setting, which are incompatible with nvm.\
+Run `nvm use --delete-prefix v24.24.0 --silent` to unset it.\
+leo@LeodeMacBook-Air ~ % cd /Users/leo/Documents/GitHub/DSH-CVR \
+\
+leo@LeodeMacBook-Air DSH-CVR % pnpm --filter @deepseek-ai/dsh-desktop run check:package 2>&1 | tee /tmp/desktop-check.log\
+native/system/packages/darwin-x64        | [WARN] Unsupported platform: wanted: \{"cpu":["x64"],"os":["darwin"],"libc":["any"]\} (current: \{"os":"darwin","cpu":"arm64","libc":"unknown"\})\
+native/system/packages/linux-arm64       | [WARN] Unsupported platform: wanted: \{"cpu":["arm64"],"os":["linux"],"libc":["any"]\} (current: \{"os":"darwin","cpu":"arm64","libc":"unknown"\})\
+native/system/packages/linux-x64         | [WARN] Unsupported platform: wanted: \{"cpu":["x64"],"os":["linux"],"libc":["any"]\} (current: \{"os":"darwin","cpu":"arm64","libc":"unknown"\})\
+packages/computer-use/cua-windows        | [WARN] Unsupported platform: wanted: \{"cpu":["any"],"os":["win32","linux"],"libc":["any"]\} (current: \{"os":"darwin","cpu":"arm64","libc":"unknown"\})\
+$ tsx scripts/package-target.ts --check\
+Error: desktop package: cannot read /Users/leo/Documents/GitHub/DSH-CVR/apps/desktop/.env.macos; copy /Users/leo/Documents/GitHub/DSH-CVR/apps/desktop/.env.macos.example and fill in the local settings\
+    at readDesktopPackageSettings (file:///Users/leo/Documents/GitHub/DSH-CVR/apps/desktop/scripts/desktop-file-settings.mjs:20:11)\
+    at loadDesktopPackageEnvironment (file:///Users/leo/Documents/GitHub/DSH-CVR/apps/desktop/scripts/desktop-package-environment.mjs:75:20)\
+    at main (file:///Users/leo/Documents/GitHub/DSH-CVR/apps/desktop/scripts/package-target.ts:2:5267)\
+    at file:///Users/leo/Documents/GitHub/DSH-CVR/apps/desktop/scripts/package-target.ts:6:9265\
+/Users/leo/Documents/GitHub/DSH-CVR/apps/desktop:\
+[ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL] @deepseek-ai/dsh-desktop@0.4.0-alpha.1 check:package: `tsx scripts/package-target.ts --check`\
+Exit status 1\
+leo@LeodeMacBook-Air DSH-CVR % }
