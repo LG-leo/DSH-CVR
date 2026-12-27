@@ -35,7 +35,7 @@ import {
 
 /** Coordinates the DSH-CVR loopback gateway, isolated sidecar, and global proxy installation. */
 export class CvrProxyService {
-  readonly gateway = new CvrEgressGateway()
+  readonly gateway: CvrEgressGateway = new CvrEgressGateway()
   readonly kernel: CvrKernelManager
   private config: CvrProxyConfig
   private disposeGlobalProxy: (() => Promise<void>) | undefined
