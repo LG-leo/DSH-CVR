@@ -105,6 +105,20 @@ test('resolveKernelBinary locates external binary outside app archive', async ()
     assert.equal(res.source, 'data-dir')
     assert.equal(res.processName, 'dsh-cvr-mihomo')
     assert.equal(res.path, fakeBin)
+
+    // Verify extraResources location (`<resourcesPath>/cvr-kernel`) for --with-kernel bundles.
+    const resourcesDir = join(dir, 'App.app', 'Contents', 'Resources')
+    const bundledKernelDir = join(resourcesDir, 'cvr-kernel')
+    await mkdir(bundledKernelDir, { recursive: true })
+    const bundledBin = join(bundledKernelDir, process.platform === 'win32' ? 'verge-mihomo.exe' : 'verge-mihomo')
+    await writeFile(bundledBin, 'bundled-kernel')
+    const bundledRes = resolveKernelBinary(
+      { kernelPath: '', processName: 'dsh-cvr-mihomo' },
+      { dataDir: join(dir, 'empty-data'), resourcesPath: resourcesDir },
+    )
+    assert.equal(bundledRes.found, true)
+    assert.equal(bundledRes.source, 'app-sibling')
+    assert.equal(bundledRes.path, bundledBin)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
@@ -210,12 +224,15 @@ test('Chromium and Electron proxy helpers keep loopback bypassed', () => {
   }
   const args = resolveChromiumProxyArgs(managed)
   assert.equal(args[0], '--proxy-server=http://127.0.0.1:17889')
-  assert.match(args[1] ?? '', /^--proxy-bypass-list=<-loopback>/)
+  const chromiumBypass = (args[1] ?? '').replace(/^--proxy-bypass-list=/, '').split(';')
+  assert.deepEqual(chromiumBypass, ['<-loopback>', 'localhost', '127.0.0.1', '::1'])
 
   const electronCfg = resolveElectronProxyConfig(managed)
   assert.equal(electronCfg.mode, 'fixed_servers')
   assert.equal(electronCfg.proxyRules, 'http://127.0.0.1:17889')
-  assert.match(electronCfg.proxyBypassRules ?? '', /<local>,<-loopback>/)
+  const electronBypass = (electronCfg.proxyBypassRules ?? '').split(',')
+  assert.deepEqual(electronBypass, chromiumBypass)
+  assert.equal(electronBypass.includes('<local>'), false)
 })
 
 test('config-store persists and validates settings with owner-only permissions', async () => {
@@ -499,5 +516,64 @@ try {
     })
   } finally {
     await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('CvrEgressGateway.stop closes active CONNECT tunnels instead of hanging', async () => {
+  let upstreamClosed = false
+  const targetServer = net.createServer((socket) => {
+    socket.on('close', () => { upstreamClosed = true })
+    // Keep the tunnel socket open indefinitely until the gateway tears it down.
+  })
+  await new Promise(resolve => targetServer.listen(0, '127.0.0.1', resolve))
+  const targetPort = targetServer.address().port
+
+  const gateway = new CvrEgressGateway()
+  let clientClosed = false
+  let clientSocket
+  try {
+    const gatewayUrl = await gateway.start(0)
+    const gwPort = Number(new URL(gatewayUrl).port)
+    gateway.updateRouting({
+      upstreamKind: 'direct',
+      upstreamUrl: undefined,
+      failClosed: true,
+      allowedHosts: [],
+      blockedHosts: [],
+      requestTagHeader: '',
+      reservedPorts: new Set([gwPort]),
+    })
+
+    await new Promise((resolve, reject) => {
+      clientSocket = net.connect(gwPort, '127.0.0.1', () => {
+        clientSocket.write(`CONNECT 127.0.0.1:${String(targetPort)} HTTP/1.1\r\nHost: 127.0.0.1:${String(targetPort)}\r\n\r\n`)
+      })
+      clientSocket.once('close', () => { clientClosed = true })
+      clientSocket.once('data', (chunk) => {
+        assert.match(chunk.toString('utf8'), /^HTTP\/1\.1 200 Connection Established/)
+        resolve()
+      })
+      clientSocket.once('error', reject)
+    })
+
+    assert.equal(gateway.getStats().activeTunnels, 1)
+
+    const startedAt = Date.now()
+    await Promise.race([
+      gateway.stop(),
+      new Promise((_, reject) => {
+        setTimeout(() => reject(new Error('gateway.stop() hung with open CONNECT tunnel')), 1_000).unref()
+      }),
+    ])
+    assert.ok(Date.now() - startedAt < 1_000)
+
+    await new Promise(resolve => setTimeout(resolve, 25))
+    assert.equal(clientClosed, true)
+    assert.equal(upstreamClosed, true)
+    assert.equal(gateway.getStats().activeTunnels, 0)
+  } finally {
+    clientSocket?.destroy()
+    await gateway.stop()
+    await new Promise(resolve => targetServer.close(resolve))
   }
 })

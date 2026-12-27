@@ -367,6 +367,9 @@ export function CvrProxySection({ t }: CvrProxySectionProps) {
             {status.kernel.path !== undefined && (
               <p className={css.hint}>{status.kernel.path}</p>
             )}
+            {!status.kernel.found && draft.mode === 'cvr-sidecar' && (
+              <p className={css.warnNotice}>{t('slimKernelPrompt')}</p>
+            )}
             {status.kernelError !== undefined && (
               <p className={css.errorNotice}>{status.kernelError}</p>
             )}

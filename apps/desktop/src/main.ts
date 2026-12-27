@@ -425,6 +425,11 @@ async function main(): Promise<void> {
   const manifest: unknown = JSON.parse(await readFile(join(app.getAppPath(), 'package.json'), 'utf8'))
   const defaultChannel = typeof manifest === 'object' && manifest !== null
     && 'dshDesktopUpdateChannel' in manifest && manifest.dshDesktopUpdateChannel === 'develop' ? 'develop' : 'stable'
+  const urlScheme = typeof manifest === 'object' && manifest !== null
+    && 'dshDesktopUrlScheme' in manifest && typeof manifest.dshDesktopUrlScheme === 'string'
+    && /^[a-z][a-z0-9+.-]*$/u.test(manifest.dshDesktopUrlScheme)
+    ? manifest.dshDesktopUrlScheme
+    : 'dsh'
   const desktopSettings = await readDesktopSettings(app.getPath('userData'), defaultChannel)
   void pruneCrashReports(app.getPath('logs'))
   const journalDirectory = process.env.DSH_DESKTOP_UPDATE_JOURNAL_DIR
@@ -1707,7 +1712,7 @@ async function main(): Promise<void> {
       console.warn('Could not register the Linux AppImage desktop entry. Check desktop-file-utils (update-desktop-database) and XDG data directory permissions.', error)
     })
     await appImageWork
-  } else if (app.isPackaged || process.env.DSH_DESKTOP_DEV_APP === '1') app.setAsDefaultProtocolClient('dsh')
+  } else if (app.isPackaged || process.env.DSH_DESKTOP_DEV_APP === '1') app.setAsDefaultProtocolClient(urlScheme)
 
   focusPrimaryWindow = (secondLaunch = false) => {
     if (quitting) return
@@ -1738,7 +1743,7 @@ async function main(): Promise<void> {
 
   app.on('open-url', (event, url) => {
     event.preventDefault()
-    if (url === 'dsh://open' || url === 'dsh://open/') focusPrimaryWindow()
+    if (url === `${urlScheme}://open` || url === `${urlScheme}://open/`) focusPrimaryWindow()
   })
 
   app.on('activate', (_event, hasVisibleWindows) => {

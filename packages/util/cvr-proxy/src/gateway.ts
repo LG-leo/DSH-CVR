@@ -100,6 +100,10 @@ function buildProxyAuthHeader(url: URL): string | undefined {
   return `Basic ${Buffer.from(`${username}:${password}`, 'utf8').toString('base64')}`
 }
 
+function unbracketHost(hostname: string): string {
+  return hostname.replace(/^\[|\]$/g, '')
+}
+
 /** Single-port loopback HTTP/CONNECT proxy gateway controlled by DSH-CVR. */
 export class CvrEgressGateway {
   private server: http.Server | undefined
@@ -120,9 +124,17 @@ export class CvrEgressGateway {
   private blockedRequests = 0
   private failedRequests = 0
   private activeTunnels = 0
+  private readonly activeSockets = new Set<Duplex>()
   private lastHost: string | undefined
   private lastUpstream: string | undefined
   private lastError: string | undefined
+
+  private trackSocket(socket: Duplex): void {
+    this.activeSockets.add(socket)
+    socket.once('close', () => {
+      this.activeSockets.delete(socket)
+    })
+  }
 
   /** Whether the loopback listener is currently bound. */
   get isRunning(): boolean {
@@ -203,11 +215,15 @@ export class CvrEgressGateway {
     return `http://127.0.0.1:${String(address.port)}`
   }
 
-  /** Close the loopback listener cleanly. */
+  /** Close the loopback listener and destroy all active CONNECT tunnel sockets cleanly. */
   async stop(): Promise<void> {
     const server = this.server
     this.server = undefined
     this.boundPort = undefined
+    for (const socket of this.activeSockets) {
+      socket.destroy()
+    }
+    this.activeSockets.clear()
     if (server === undefined) return
     await new Promise<void>((resolve) => {
       server.close(() => { resolve() })
@@ -290,7 +306,7 @@ export class CvrEgressGateway {
     let useTls = false
     if (upstream.kind === 'proxy') {
       useTls = upstream.url.protocol === 'https:'
-      const proxyHost = upstream.url.hostname
+      const proxyHost = unbracketHost(upstream.url.hostname)
       const proxyPort = upstream.url.port !== ''
         ? Number.parseInt(upstream.url.port, 10)
         : useTls ? 443 : 80
@@ -340,6 +356,9 @@ export class CvrEgressGateway {
       sendHttpError(res, 502, `DSH-CVR gateway upstream error: ${error.message}`)
     })
     req.on('aborted', () => { proxyReq.destroy() })
+    res.on('close', () => {
+      if (!res.writableEnded) proxyReq.destroy()
+    })
     req.pipe(proxyReq)
   }
 
@@ -377,6 +396,7 @@ export class CvrEgressGateway {
       return
     }
 
+    this.trackSocket(clientSocket)
     this.activeTunnels += 1
     let closed = false
     const release = (): void => {
@@ -402,26 +422,37 @@ export class CvrEgressGateway {
         upstreamSocket.pipe(clientSocket)
         clientSocket.pipe(upstreamSocket)
       })
+      upstreamSocket.once('close', () => {
+        if (tunnelEstablished) return
+        tunnelEstablished = true
+        this.failedRequests += 1
+        this.lastError = 'upstream closed before CONNECT established'
+        release()
+        sendConnectStatus(clientSocket, 502, 'Bad Gateway', 'Upstream closed before CONNECT established')
+      })
       upstreamSocket.on('error', (error) => {
         this.failedRequests += 1
         this.lastError = error.message
         release()
         if (!tunnelEstablished) {
+          tunnelEstablished = true
           sendConnectStatus(clientSocket, 502, 'Bad Gateway', error.message)
         } else {
           clientSocket.destroy()
         }
       })
+      this.trackSocket(upstreamSocket)
       clientSocket.on('close', () => { upstreamSocket.destroy() })
       return
     }
 
     this.proxiedRequests += 1
     const useTls = upstream.url.protocol === 'https:'
+    const proxyHost = unbracketHost(upstream.url.hostname)
     const proxyPort = upstream.url.port !== ''
       ? Number.parseInt(upstream.url.port, 10)
       : useTls ? 443 : 80
-    this.lastUpstream = `${upstream.url.hostname}:${String(proxyPort)}`
+    this.lastUpstream = `${proxyHost}:${String(proxyPort)}`
     const authHeader = buildProxyAuthHeader(upstream.url)
 
     const onConnected = (): void => {
@@ -439,11 +470,12 @@ export class CvrEgressGateway {
 
     const proxySocket: Duplex = useTls
       ? tls.connect({
-          host: upstream.url.hostname,
+          host: proxyHost,
           port: proxyPort,
-          servername: net.isIP(upstream.url.hostname) ? undefined : upstream.url.hostname,
+          servername: net.isIP(proxyHost) ? undefined : proxyHost,
         }, onConnected)
-      : net.connect(proxyPort, upstream.url.hostname, onConnected)
+      : net.connect(proxyPort, proxyHost, onConnected)
+    this.trackSocket(proxySocket)
 
     let handshakeDone = false
     let buffered = Buffer.alloc(0)

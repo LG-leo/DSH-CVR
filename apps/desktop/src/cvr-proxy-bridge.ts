@@ -4,7 +4,7 @@
  *
  * The kernel binary lives outside the Electron archive so packaging and updates remain decoupled.
  * When the gateway is active, Electron's `session.defaultSession` is bound to the same loopback
- * gateway port while bypassing `<local>` and `<-loopback>`. On app exit, the bridge disposes the
+ * gateway port while bypassing loopback entries identically to Chromium flags. On app exit, the bridge disposes the
  * gateway and terminates any hidden sidecar child process so nothing is left orphaned.
  */
 

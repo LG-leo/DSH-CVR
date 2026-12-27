@@ -342,6 +342,14 @@ export function proxyForUrl(policy: ProxyPolicy, url: URL): string | undefined {
   return bypassesProxy(policy.noProxy, url) ? undefined : proxy
 }
 
+function resolveBrowserBypassEntries(policy: ProxyPolicy): readonly string[] {
+  const bypassEntries = withLoopback(policy.noProxy)
+    .split(/[,\s]+/)
+    .map(entry => entry.trim())
+    .filter(entry => entry !== '' && entry !== '[::1]')
+  return ['<-loopback>', ...bypassEntries]
+}
+
 /**
  * Convert an active proxy policy into Chromium command-line flags so embedded browsers and
  * subprocess browser engines route through the same controlled proxy while bypassing loopback.
@@ -351,16 +359,14 @@ export function proxyForUrl(policy: ProxyPolicy, url: URL): string | undefined {
 export function resolveChromiumProxyArgs(policy: ProxyPolicy): readonly string[] {
   const proxy = policy.httpsProxy ?? policy.httpProxy
   if (policy.source === 'none' || proxy === undefined) return []
-  const bypassEntries = withLoopback(policy.noProxy)
-    .split(/[,\s]+/)
-    .map(entry => entry.trim())
-    .filter(entry => entry !== '' && entry !== '[::1]')
-  const bypass = ['<-loopback>', ...bypassEntries].join(';')
+  const bypass = resolveBrowserBypassEntries(policy).join(';')
   return [`--proxy-server=${proxy}`, `--proxy-bypass-list=${bypass}`]
 }
 
 /**
  * Convert an active proxy policy into Electron `session.setProxy` configuration options.
+ * Uses the exact same bypass scope as {@link resolveChromiumProxyArgs} (without `<local>`)
+ * so single-label hostnames still flow through the gateway policy.
  * @param policy - the active policy.
  * @returns Electron proxy mode/rules/bypass object.
  */
@@ -373,13 +379,9 @@ export function resolveElectronProxyConfig(policy: ProxyPolicy): {
   if (policy.source === 'none' || proxy === undefined) {
     return { mode: 'direct' }
   }
-  const bypassEntries = withLoopback(policy.noProxy)
-    .split(/[,\s]+/)
-    .map(entry => entry.trim())
-    .filter(entry => entry !== '' && entry !== '[::1]')
   return {
     mode: 'fixed_servers',
     proxyRules: proxy,
-    proxyBypassRules: ['<local>', '<-loopback>', ...bypassEntries].join(','),
+    proxyBypassRules: resolveBrowserBypassEntries(policy).join(','),
   }
 }
