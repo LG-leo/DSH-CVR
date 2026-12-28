@@ -174,7 +174,7 @@ export function apply(ctx: Context, config: CvrProxyConfigPatch = {}): void {
   const service = new CvrProxyService(initialConfig, {
     dataDir,
     devRepoRoot: process.cwd(),
-    resourcesPath,
+    ...(resourcesPath === undefined ? {} : { resourcesPath }),
   })
   ctx.provide('cvrProxy', service)
 

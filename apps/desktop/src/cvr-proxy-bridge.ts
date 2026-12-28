@@ -33,8 +33,8 @@ async function applyElectronProxy(targetSession: Session, service: CvrProxyServi
   }
   await targetSession.setProxy({
     mode: 'fixed_servers',
-    proxyRules: cfg.proxyRules,
-    proxyBypassRules: cfg.proxyBypassRules,
+    ...(cfg.proxyRules === undefined ? {} : { proxyRules: cfg.proxyRules }),
+    ...(cfg.proxyBypassRules === undefined ? {} : { proxyBypassRules: cfg.proxyBypassRules }),
   })
 }
 
@@ -54,7 +54,7 @@ export function installDesktopCvrProxyBridge(options: {
   const persisted = readPersistedCvrProxyConfig(cvrDataDir)
   const service = new CvrProxyService(persisted, {
     dataDir: cvrDataDir,
-    resourcesPath: options.resourcesPath,
+    ...(options.resourcesPath === undefined ? {} : { resourcesPath: options.resourcesPath }),
   })
 
   const syncAndReturn = async (status: CvrProxyStatus): Promise<CvrProxyStatus> => {
