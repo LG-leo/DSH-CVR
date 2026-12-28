@@ -29,13 +29,10 @@
     "prepare:package": "tsx scripts/package-target.ts --prepare-only",
     "verify:mac-signature": "node scripts/verify-macos-signature.mjs",
     "package": "tsx scripts/package-target.ts",
-<<<<<<< HEAD
-=======
     "package:with-kernel": "tsx scripts/package-target.ts --with-kernel",
     "package:slim": "tsx scripts/package-target.ts --slim",
     "fetch:kernel": "node scripts/fetch-target-kernel.mjs",
     "gate:release": "node scripts/pre-release-gate.mjs",
->>>>>>> 35ed49524608a819a3299f2fca447839bd76d1c9
     "check:package": "tsx scripts/package-target.ts --check",
     "restore:mac-proxy": "tsx scripts/macos-notarization-proxy.ts",
     "package:dir": "tsx scripts/package-target.ts --dir",
@@ -74,11 +71,8 @@
     "@deepseek-ai/dsh-host-authentication-desktop": "workspace:*",
     "@deepseek-ai/dsh-host-webserver": "workspace:*",
     "@deepseek-ai/dsh-client-ui-settings-general": "workspace:*",
-<<<<<<< HEAD
-=======
     "@deepseek-ai/dsh-client-ui-settings-cvr-proxy": "workspace:*",
     "@deepseek-ai/dsh-cvr-proxy": "workspace:*",
->>>>>>> 35ed49524608a819a3299f2fca447839bd76d1c9
     "@deepseek-ai/dsh-client-ui-sidebar-browser": "workspace:*",
     "@deepseek-ai/dsh-home-paths": "workspace:*",
     "@deepseek-ai/dsh-official-bundles": "workspace:*",
