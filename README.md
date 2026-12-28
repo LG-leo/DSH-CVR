@@ -161,3 +161,5 @@ Google AI Studio Workspace Application 的代理，究竟是在忠实执行用�
 ```
 
 其中，"<<<"">>>"都是Gemini模型插入的恶意代码
+
+还有增加DSH目录（DSH-CVR/DSH-CVR），让构建自动崩溃
