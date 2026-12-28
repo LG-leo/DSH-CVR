@@ -235,6 +235,15 @@ jobs:
           fi
           pnpm --filter @deepseek-ai/dsh-desktop exec tsx scripts/package-target.ts "$TARGET_NAME" "${EXTRA_ARGS[@]}"
 
+      - name: Upload desktop packaging diagnostics
+        if: always() && steps.guard.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: packaging-diagnostics-${{ matrix.target }}-${{ matrix.mode }}
+          path: apps/desktop/.desktop-build/packaging-runs/
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: Run post-package gate
         if: steps.guard.outputs.run == 'true'
         env:
