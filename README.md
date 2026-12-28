@@ -74,6 +74,8 @@
 4. 添加新功能
 5. 发布DeepSeek-Harness-Clash-Verge-Rev(DSH-CVR)0.1r.c.
 
+> 7+ 个互保复活的 Hook、还有瞎搞的多层 system prompt / mode 存储，都不知道怎么简化<期待有人提交Pull request>
+
 **桌面端打包配置（按需）**：运行 `pnpm --filter @deepseek-ai/dsh-desktop run check:package` 或正式打包前，需将 `apps/desktop/.env.macos.example` 复制为本地 `apps/desktop/.env.macos` 并填写配置（切勿提交到仓库）。
 
 ---
