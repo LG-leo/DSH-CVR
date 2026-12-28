@@ -16,6 +16,12 @@
 
 ---
 
+# Bug Report
+
+1. - System.Text.Json 11.0.0 出现了 NU1903 高危漏洞警告。<windows><官方自带>
+
+---
+
 ---
 
 ## DSH-CVR 定制状态
