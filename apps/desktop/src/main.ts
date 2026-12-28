@@ -1068,7 +1068,7 @@ async function main(): Promise<void> {
     ipcMain,
     targetSession: session.defaultSession,
     dataDir: app.getPath('userData'),
-    resourcesPath: app.isPackaged ? process.resourcesPath : undefined,
+    ...(app.isPackaged ? { resourcesPath: process.resourcesPath } : {}),
     assertSender: assertProductSender,
   })
   const fromProductDocument = (event: IpcMainEvent): boolean => {
