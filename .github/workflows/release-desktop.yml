@@ -214,6 +214,20 @@ jobs:
             exit 1
           fi
 
+      - name: Diagnose Windows app-cast source
+        if: matrix.target == 'win-x64' && steps.guard.outputs.run == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "=== CI HEAD ==="
+          git rev-parse HEAD
+          echo "=== app-cast build.mjs ==="
+          grep -n -E 'std:c\+\+|SILENCE_EXPERIMENTAL|spawnSync|execFileSync' packages/computer-use/app-cast/native/build.mjs
+          echo "=== working tree status ==="
+          git status --short
+          echo "=== app-cast source ==="
+          git ls-files packages/computer-use/app-cast/native
+
       - name: Package desktop artifact
         if: steps.guard.outputs.run == 'true'
         env:

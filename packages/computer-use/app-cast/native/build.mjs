@@ -24,6 +24,12 @@ const library = resolve(sdkRoot, sdk.staticLibraries[process.platform + '-' + ar
 
 /** Run a build command, preserving compiler diagnostics and rejecting signal exits. */
 function run(command, commandArgs, cwd = root) {
+  if (process.platform === 'win32' && command === 'cl') {
+    console.log('APP_CAST_DIAGNOSTIC compiler:', command)
+    console.log('APP_CAST_DIAGNOSTIC argv:', JSON.stringify(commandArgs, null, 2))
+    console.log('APP_CAST_DIAGNOSTIC suppression macro present:', commandArgs.includes('/D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS'))
+    console.log('APP_CAST_DIAGNOSTIC showIncludes present:', commandArgs.includes('/showIncludes'))
+  }
   const result = spawnSync(command, commandArgs, { cwd, stdio: 'inherit' })
   if (result.error) throw result.error
   if (result.status !== 0) throw new Error('app-cast: ' + command + ' failed (' + (result.signal ?? result.status) + ')')
@@ -47,7 +53,7 @@ function buildWindows() {
   const scratch = mkdtempSync(resolve(tmpdir(), 'dsh-app-cast-'))
   const output = resolve(bin, 'dsh-app-cast-helper.exe')
   run('cl', [
-    '/nologo', '/std:c++17', '/EHsc', '/MD', '/O2', '/utf-8', '/D_WIN32_WINNT=0x0A00', '/D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS',
+    '/nologo', '/std:c++17', '/EHsc', '/MD', '/O2', '/utf-8', '/showIncludes', '/D_WIN32_WINNT=0x0A00', '/D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS',
     '/I' + dirname(resolve(sdkRoot, sdk.header)), resolve(root, 'windows/Main.cpp'),
     '/Fo' + resolve(scratch, 'Main.obj'), '/Fe' + output, library,
     '/link', 'windowsapp.lib', 'd3d11.lib', 'd3dcompiler.lib', 'dxgi.lib', 'user32.lib', 'advapi32.lib', 'bcrypt.lib',
