@@ -84,6 +84,89 @@ Exit status 1
 `pnpm --filter @deepseek-ai/website build`
 
 ---
+可以。我建议把这份清单命名为：
+
+# **DeepSeek Harness（官方 DSH）工程问题与异常行为清单**
+
+我先根据这十几个聊天框里已经讨论过的内容整理。这里区分三种情况：
+
+- **已观察到**：有文件、命令输出或 CI 日志支持。
+- **结构性问题**：从仓库配置和依赖关系中发现。
+- **待验证**：目前有异常迹象，但还没有完整证据。
+
+## **1. 仓库结构与依赖管理**
+
+| # | 花活 / 问题        | 已知情况                                                                 |
+| - | -------------- | -------------------------------------------------------------------- |
+| 1 | Workspace 配置缺失 | 曾发现 `pnpm-workspace.yaml` 缺失，需要恢复。                                   |
+| 2 | Lockfile 缺失    | `pnpm-lock.yaml` 缺失，依赖复现受到影响。                                        |
+| 3 | 路径硬编码          | 部分文件硬编码特定目录、文件和配置，缺少对应路径就无法正常运行。                                     |
+| 4 | Workspace 耦合   | 大约 211 个 workspace packages，多个子项目之间存在复杂依赖关系。                         |
+| 5 | Alias 规模庞大     | `cvr-proxy` 涉及 744 个 TypeScript aliases，部分需要重新指向 `.d.ts` 类型入口。       |
+| 6 | 项目引用复杂         | Desktop 使用 solution tsconfig，Host、Client 分别通过 project references 构建。 |
+
+## **2. 构建系统与平台兼容性**
+
+\| # | 花活 / 问题 | 已知情况 |\
+\|---|---|---|\
+\| 7 | Node 版本声明与 CI 不一致 | 仓库声明 `^24.22.3 || >=26.13.1`，CI 使用 Node 22.24.0。 |\
+\| 8 | Native 平台依赖复杂 | 不同 OS/CPU 对应不同 native packages，安装时出现 Unsupported platform warnings。 |\
+\| 9 | Windows C++ 构建失败 | MSVC 14.52 触发 STL1011，涉及已弃用的 `<experimental/coroutine>`。 |\
+\| 10 | Slim 与 With-kernel 同时失败 | 两种构建模式都在 `app-cast` 阶段失败，说明不是 kernel 独有问题。 |\
+\| 11 | 构建链依赖边界不清晰 | `app-cast` 同时依赖 Windows API、C++/WinRT、LibreOffice Kit SDK 和 MSVC。 |\
+\| 12 | 编译配置存在疑点 | 本地 `build.mjs` 已传入 `_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS`，但 CI 仍报 STL1011，原因尚未查明。 |
+
+## **3. 依赖质量与安全告警**
+
+| #  | 花活 / 问题  | 已知情况                                                                 |
+| -- | -------- | -------------------------------------------------------------------- |
+| 13 | 高危依赖漏洞告警 | `System.Text.Json 11.0.0` 出现 NU1903，涉及两个 GitHub Security Advisories。 |
+| 14 | 上游依赖维护问题 | 该依赖来自官方项目，不是 DSH-CVR 自行引入的修改。                                        |
+| 15 | 依赖升级风险   | 不能只为了消除警告就盲目升级，否则可能引入新的兼容性问题。                                        |
+
+## **4. 架构与工程维护**
+
+| #  | 花活 / 问题             | 已知情况                                       |
+| -- | ------------------- | ------------------------------------------ |
+| 16 | Host / Client 双编译体系 | Desktop 内部有不同编译目标和配置。                      |
+| 17 | Runtime 与打包耦合       | Runtime、Native、Desktop packaging 之间存在复杂关联。 |
+| 18 | 多层配置相互依赖            | 打包涉及 preset、环境变量、独立配置目录、签名和发布记录等。          |
+| 19 | 平台构建行为不一致           | macOS 本地成功不代表 Windows CI 或其他平台同样成功。        |
+| 20 | 社区恢复成本高             | Fork、二次开发和独立构建需要恢复大量目录、配置和 workspace 关系。   |
+
+## **我认为最值得单独强调的五项**
+
+## **核心问题 TOP 5**
+
+1. **依赖与仓库结构不完整**
+
+   Workspace、Lockfile、目录引用等基础工程信息需要恢复。
+2. **复杂的跨项目编译关系**
+
+   744 个 aliases、Host/Client 双编译、project references。
+3. **跨平台构建可靠性不足**
+
+   Windows 的 MSVC STL1011 让 Slim 和 With-kernel 同时失败。
+4. **依赖安全质量问题**
+
+   官方依赖出现 NU1903 高危漏洞告警。
+5. **社区维护负担**
+
+   社区需要自行恢复、修复、验证和维护大量上游工程关系。
+
+## **一个重要的分类原则**
+
+我建议最终 list 不要把所有事情混成一个「官方代码很烂」的结论，而是分成：
+
+1. **Repository defects**：仓库文件、目录、配置、依赖管理问题。
+2. **Architecture defects**：模块耦合、编译关系、硬编码。
+3. **Build defects**：Windows、macOS、Linux 构建失败。
+4. **Dependency & security**：漏洞、版本兼容、依赖维护。
+5. **Maintenance burden**：社区为恢复和独立维护付出的成本。
+
+这样以后每条都可以补充：证据、影响范围、复现方式、修复成本。
+
+---
 
 # 关于GOOGLE AI GEMINI BRANCH:
 
