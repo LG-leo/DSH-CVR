@@ -41,11 +41,59 @@
 
 ### 待办 / 还缺什么
 
-1. 验证web的基础功能
-2. desktop打包流程验证
-3. 成功打包desktop
-4. 添加新功能
-5. 发布DeepSeek-Harness-Clash-Verge-Rev(DSH-CVR)0.1r.c.
+1. 验证web的基础功能《算成功了》
+2. desktop打包流程验证《出BUG了》
+> 一、文档具体内容解析
+> 
+>
+  >  打包入口与配置阻塞
+>
+   >     默认执行 pnpm --filter @deepseek-ai/dsh-desktop run package（实际调用 tsx scripts/package-target.ts）失败，报错缺少 apps/desktop/.env.macos，且仓库内也没有 .env.macos.example。
+>
+   >     加上 --unsigned 后绕过了签名/配置读取，流程推进到 run build --profile local。
+
+   > 锁定真正失败的构建阶段
+>
+   >     从 events.jsonl 确认失败点是 host compiler（tsc -b <tsconfig.host.json references>），后面 7 个 bundle/web/check 任务只是依赖失败后的连锁 SKIPPED。
+>
+   >     错误主要分成三类：
+>
+   >         边界/路径类（TS6059 / TS6307）：文件不在 rootDir 或不在项目文件清单内。
+>
+   >        严格类型类（TS2379 / TS2412 / TS7053 / TS18048 / TS4114 等）：在 exactOptionalPropertyTypes: true 等严格选项下报错。
+>
+   >         依赖/声明缺失类（TS2307）：packages/client/ui-settings-cvr-proxy 找不到 clsx。
+
+   > 追踪“为什么源码被拉进编译”
+>
+   >     vendor/loader 单独 tsc -p 可以过，但被 packages/util/cvr-proxy 的编译链带入后大量报错。
+>
+  >      packages/settings/settings 和 packages/host/webserver 都有 lib/types/index.d.ts（且本地已存在编译产物），但 tsconfig.base.json 中的 paths 将包名映射到了 src/，导致 TypeScript 绕开声明产物与项目边界，把 boot、settings、vendor 等源码一并纳入检查。
+>
+   > 验证命令受阻
+>
+   >     文档最后尝试用 tsc ... --paths '{}' 做对照实验，结果因命令行参数限制触发 TS6064。
+
+> 二、哪里有问题（工程问题 + 排查问题）
+> 1. 仓库与构建配置问题
+>
+   > 配置契约不完整：本地无签名打包仍依赖仓库中不存在的 .env.macos.example 提示路径，新手极易卡在第一步。
+>
+   > paths 源码别名破坏 composite 项目边界：tsconfig.base.json 启用了 composite 与 exactOptionalPropertyTypes: true，但 paths 把 workspace/vendor 包指向源码目录，导致 cvr-proxy 编译时发生“源码级连锁传染”（TS6059/TS6307），并让原本在各自配置下豁免严格检查的 vendor 代码暴露在严格报错中。
+>
+   > 多点严格类型与依赖问题并存：除了边界泄漏，日志里还出现了 apps/desktop/src/cvr-proxy-bridge.ts、apps/desktop/src/main.ts 的 TS2379 以及 clsx 的 TS2307——也就是说，即使修好边界，也未必能一次性零报错通过。
+>
+>2. 排查过程与文档中的问题
+>
+   > 验证命令写错了：tsc 命令行不支持 --paths '{}'（会报 TS6064），无法靠这一条直接验证“关闭 paths 后是否恢复”。
+>
+    >依赖声明与 tsconfig 校验不闭环：文档里贴出的 cvr-proxy/package.json 片段中，dsh-host-webserver 和 dsh-settings 位于 devDependencies 而非 dependencies，但排查停留在“看 lib/types 是否存在”，没有核对 tsconfig.base.json 中具体命中的 paths 条目清单，也没有确认 clsx 是缺安装还是缺类型包。
+>
+   > 前期判断有摇摆：早期对 references 缺失、本地克隆完整性的表述偏发散，直到 --traceResolution 才回到正轨。
+> 
+1. 成功打包desktop
+2. 添加新功能
+3. 发布DeepSeek-Harness-Clash-Verge-Rev(DSH-CVR)0.1r.c.
 
 **桌面端打包配置（按需）**：运行 `pnpm --filter @deepseek-ai/dsh-desktop run check:package` 或正式打包前，需将 `apps/desktop/.env.macos.example` 复制为本地 `apps/desktop/.env.macos` 并填写配置（切勿提交到仓库）。
 
