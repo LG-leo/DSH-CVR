@@ -273,7 +273,7 @@ export class CvrKernelManager {
         mixedPort: config.cvrMixedPort,
         controllerPort: config.cvrControllerPort,
         secret,
-        profileYaml,
+        ...(profileYaml !== undefined ? { profileYaml } : {}),
       })
       await writeFile(configPath, yamlText, { encoding: 'utf8', mode: 0o600 })
 
@@ -434,7 +434,7 @@ export class CvrKernelManager {
       mixedPort: config.cvrMixedPort,
       controllerPort: config.cvrControllerPort,
       secret: this.secret,
-      profileYaml,
+      ...(profileYaml !== undefined ? { profileYaml } : {}),
     })
     await writeFile(this.configPath, yamlText, { encoding: 'utf8', mode: 0o600 })
     await reloadKernelConfig(this.controllerTarget(), this.configPath)
