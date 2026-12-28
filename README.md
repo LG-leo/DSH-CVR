@@ -58,6 +58,19 @@
 > 这已经是一个需要认真处理的工具链兼容性问题，而不是简单补一行宏就能解决的问题。
 
 4. 添加新功能
+
+> HUGE BUG:代理功能的配置、内核生命周期、规则状态、请求路由和状态展示没有形成一致的闭环。
+> 
+> 可能还有实现覆盖问题，因为API KEY好像也不走，而且显示“没找到内核”--哪怕用的就是内核版本。然后规则似乎没有启用
+> 
+> 外部 MetaCubeX / Mihomo 内核;没有搭载--但是安装流程里应该是有的，因为分了2个版本了已经
+> 
+> 强制子进程与工具继承代理:通过 dsh-http-proxy 注入 HTTP_PROXY、HTTPS_PROXY、ALL_PROXY、NO_PROXY 和 NODE_USE_ENV_PROXY=1。—没有测试，也要检测
+> 
+> 网关流量统计 —几乎没有作用
+>
+>
+
 5. 发布DeepSeek-Harness-Clash-Verge-Rev(DSH-CVR)0.1r.c.
 
 > 7+ 个互保复活的 Hook、还有瞎搞的多层 system prompt / mode 存储，都不知道怎么简化<期待有人提交Pull request>
