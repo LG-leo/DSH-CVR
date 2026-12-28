@@ -28,27 +28,13 @@
 
 ### 已完成
 
-- **内置 `deepseek-flow` 工作流插件**
-  - 已迁移至 `extensions/deepseek-flow/` 并接入根 `pnpm-workspace.yaml`（移除嵌套锁文件，统一使用 `workspace:*` 保持 `@deepseek-ai/dsh-tools` 单例）。
-  - 已加入 `apps/cli/package.json`、`PROFILE_TEMPLATES.web.bundles`（`packages/util/official-bundles/src/bundles.ts`）和 `HIDDEN_BUNDLES`（`plugin-manager.ts`），Web profile 默认启用。
-  - 已将 `skills/deepseek-flow/SKILL.md` 及测试（`document-workflow.test.mjs`、`editor-contract.test.mjs`、`execution-contract.test.mjs`、`rsi.test.mjs`）统一对齐到 **RSI v2**（`recorded` / `promoted` / `rollback` / `reset` + `candidate: true`），并改用 `tmpdir()` 与 `import.meta.url` 避免污染工作区。
-- **GitHub Action 自动拉取 Mihomo 内核**
-  - 已内置 `.github/workflows/fetch-mihomo-kernels.yml`，支持按 `stable_version`（默认 `v1.19.36`，支持 `latest`）和 `alpha_version`（默认 `latest`）拉取 Linux/Windows 共 8 个二进制并输出 `SHA256SUMS.txt` 与 artifact `mihomo-kernels-linux-windows`。
-- **目录级 Node 24 / pnpm 隔离**
-  - 已提供 `.node-version`、`.nvmrc`（`24.24.0`）、`.envrc`、`env.sh`；`.local/` 与内核目录已加入 `.gitignore`，不污染系统全局 Node 环境。
-- **工作区清理**
-  - 已移除重复锁文件 `bun.lock`，统一使用 `pnpm-lock.yaml`。
-  - 已删除依赖不存在脚本 `tools/check_structure.py` 的 3 个 `analysis-mode/*/check-structure-tool.js`（保留空数组 `cordis.patch.yml` 与 `restrict.js`）。
-  - 已断开并移除 `benchmarks/` 与 `packages/connector/`（静态离线目录暂保留以兼容单测快照）。
-- **构建与测试验证（macOS arm64，Node `v24.24.0`，pnpm `11.28.5`）**
-  - Host 构建（56 个 Typert 产物 + 全部 host 包）、Client / Web（Vite 8.72s）/ Desktop（welcome 3.39s）构建通过。
-  - `packages/computer-use/cua-mcp/tests/composition.spec.ts:153` 已按 `createNativeFixture(selectorPid)` 传入 `undefined`。
-  - `official-bundles.spec.ts`（6/6）与 `extensions/deepseek-flow/test/*.test.mjs` 回归通过。
+1. 验证web的基础功能《算成功了》
+2. desktop打包流程验证《成功》
+
+==windows版本之后会出tauri/其他版本，总之windows出的时候，就是重构版出的时候，这个仓库太难维护了。
 
 ### 待办 / 还缺什么
 
-1. 验证web的基础功能《算成功了》
-2. desktop打包流程验证《成功》
 3. 成功打包desktop《一半成功》
 - windows:这意味着我们不能简单地说官方漏写了宏。
 
