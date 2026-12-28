@@ -62,7 +62,7 @@
 
 > 7+ 个互保复活的 Hook、还有瞎搞的多层 system prompt / mode 存储，都不知道怎么简化<期待有人提交Pull request>
 
-**桌面端打包配置（按需）**：运行 `pnpm --filter @deepseek-ai/dsh-desktop run check:package` 或正式打包前，需将 `apps/desktop/.env.macos.example` 复制为本地 `apps/desktop/.env.macos` 并填写配置（切勿提交到仓库）。
+macOS Release 打包配置： 非 unsigned 打包路径要求提供 apps/desktop/.env.macos。当前仓库未发现对应的 .env.macos.example 模板。unsigned 本地构建使用 localUnsignedPackageEnvironment()，不依赖该文件。
 
 ---
 
