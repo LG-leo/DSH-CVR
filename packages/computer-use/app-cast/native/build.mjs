@@ -1,4 +1,4 @@
-/*
+/**
  * Build the platform window-capture helper against LibreOffice Kit’s frame-forwarding producer SDK into
  * `native/bin/<platform>-<arch>/`, with the build record Desktop packaging checks beside it.
  */
