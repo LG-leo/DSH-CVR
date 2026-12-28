@@ -49,22 +49,24 @@
 
 1. 验证web的基础功能《算成功了》
 2. desktop打包流程验证《成功》
-3. 成功打包desktop《成功》
+3. 成功打包desktop《一半成功》
+- windows:这意味着我们不能简单地说官方漏写了宏。
+- 
+- 至少有三个待验证方向：
+- 
+- 1. CI 实际 checkout 的 build.mjs 是否包含这个宏。
+- 2. cl 最终收到的参数是否包含这个宏。
+- 3. MSVC 是否在某个头文件中通过其他方式触发了 STL1011，或者该宏没有覆盖触发位置。
+- 
+- 而其中，我不知道这个仓库的代码如此糟糕透顶
+- 
+
 4. 添加新功能
 5. 发布DeepSeek-Harness-Clash-Verge-Rev(DSH-CVR)0.1r.c.
 
 **桌面端打包配置（按需）**：运行 `pnpm --filter @deepseek-ai/dsh-desktop run check:package` 或正式打包前，需将 `apps/desktop/.env.macos.example` 复制为本地 `apps/desktop/.env.macos` 并填写配置（切勿提交到仓库）。
 
 ---
-
-#### web - 验证：
-
-1. clash verge rev mihomo-MetaCubeX core没有加入到里面
-2. 插件类正常运作
-3. 不知道为什么，deepseek harness账号是同步官方版本的
-4. 但是model不同步官方版本
-5. 然后到话，extension（dsh-deepseek-flow）没有被正确加载
-
 
 ### 常用验证命令（zsh）
 
@@ -109,7 +111,6 @@ Exit status 1
 
 \| # | 花活 / 问题 | 已知情况 |\
 \|---|---|---|\
-\| 7 | Node 版本声明与 CI 不一致 | 仓库声明 `^24.22.3 || >=26.13.1`，CI 使用 Node 22.24.0。 |\
 \| 8 | Native 平台依赖复杂 | 不同 OS/CPU 对应不同 native packages，安装时出现 Unsupported platform warnings。 |\
 \| 9 | Windows C++ 构建失败 | MSVC 14.52 触发 STL1011，涉及已弃用的 `<experimental/coroutine>`。 |\
 \| 10 | Slim 与 With-kernel 同时失败 | 两种构建模式都在 `app-cast` 阶段失败，说明不是 kernel 独有问题。 |\
