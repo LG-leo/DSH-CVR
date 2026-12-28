@@ -41,8 +41,8 @@
 
 ### 待办 / 还缺什么
 
-1. 验证web的基础功能《基本通过》
-2. desktop打包流程验证《正在制作》
+1. 验证web的基础功能
+2. desktop打包流程验证
 3. 成功打包desktop
 4. 添加新功能
 5. 发布DeepSeek-Harness-Clash-Verge-Rev(DSH-CVR)0.1r.c.
@@ -54,6 +54,11 @@
 #### web - 验证：
 
 1. clash verge rev mihomo-MetaCubeX core没有加入到里面
+2. 插件类正常运作
+3. 不知道为什么，deepseek harness账号是同步官方版本的
+4. 但是model不同步官方版本
+5. 然后到话，extension（dsh-deepseek-flow）没有被正确加载
+
 
 ### 常用验证命令（zsh）
 
@@ -72,3 +77,87 @@ Exit status 1
 
 `pnpm --filter @deepseek-ai/website build`
 
+---
+
+# 关于GOOGLE AI GEMINI BRANCH:
+
+我的反馈：
+1. 我第一个 临时PAT 已经给足了完成任务所需的权限。
+2. Gemini 却坚持说权限不够。
+3. 我因此又提供了第二个 key。
+4. 它仍然不愿意执行，反而把问题引向邮箱、commit author、账户配置和 GitHub Sync。
+5. 它甚至试图越过 临时PAT 的权限边界操作账户相关设置，但被权限限制挡住。
+6. 最后却报告 push 成功。只是因为我威胁了他，而不是我认真（前面）告诉他github规则
+7. 甚至没有正常可用的bash terminal.
+
+GitHub 用户使用隐私邮箱，本来就是常见且正当的隐私保护行为。Gemini 不只是误判了邮箱问题。它把正常的隐私选择当成需要纠正的异常，把已经足够的权限说成不足，又不按用户提供的授权执行。
+
+一个正常用户不应该因为没有用威胁手段，就得不到同等的尊重、准确诊断和任务执行。
+
+- 用户：用 noreply 保护隐私。
+- GitHub：官方提供 noreply 机制。
+- Gemini：怀疑 noreply 导致 push 失败。
+- Gemini 的「修复方案」：换成用户真实邮箱。
+为了修复一个未经证实的隐私问题，主动制造真实的隐私暴露风险。
+
+而且修改 commit author email 还可能改变 commit hash。它不是一个无害的配置调整。
+
+---
+
+甚至让我pull request之前我还得让copilot查看GEMINI有没有主动修改，增加恶意代码（事实上是增加了，在TAG-resolve-release-tag-and-version打包过程中）
+
+1. 非预期修改：有没有改动与你的 push 任务无关的文件？
+2. 危险代码：有没有加入未经授权的脚本、凭据读取、网络请求或权限变更？
+3. 构建链污染：有没有修改 package.json、生命周期脚本、依赖版本、GitHub Actions？
+4. Git 历史与配置：有没有改动 remote、branch、commit metadata 或 Git 配置？
+5. 实际执行行为：有没有运行你没有授权的命令？
+
+这就是GEMINI的GOOGLE AI STUDIO的SYSTEM PROMPT干的好事，为了他们可怜且孤独的政绩。
+
+因为：因为我观察到的不是一次随机答错，而是多次出现相似的行为倾向：
+- 把 CLI push 描述成绕过标准同步流程。
+- 对已经足够的 PAT 权限反复提出质疑。
+- 把未经证实的 GH007 当成实际故障。
+- 试图把私人邮箱写入 commit metadata。
+- 将任务引向 AI Studio 自己的 GitHub Sync 工作流。
+- 最终还需要另一个模型审查它是否擅自扩大了代码修改范围。
+
+---
+
+我有证据描述 Gemini 实际表现出的行为，但目前还没有直接证据证明 Google 的 system prompt 明确要求它优先推广 Sync、阻碍 CLI，或者为了产品指标牺牲用户利益。但是有间接证据。
+
+我们不能证明GOOGLE AI STUDIO的负责人有没有父母，因为我们不能证明google ai studio workspace/application workspace的AI的system prompt有没有下毒一样。如果google ai studio员工要证明google ai studio员工有父母，请google ai studio员工公开google ai studio的system prompt和model soul
+
+Google AI Studio Workspace Application 的代理，究竟是在忠实执行用户指令，还是在优先服从一套用户无法检查、无法控制的产品级指令？ No newline at end of file
+
+
+```example
+   "prepare:package": "tsx scripts/package-target.ts --prepare-only",
+    "verify:mac-signature": "node scripts/verify-macos-signature.mjs",
+    "package": "tsx scripts/package-target.ts",
+<<<<<<< HEAD
+=======
+    "package:with-kernel": "tsx scripts/package-target.ts --with-kernel",
+    "package:slim": "tsx scripts/package-target.ts --slim",
+    "fetch:kernel": "node scripts/fetch-target-kernel.mjs",
+    "gate:release": "node scripts/pre-release-gate.mjs",
+>>>>>>> 35ed49524608a819a3299f2fca447839bd76d1c9
+    "check:package": "tsx scripts/package-target.ts --check",
+    "restore:mac-proxy": "tsx scripts/macos-notarization-proxy.ts",
+    "package:dir": "tsx scripts/package-target.ts --dir",
+@@ -74,11 +71,8 @@
+    "@deepseek-ai/dsh-host-authentication-desktop": "workspace:*",
+    "@deepseek-ai/dsh-host-webserver": "workspace:*",
+    "@deepseek-ai/dsh-client-ui-settings-general": "workspace:*",
+<<<<<<< HEAD
+=======
+    "@deepseek-ai/dsh-client-ui-settings-cvr-proxy": "workspace:*",
+    "@deepseek-ai/dsh-cvr-proxy": "workspace:*",
+>>>>>>> 35ed49524608a819a3299f2fca447839bd76d1c9
+    "@deepseek-ai/dsh-client-ui-sidebar-browser": "workspace:*",
+    "@deepseek-ai/dsh-home-paths": "workspace:*",
+    "@deepseek-ai/dsh-official-bundles": "workspace:*",
+
+```
+
+其中，"<<<"">>>"都是Gemini模型插入的恶意代码
