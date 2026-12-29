@@ -69,7 +69,18 @@
 > 
 > 网关流量统计 —几乎没有作用
 >
->
+> 修复之后，网络接口的pre-release检查直接崩溃报错
+
+---
+
+> Open AI 端口（官方底层代码）：
+```
+host: getCallbackHost(), // 默认 127.0.0.1
+port: 1455,
+path: "/auth/callback",
+```
+
+---
 
 5. 发布DeepSeek-Harness-Clash-Verge-Rev(DSH-CVR)0.1r.c.
 
