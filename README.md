@@ -39,6 +39,104 @@
 
 `tsx scripts/package-target.ts --这个包老是因为增加新功能报错。所有情况下，只要涉及这个就报错。哪怕test全通过。而且永远都看不明白为什么这个地方报错了。而且github能跑的地方本地跑不了，本地能跑的地方github跑不了，偶尔一起出错
 
+```bash
+apps/desktop/scripts/package-target.ts
+
+package-target.ts
+  │
+  ├─ build / build:official
+  ├─ build:native（macOS / Windows）
+  │
+  ├─ pack()
+  │    ├─ pack-local-packages.ts（unsigned）
+  │    ├─ release:pack（其他模式）
+  │    ├─ 生成 DSH / vendor / landlock tarballs
+  │    └─ prepare-package-set
+  │
+  ├─ prepareRuntime()
+  │
+  ├─ prepare:packages
+  ├─ prepare:dsh
+  ├─ electron-builder
+  └─ smoke test
+
+pnpm run build --profile local
+
+或：
+pnpm run build:official
+
+随后 macOS 和 Windows 还会执行 build:native。
+```
+
+```bash
+DSH-CVR：打包构建链排查记录（更新版）
+1. 已确认
+项目	当前判断
+package-target.ts 实际位置	apps/desktop/scripts/package-target.ts
+根目录 scripts/package-target.ts	不存在；之前的路径不能直接使用
+Node 版本	本地 24.24.0，符合仓库要求
+pnpm 版本	本地 11.28.5，与 packageManager 一致
+nvm / npm 配置冲突	已发现 nvm warning，可能造成环境污染，尚未证实是故障原因
+Client 构建产物依赖	已确认
+Client build record 机制	已确认
+DSH / Vendor tarball 清理	packFamilyMembers() 会清空目标目录后重新打包
+Landlock staging 清理	已确认
+Package-set 清理	已确认
+2. Client 构建产物校验机制
+ scripts/client-build-environment.ts 中存在两项明确的强制检查：
+- 缺少 CLIENT_BUILD_RECORD_PATH 时，要求先执行完整 pnpm run build。
+- 当前 Client artifacts 与 build record 不一致时，同样要求重新执行完整构建。
+校验范围明确涉及：
+apps/web/dist/**/*
+
+
+这说明项目并非单纯检查 dist 是否存在，而是试图保证构建产物与构建记录一致。
+
+与当前问题的关联：
+
+这支持一个重要假设：
+测试可能通过源码或内存模块运行，而 Desktop 打包流程消费的是先前生成的构建产物；两者可能表现不同。
+
+但目前还不能证明 package-target.ts 的实际失败就是由这条机制触发的。
+3. package-target 的构建流程
+已经确认 packageTarget() 会先执行：
+pnpm run build --profile local
+
+
+或：
+pnpm run build:official
+
+
+macOS / Windows 还会执行：
+pnpm run build:native --arch ...
+
+
+之后才进入 package preparation、runtime preparation 和 Electron packaging。
+
+因此，不能简单认定打包脚本完全跳过了构建。
+4. 尚未确认的关键问题
+问题	当前判断
+Client build record 是否覆盖所有打包入口	待确认
+unsigned 与 signed 路径是否经过相同的 Client 校验	待确认
+package-target.ts 是否存在未经过该机制的产物消费路径	待确认
+runtime、dsh、dsh-pnpm 是否完整清理	待检查
+构建产物是否全部由本次 build 生成	待确认
+本地旧缓存是否造成假成功	尚未证实
+GitHub 与本地是否存在构建环境差异	待对照
+TypeScript 锁定版本及实际执行版本是否一致	待核对
+5. 下一阶段排查重点
+暂时不扩大到整个仓库，优先确认三个问题：
+1. 校验覆盖范围：readClientBuildRecord() 是否覆盖所有正式打包路径？
+2. 产物新鲜度：prepare:runtime、prepare:packages、prepare:dsh 是否清理并重建各自的输入目录？
+3. 测试与打包的差异：测试究竟解析源码，还是解析编译后的 dist / package artifacts？
+6. 当前结论
+目前已经确认项目存在完整构建前置流程、Client build record 和产物一致性校验机制。
+
+所以，下一步不应该继续泛泛地怀疑「有没有执行 build」，而应该检查：
+
+构建记录的校验覆盖范围，以及所有实际被打包消费的产物是否都受到了这套机制保护。
+```
+
 - linux
 > Linux 可能是目前唯一能让我确认「至少这条构建路径没出问题」的平台。因为这个一直都没炸
 
