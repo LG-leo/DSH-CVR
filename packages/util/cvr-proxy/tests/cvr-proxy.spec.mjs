@@ -393,15 +393,52 @@ test('CvrEgressGateway forwards Proxy-Authorization and strips client proxy-auth
 test('CvrEgressGateway connects to HTTPS upstream proxy with TLS and Proxy-Authorization for HTTP and CONNECT', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'dsh-cvr-tls-proxy-test-'))
   try {
+    const caKeyPath = join(dir, 'ca.key')
+    const caCertPath = join(dir, 'ca.crt')
     const keyPath = join(dir, 'server.key')
+    const csrPath = join(dir, 'server.csr')
     const certPath = join(dir, 'server.crt')
+    const extPath = join(dir, 'openssl.cnf')
+    await writeFile(extPath, [
+      '[req]',
+      'distinguished_name = dn',
+      'prompt = no',
+      '',
+      '[dn]',
+      'CN = localhost',
+      '',
+      '[v3_ca]',
+      'basicConstraints = critical,CA:TRUE',
+      'keyUsage = critical,keyCertSign,cRLSign',
+      'subjectKeyIdentifier = hash',
+      '',
+      '[v3_leaf]',
+      'basicConstraints = critical,CA:FALSE',
+      'keyUsage = critical,digitalSignature,keyEncipherment',
+      'extendedKeyUsage = serverAuth',
+      'subjectKeyIdentifier = hash',
+      'authorityKeyIdentifier = keyid,issuer',
+      'subjectAltName = DNS:localhost,IP:127.0.0.1',
+      '',
+    ].join('\n'), 'utf8')
     execFileSync('openssl', [
       'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
-      '-keyout', keyPath, '-out', certPath, '-days', '1',
+      '-keyout', caKeyPath, '-out', caCertPath, '-days', '1',
+      '-config', extPath, '-extensions', 'v3_ca',
+      '-subj', '/CN=DSH-CVR Test CA',
+    ], { stdio: 'pipe' })
+    execFileSync('openssl', [
+      'req', '-newkey', 'rsa:2048', '-nodes',
+      '-keyout', keyPath, '-out', csrPath,
+      '-config', extPath,
       '-subj', '/CN=localhost',
-      '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1',
-      '-addext', 'basicConstraints=CA:TRUE',
-    ], { stdio: 'ignore' })
+    ], { stdio: 'pipe' })
+    execFileSync('openssl', [
+      'x509', '-req', '-in', csrPath,
+      '-CA', caCertPath, '-CAkey', caKeyPath, '-CAcreateserial',
+      '-out', certPath, '-days', '1',
+      '-extfile', extPath, '-extensions', 'v3_leaf',
+    ], { stdio: 'pipe' })
 
     const script = `
 import assert from 'node:assert/strict'
@@ -504,7 +541,7 @@ try {
     await writeFile(runnerPath, script, 'utf8')
     await new Promise((resolve, reject) => {
       const child = spawn(process.execPath, ['--experimental-strip-types', runnerPath], {
-        env: { ...process.env, NODE_EXTRA_CA_CERTS: certPath },
+        env: { ...process.env, NODE_EXTRA_CA_CERTS: caCertPath },
         stdio: ['ignore', 'pipe', 'pipe'],
       })
       let stderr = ''
