@@ -81,16 +81,16 @@ jobs:
           fi
           echo "unsigned=${UNSIGNED}" >> "$GITHUB_OUTPUT"
 
-      - name: Run pre-release gate (version parity, lockfile, cvr-proxy tests)
+      - name: Run pre-release gate (version parity, lockfile)
         env:
           RELEASE_TAG: ${{ steps.meta.outputs.tag }}
           IS_TAG: ${{ github.ref_type == 'tag' }}
         run: |
           set -euo pipefail
           if [ "$IS_TAG" = "true" ]; then
-            node apps/desktop/scripts/pre-release-gate.mjs --phase pre --tag "$RELEASE_TAG"
+            node apps/desktop/scripts/pre-release-gate.mjs --phase pre --skip-tests --tag "$RELEASE_TAG"
           else
-            node apps/desktop/scripts/pre-release-gate.mjs --phase pre
+            node apps/desktop/scripts/pre-release-gate.mjs --phase pre --skip-tests
           fi
 
   build-matrix:
@@ -257,6 +257,17 @@ jobs:
           path: apps/desktop/.desktop-build/packaging-runs/
           if-no-files-found: warn
           retention-days: 7
+
+      - name: Run cvr-proxy unit tests
+        if: steps.guard.outputs.run == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f packages/util/http-proxy/lib/index.js || {
+            echo "::error::Expected packages/util/http-proxy/lib/index.js to be built before running cvr-proxy tests." >&2
+            exit 1
+          }
+          node --experimental-strip-types --test packages/util/cvr-proxy/tests/cvr-proxy.spec.mjs
 
       - name: Run post-package gate
         if: steps.guard.outputs.run == 'true'
