@@ -6,6 +6,7 @@ import { getGlobalDispatcher } from 'undici'
 import {
   clearedProxyEnv,
   installProxyFromEnvironment,
+  installProxyPolicy,
   proxyEnvironmentForChild,
   proxyRouteFor,
 } from '../src/index.ts'
@@ -446,6 +447,37 @@ describe('the published environment', () => {
     expect(process.env.HTTP_PROXY).toBe('http://before.example')
     delete process.env.http_proxy
     delete process.env.HTTP_PROXY
+  })
+})
+
+describe('installProxyPolicy (managed)', () => {
+  it('publishes HTTP/HTTPS/ALL_PROXY (both casings), NO_PROXY, and NODE_USE_ENV_PROXY=1 and restores on dispose', async () => {
+    await withCleanProxyEnv(async () => {
+      const dispose = await installProxyPolicy({
+        httpProxy: proxyUrl,
+        httpsProxy: proxyUrl,
+        noProxy: 'localhost,127.0.0.1,::1',
+        source: 'managed',
+      }, { allowH2: false })
+      try {
+        expect(process.env.HTTP_PROXY).toBe(proxyUrl)
+        expect(process.env.HTTPS_PROXY).toBe(proxyUrl)
+        expect(process.env.ALL_PROXY).toBe(proxyUrl)
+        expect(process.env.all_proxy).toBe(proxyUrl)
+        const child = proxyEnvironmentForChild()
+        expect(child.HTTP_PROXY).toBe(proxyUrl)
+        expect(child.HTTPS_PROXY).toBe(proxyUrl)
+        expect(child.ALL_PROXY).toBe(proxyUrl)
+        expect(child.all_proxy).toBe(proxyUrl)
+        expect(child.NO_PROXY).toBe('localhost,127.0.0.1,::1')
+        expect(child.NODE_USE_ENV_PROXY).toBe('1')
+      } finally {
+        await dispose()
+      }
+      expect(process.env.HTTP_PROXY).toBeUndefined()
+      expect(process.env.ALL_PROXY).toBeUndefined()
+      expect(proxyEnvironmentForChild()).toEqual({})
+    })
   })
 })
 

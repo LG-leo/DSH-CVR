@@ -7,8 +7,10 @@
  * @module @deepseek-ai/dsh-cvr-proxy
  */
 
+import { existsSync, readFileSync, watch } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
+import { LOOPBACK_NO_PROXY, installProxyPolicy } from '@deepseek-ai/dsh-http-proxy'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type {} from '@deepseek-ai/dsh-settings'
@@ -60,6 +62,8 @@ export const Config: z<Config> = z.object({
   kernelPath: z.string().default(''),
   profilePath: z.string().default(''),
   failClosed: z.boolean().default(true),
+  fallbackToExternalProxy: z.boolean().default(false),
+  enableDns: z.boolean().default(false),
   enforceSubprocessProxy: z.boolean().default(true),
   allowedHosts: z.array(z.string()).default([]),
   blockedHosts: z.array(z.string()).default([]),
@@ -165,7 +169,11 @@ function handleApiRequest(service: CvrProxyService, dataDir: string) {
  * @param config - initial configuration loaded from profile patch or settings.
  */
 export function apply(ctx: Context, config: CvrProxyConfigPatch = {}): void {
-  const dataDir = join(process.env.DSH_HOME ?? defaultDshHome(), CVR_PROXY_SETTINGS_NAMESPACE)
+  const managedByDesktop = process.env.DSH_CVR_MANAGED_BY_DESKTOP === '1'
+  const envDataDir = process.env.DSH_CVR_DATA_DIR?.trim()
+  const dataDir = envDataDir !== undefined && envDataDir !== ''
+    ? envDataDir
+    : join(process.env.DSH_HOME ?? defaultDshHome(), CVR_PROXY_SETTINGS_NAMESPACE)
   const resourcesPath = 'resourcesPath' in process && typeof process.resourcesPath === 'string'
     ? process.resourcesPath
     : undefined
@@ -178,7 +186,62 @@ export function apply(ctx: Context, config: CvrProxyConfigPatch = {}): void {
   })
   ctx.provide('cvrProxy', service)
 
-  if (initialConfig.mode !== undefined && initialConfig.mode !== 'off') {
+  if (managedByDesktop) {
+    const gatewayUrlFile = join(dataDir, 'gateway-url')
+    let appliedUrl: string | undefined
+    let disposeManagedProxy: (() => Promise<void>) | undefined
+    let syncChain: Promise<void> = Promise.resolve()
+    const syncManagedProxy = (): void => {
+      syncChain = syncChain.then(async () => {
+        let nextUrl: string | undefined
+        if (existsSync(gatewayUrlFile)) {
+          try {
+            const raw = readFileSync(gatewayUrlFile, 'utf8').trim()
+            if (raw.startsWith('http://127.0.0.1:')) nextUrl = raw
+          } catch (_error) {
+            // Treat unreadable handoff file as disabled until next update.
+            nextUrl = undefined
+          }
+        }
+        if (nextUrl === appliedUrl) return
+        if (disposeManagedProxy !== undefined) {
+          const prev = disposeManagedProxy
+          disposeManagedProxy = undefined
+          appliedUrl = undefined
+          await prev()
+        }
+        if (nextUrl !== undefined) {
+          disposeManagedProxy = await installProxyPolicy({
+            httpProxy: nextUrl,
+            httpsProxy: nextUrl,
+            noProxy: LOOPBACK_NO_PROXY.join(','),
+            source: 'managed',
+          }, { allowH2: false })
+          appliedUrl = nextUrl
+        }
+      }).catch((error: unknown) => {
+        console.warn('dsh-cvr-proxy: failed to sync desktop gateway policy:', error instanceof Error ? error.message : String(error))
+      })
+    }
+    syncManagedProxy()
+    let watcher: ReturnType<typeof watch> | undefined
+    if (existsSync(dataDir)) {
+      watcher = watch(dataDir, (_event, filename) => {
+        if (filename === null || String(filename) === 'gateway-url') syncManagedProxy()
+      })
+    }
+    const timer = setInterval(syncManagedProxy, 2_000)
+    timer.unref?.()
+    ctx.effect(() => () => {
+      clearInterval(timer)
+      watcher?.close()
+      if (disposeManagedProxy !== undefined) {
+        const prev = disposeManagedProxy
+        disposeManagedProxy = undefined
+        void prev()
+      }
+    }, 'dsh-cvr-proxy: desktop gateway sync teardown')
+  } else if (initialConfig.mode !== undefined && initialConfig.mode !== 'off') {
     void service.applyConfig(initialConfig).catch(() => {
       // Errors are recorded on service.getStatus().kernelError without blocking Host boot.
     })

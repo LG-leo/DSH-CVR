@@ -17,6 +17,7 @@ import {
 import { CvrEgressGateway } from '../src/gateway.ts'
 import { CvrKernelManager, resolveKernelBinary, sanitizeProcessName } from '../src/kernel.ts'
 import { evaluateDestination, isLoopbackHostname, isSelfLoopTarget, matchesHostPattern } from '../src/policy-rules.ts'
+import { CvrProxyService } from '../src/service.ts'
 import { DEFAULT_CVR_PROXY_CONFIG } from '../src/types.ts'
 import { resolveChromiumProxyArgs, resolveElectronProxyConfig } from '../../http-proxy/src/policy.ts'
 
@@ -575,5 +576,61 @@ test('CvrEgressGateway.stop closes active CONNECT tunnels instead of hanging', a
     clientSocket?.destroy()
     await gateway.stop()
     await new Promise(resolve => targetServer.close(resolve))
+  }
+})
+
+test('buildIsolatedMihomoConfig keeps profile DNS when enableDns is true and locks mode: rule', () => {
+  const profileWithDns = [
+    'mode: global',
+    'dns:',
+    '  enable: true',
+    '  enhanced-mode: fake-ip',
+    '  nameserver:',
+    '    - https://dns.alidns.com/dns-query',
+    'proxies: []',
+  ].join('\n')
+  const withDns = buildIsolatedMihomoConfig({
+    mixedPort: 17890,
+    controllerPort: 19097,
+    secret: 'tok',
+    profileYaml: profileWithDns,
+    enableDns: true,
+  })
+  assert.match(withDns, /^mode: rule$/m)
+  assert.doesNotMatch(withDns, /^mode: global$/m)
+  assert.match(withDns, /enhanced-mode: fake-ip/m)
+
+  const defaultDns = buildIsolatedMihomoConfig({
+    mixedPort: 17890,
+    controllerPort: 19097,
+    secret: 'tok',
+    enableDns: true,
+  })
+  assert.match(defaultDns, /enhanced-mode: redir-host/m)
+  assert.match(defaultDns, /https:\/\/dns\.alidns\.com\/dns-query/m)
+})
+
+test('CvrProxyService falls back to external-proxy when kernel is missing and fallbackToExternalProxy is enabled', async () => {
+  const tempDir = await mkdtemp(join(tmpdir(), 'dsh-cvr-fallback-'))
+  const service = new CvrProxyService(
+    {
+      mode: 'cvr-sidecar',
+      gatewayPort: 0,
+      kernelPath: join(tempDir, 'nonexistent-mihomo'),
+      externalProxyUrl: 'http://127.0.0.1:7897',
+      failClosed: true,
+      fallbackToExternalProxy: true,
+      enforceSubprocessProxy: false,
+    },
+    { dataDir: tempDir },
+  )
+  try {
+    const status = await service.applyConfig({})
+    assert.equal(status.upstreamKind, 'external-proxy')
+    assert.equal(status.upstreamUrl, 'http://127.0.0.1:7897')
+    assert.equal(status.fallbackActive, true)
+  } finally {
+    await service.dispose()
+    await rm(tempDir, { recursive: true, force: true })
   }
 })

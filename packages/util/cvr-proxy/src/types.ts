@@ -50,6 +50,10 @@ export interface CvrProxyConfig {
   readonly profilePath: string
   /** When true, block outbound requests with 502 if the configured upstream proxy is unavailable. */
   readonly failClosed: boolean
+  /** When true, fall back to externalProxyUrl if cvr-sidecar is selected but the kernel is unavailable. */
+  readonly fallbackToExternalProxy: boolean
+  /** When true, allow profile YAML dns section (or emit safe DoH defaults) instead of locking dns.enable: false. */
+  readonly enableDns: boolean
   /** When true, install `source: 'managed'` into `dsh-http-proxy` so subprocesses and LLM clients obey the gateway. */
   readonly enforceSubprocessProxy: boolean
   /** Optional destination host allowlist (empty permits every host not listed in `blockedHosts`). */
@@ -72,6 +76,8 @@ export const DEFAULT_CVR_PROXY_CONFIG: CvrProxyConfig = {
   kernelPath: '',
   profilePath: '',
   failClosed: true,
+  fallbackToExternalProxy: false,
+  enableDns: false,
   enforceSubprocessProxy: true,
   allowedHosts: [],
   blockedHosts: [],
@@ -124,6 +130,7 @@ export interface CvrProxyStatus {
   readonly gatewayUrl: string | undefined
   readonly upstreamKind: 'none' | 'direct' | 'cvr-sidecar' | 'external-proxy'
   readonly upstreamUrl: string | undefined
+  readonly fallbackActive: boolean
   readonly kernelState: CvrKernelState
   readonly kernelPid: number | undefined
   readonly kernelVersion: string | undefined
@@ -150,6 +157,8 @@ export type CvrProxyConfigPatch = Partial<{
   kernelPath: string
   profilePath: string
   failClosed: boolean
+  fallbackToExternalProxy: boolean
+  enableDns: boolean
   enforceSubprocessProxy: boolean
   allowedHosts: string[]
   blockedHosts: string[]

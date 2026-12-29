@@ -73,23 +73,35 @@ export class CvrProxyService {
     return resolveElectronProxyConfig(this.activePolicy)
   }
 
-  private resolveUpstream(): { kind: 'none' | 'direct' | 'cvr-sidecar' | 'external-proxy'; url: string | undefined } {
+  private resolveUpstream(): { kind: 'none' | 'direct' | 'cvr-sidecar' | 'external-proxy'; url: string | undefined; fallbackActive: boolean } {
     switch (this.config.mode) {
       case 'off':
-        return { kind: 'none', url: undefined }
+        return { kind: 'none', url: undefined, fallbackActive: false }
       case 'gateway-direct':
-        return { kind: 'direct', url: undefined }
-      case 'cvr-sidecar':
-        return {
-          kind: 'cvr-sidecar',
-          url: this.kernel.currentState === 'running'
-            ? `http://127.0.0.1:${String(this.config.cvrMixedPort)}`
-            : undefined,
+        return { kind: 'direct', url: undefined, fallbackActive: false }
+      case 'cvr-sidecar': {
+        if (this.kernel.currentState === 'running') {
+          return {
+            kind: 'cvr-sidecar',
+            url: `http://127.0.0.1:${String(this.config.cvrMixedPort)}`,
+            fallbackActive: false,
+          }
         }
+        const fallbackUrl = this.config.externalProxyUrl.trim()
+        if (this.config.fallbackToExternalProxy && fallbackUrl !== '') {
+          return {
+            kind: 'external-proxy',
+            url: fallbackUrl,
+            fallbackActive: true,
+          }
+        }
+        return { kind: 'cvr-sidecar', url: undefined, fallbackActive: false }
+      }
       case 'external-proxy':
         return {
           kind: 'external-proxy',
           url: this.config.externalProxyUrl.trim() !== '' ? this.config.externalProxyUrl.trim() : undefined,
+          fallbackActive: false,
         }
     }
   }
@@ -154,6 +166,7 @@ export class CvrProxyService {
         || previous.kernelPath !== this.config.kernelPath
         || previous.processName !== this.config.processName
         || previous.profilePath !== this.config.profilePath
+        || previous.enableDns !== this.config.enableDns
 
       if (!sidecarNeeded && this.kernel.currentState !== 'stopped') {
         await this.kernel.stop()
@@ -235,6 +248,7 @@ export class CvrProxyService {
       gatewayUrl,
       upstreamKind: upstream.kind,
       upstreamUrl: upstream.url,
+      fallbackActive: upstream.fallbackActive,
       kernelState: this.kernel.currentState,
       kernelPid: this.kernel.pid,
       kernelVersion: this.kernel.kernelVersion,

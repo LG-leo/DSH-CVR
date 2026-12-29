@@ -594,7 +594,12 @@ async function main(): Promise<void> {
   const backend = new DesktopBackendController((onFailure) => {
     const host = new DesktopHostProcess(resources.node, resources.dsh, activeProject, {
       inspectPort: developmentHostInspectPort(development),
-      environment: { ...hostEnvironment, DSH_CLIENT_VERSION: desktopClientVersion() },
+      environment: {
+        ...hostEnvironment,
+        DSH_CLIENT_VERSION: desktopClientVersion(),
+        DSH_CVR_DATA_DIR: join(app.getPath('userData'), 'cvr-proxy'),
+        DSH_CVR_MANAGED_BY_DESKTOP: '1',
+      },
       primaryRuntime,
       packageManager: resources,
       frameReceiverPath: resources.frameReceiverPath,
@@ -1068,7 +1073,7 @@ async function main(): Promise<void> {
     ipcMain,
     targetSession: session.defaultSession,
     dataDir: app.getPath('userData'),
-    ...(app.isPackaged ? { resourcesPath: process.resourcesPath } : {}),
+    ...(app.isPackaged ? { resourcesPath: process.resourcesPath } : { devRepoRoot: join(app.getAppPath(), '..', '..') }),
     assertSender: assertProductSender,
   })
   const fromProductDocument = (event: IpcMainEvent): boolean => {

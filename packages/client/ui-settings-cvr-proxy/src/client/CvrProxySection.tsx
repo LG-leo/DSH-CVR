@@ -32,6 +32,8 @@ interface DraftState {
   processName: string
   requestTagHeader: string
   failClosed: boolean
+  fallbackToExternalProxy: boolean
+  enableDns: boolean
   enforceSubprocessProxy: boolean
   allowedHosts: string
   blockedHosts: string
@@ -50,6 +52,8 @@ function toDraft(status: CvrProxyStatus): DraftState {
     processName: c.processName,
     requestTagHeader: c.requestTagHeader,
     failClosed: c.failClosed,
+    fallbackToExternalProxy: c.fallbackToExternalProxy,
+    enableDns: c.enableDns,
     enforceSubprocessProxy: c.enforceSubprocessProxy,
     allowedHosts: c.allowedHosts.join('\n'),
     blockedHosts: c.blockedHosts.join('\n'),
@@ -123,6 +127,8 @@ export function CvrProxySection({ t }: CvrProxySectionProps): ReactNode {
         processName: draft.processName.trim(),
         requestTagHeader: draft.requestTagHeader.trim(),
         failClosed: draft.failClosed,
+        fallbackToExternalProxy: draft.fallbackToExternalProxy,
+        enableDns: draft.enableDns,
         enforceSubprocessProxy: draft.enforceSubprocessProxy,
         allowedHosts: parseLines(draft.allowedHosts),
         blockedHosts: parseLines(draft.blockedHosts),
@@ -200,7 +206,10 @@ export function CvrProxySection({ t }: CvrProxySectionProps): ReactNode {
   }
 
   const upstreamStepLabel = (current: CvrProxyStatus | undefined): string => {
-    if (current?.config.mode === 'cvr-sidecar') return `${t('chainStepSidecar')} (${current.kernel.processName})`
+    if (current?.config.mode === 'cvr-sidecar') {
+      if (current.fallbackActive) return `${t('chainStepExternal')} (${t('fallbackActiveBadge')})`
+      return `${t('chainStepSidecar')} (${current.kernel.processName})`
+    }
     if (current?.config.mode === 'external-proxy') return t('chainStepExternal')
     return t('chainStepDirect')
   }
@@ -271,7 +280,7 @@ export function CvrProxySection({ t }: CvrProxySectionProps): ReactNode {
               </select>
             </div>
 
-            {draft.mode === 'external-proxy' && (
+            {(draft.mode === 'external-proxy' || (draft.mode === 'cvr-sidecar' && draft.fallbackToExternalProxy)) && (
               <div className={css.field}>
                 <label className={css.label} htmlFor="cvr-external-url">{t('externalProxyUrl')}</label>
                 <input
@@ -343,6 +352,34 @@ export function CvrProxySection({ t }: CvrProxySectionProps): ReactNode {
                 className={css.checkbox}
                 checked={draft.enforceSubprocessProxy}
                 onChange={(e) => { setDraft({ ...draft, enforceSubprocessProxy: e.target.checked }) }}
+              />
+            </div>
+
+            <div className={css.toggleRow}>
+              <div className={css.toggleText}>
+                <label className={css.label} htmlFor="cvr-fallback-external">{t('fallbackToExternalProxy')}</label>
+                <p className={css.hint}>{t('fallbackToExternalProxyHint')}</p>
+              </div>
+              <input
+                id="cvr-fallback-external"
+                type="checkbox"
+                className={css.checkbox}
+                checked={draft.fallbackToExternalProxy}
+                onChange={(e) => { setDraft({ ...draft, fallbackToExternalProxy: e.target.checked }) }}
+              />
+            </div>
+
+            <div className={css.toggleRow}>
+              <div className={css.toggleText}>
+                <label className={css.label} htmlFor="cvr-enable-dns">{t('enableDns')}</label>
+                <p className={css.hint}>{t('enableDnsHint')}</p>
+              </div>
+              <input
+                id="cvr-enable-dns"
+                type="checkbox"
+                className={css.checkbox}
+                checked={draft.enableDns}
+                onChange={(e) => { setDraft({ ...draft, enableDns: e.target.checked }) }}
               />
             </div>
 

@@ -8,6 +8,7 @@
  * gateway and terminates any hidden sidecar child process so nothing is left orphaned.
  */
 
+import { mkdir, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { IpcMain, IpcMainInvokeEvent, Session } from 'electron'
 import {
@@ -48,6 +49,7 @@ export function installDesktopCvrProxyBridge(options: {
   readonly targetSession: Session
   readonly dataDir: string
   readonly resourcesPath?: string
+  readonly devRepoRoot?: string
   readonly assertSender: (event: IpcMainInvokeEvent) => void
 }): DesktopCvrProxyHandle {
   const cvrDataDir = join(options.dataDir, 'cvr-proxy')
@@ -55,17 +57,35 @@ export function installDesktopCvrProxyBridge(options: {
   const service = new CvrProxyService(persisted, {
     dataDir: cvrDataDir,
     ...(options.resourcesPath === undefined ? {} : { resourcesPath: options.resourcesPath }),
+    ...(options.devRepoRoot === undefined ? {} : { devRepoRoot: options.devRepoRoot }),
   })
+  const gatewayUrlFile = join(cvrDataDir, 'gateway-url')
+  const publishGatewayUrl = async (): Promise<void> => {
+    const current = service.getStatus()
+    const activeUrl = current.config.mode !== 'off' && current.config.enforceSubprocessProxy
+      ? current.gatewayUrl
+      : undefined
+    if (activeUrl !== undefined) {
+      await mkdir(cvrDataDir, { recursive: true })
+      await writeFile(gatewayUrlFile, `${activeUrl}\n`, { encoding: 'utf8', mode: 0o600 })
+      return
+    }
+    await unlink(gatewayUrlFile).catch((error: NodeJS.ErrnoException) => {
+      // File is already absent when proxy routing is off.
+      if (error.code !== 'ENOENT') throw error
+    })
+  }
 
   const syncAndReturn = async (status: CvrProxyStatus): Promise<CvrProxyStatus> => {
     await applyElectronProxy(options.targetSession, service)
+    await publishGatewayUrl()
     return status
   }
 
   let startupPromise: Promise<void> | undefined
   if (persisted.mode !== undefined && persisted.mode !== 'off') {
     startupPromise = service.applyConfig(persisted)
-      .then(async () => { await applyElectronProxy(options.targetSession, service) })
+      .then(async () => { await applyElectronProxy(options.targetSession, service); await publishGatewayUrl() })
       .catch((error: unknown) => {
         console.warn('dsh desktop: failed to restore cvr-proxy routing:', error instanceof Error ? error.message : String(error))
       })

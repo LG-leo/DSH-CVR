@@ -273,6 +273,7 @@ export class CvrKernelManager {
         mixedPort: config.cvrMixedPort,
         controllerPort: config.cvrControllerPort,
         secret,
+        enableDns: config.enableDns,
         ...(profileYaml !== undefined ? { profileYaml } : {}),
       })
       await writeFile(configPath, yamlText, { encoding: 'utf8', mode: 0o600 })

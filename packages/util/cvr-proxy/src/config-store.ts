@@ -55,6 +55,8 @@ export function mergeCvrProxyConfig(base: CvrProxyConfig, patch: CvrProxyConfigP
     kernelPath: typeof patch.kernelPath === 'string' ? patch.kernelPath.trim() : base.kernelPath,
     profilePath: typeof patch.profilePath === 'string' ? patch.profilePath.trim() : base.profilePath,
     failClosed: typeof patch.failClosed === 'boolean' ? patch.failClosed : base.failClosed,
+    fallbackToExternalProxy: typeof patch.fallbackToExternalProxy === 'boolean' ? patch.fallbackToExternalProxy : base.fallbackToExternalProxy,
+    enableDns: typeof patch.enableDns === 'boolean' ? patch.enableDns : base.enableDns,
     enforceSubprocessProxy: typeof patch.enforceSubprocessProxy === 'boolean' ? patch.enforceSubprocessProxy : base.enforceSubprocessProxy,
     allowedHosts: cleanStringList(patch.allowedHosts, base.allowedHosts),
     blockedHosts: cleanStringList(patch.blockedHosts, base.blockedHosts),
@@ -111,6 +113,8 @@ export function readPersistedCvrProxyConfig(dataDir: string): CvrProxyConfigPatc
   if (typeof source.kernelPath === 'string') patch.kernelPath = source.kernelPath.trim()
   if (typeof source.profilePath === 'string') patch.profilePath = source.profilePath.trim()
   if (typeof source.failClosed === 'boolean') patch.failClosed = source.failClosed
+  if (typeof source.fallbackToExternalProxy === 'boolean') patch.fallbackToExternalProxy = source.fallbackToExternalProxy
+  if (typeof source.enableDns === 'boolean') patch.enableDns = source.enableDns
   if (typeof source.enforceSubprocessProxy === 'boolean') patch.enforceSubprocessProxy = source.enforceSubprocessProxy
   if (Array.isArray(source.allowedHosts)) {
     patch.allowedHosts = source.allowedHosts.map(item => String(item).trim()).filter(item => item !== '')
