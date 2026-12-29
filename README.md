@@ -102,9 +102,6 @@ pnpm run build:check
 
 `pnpm run start:web`
 
-[ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL] @deepseek-ai/website@0.0.1 dev: `vitepress dev . --host 127.0.0.1 --port 5173`
-Exit status 1
-
 `pnpm --filter @deepseek-ai/website build`
 
 ---
