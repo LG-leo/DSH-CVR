@@ -13,6 +13,14 @@ Mitigation:
 - Improve water circulation
 Status: Pending geomantic validation，总之，这个repo风水不好
 
+## 该repo正在进行对比其他第三方社区版本源码和文件树，进行减少对官方包的基础依赖。
+
+1. DSH-CVR.txt — 254,790 行（28.65 MB；其中 157,034 行是 node_modules、969 行是 .git，其余 96,787 行）
+2. DSH-tauri-example-.txt — 38,258 行（2.99 MB；其中 .git 693 行）
+3. DSHU--example-.txt — 32,110 行（1.80 MB；其中 .git 45 行）
+4. deepseek-harness-desktop.txt — 6,492 行（0.32 MB；其中 .git 44 行）
+5. deepseek-harness-studio.txt — 9,763 行（0.56 MB；其中 .git 44 行）
+
 ## 来源：
 
 - GNU General Public License v3.0:`clash verge rev/clash verge rev` <see license.md>
