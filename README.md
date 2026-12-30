@@ -8,6 +8,8 @@
 4. deepseek-harness-desktop.txt — 6,492 行（0.32 MB；其中 .git 44 行）
 5. deepseek-harness-studio.txt — 9,763 行（0.56 MB；其中 .git 44 行）
 
+- 改完之后（根据studio进行修改）：9.4MB
+
 ## 来源：
 
 - GNU General Public License v3.0:`clash verge rev/clash verge rev` <see license.md>
