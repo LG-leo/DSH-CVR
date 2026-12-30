@@ -47,3 +47,6 @@ worktrees/
 .typert-*/
 /docs/
 /DEVELOPER-HANDOFF/
+clash-verge-内核-*/
+.local/
+directory-tree.txt
