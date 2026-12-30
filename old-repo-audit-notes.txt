@@ -1,0 +1,84 @@
+旧仓库状况记录（历史档案：02c05c12 / c645fc58^，0.4.0-alpha.1 阶段）
+说明：本文件仅记录旧仓库（切换至 0.1.1-rc.2 之前）的历史状况、已发现问题与排查结论；不代表当前仓库的实际文件内容。当前仓库实时判断见 src/repo-audit-notes.txt。
+更新时间：2026-12-30
+
+========================================
+一、旧仓库身份与 Git 节点（来自本地 git 输出证实）
+========================================
+- 代表提交：
+  - c645fc58^（切换前父提交）：根 package.json 版本为 0.4.0-alpha.1，已包含 packages/util/cvr-proxy 与 packages/util/official-bundles。
+  - 02c05c12（分支 backup/before-studio）："work暂时中止一段落"（旧 README 对应提交）。
+  - 4043c053："feat(cvr-proxy): add built-in CVR proxy runtime, settings UI, and desktop bridge"。
+  - d7b2e3a0："[network]修复代理内核缺失和无法failback问题和一部分打包程序问题"（修改了 apps/desktop/src/cvr-proxy-bridge.ts、main.ts、ui-settings-cvr-proxy、packages/util/cvr-proxy、http-proxy）。
+  - 41bbcfa5："[action]修改打包程序"（修改了 .github/workflows/release-desktop.yml 与 packages/computer-use 的 Windows native lock/csproj）。
+  - 0173f476："fix(ci): enforce LF for bin scripts and use CA+leaf cert chain in cvr-proxy TLS test"。
+  - eb68ad2a："111"（改过 packages/util/official-bundles/package.json）。
+  - 5dcc3342 / 3ac5c3c9：补充仓库问题/“风水”说明至 README.md。
+- 旧仓库定位与方向：
+  - 基于 DeepSeek Harness (MIT)、Clash Verge Rev (GPLv3)、kanghelyu/dsh-deepseek-flow (MIT) 组合。
+  - 计划对比社区仓库（DSH-tauri-example-、DSHU--example-、deepseek-harness-desktop、deepseek-harness-studio）减少对官方包基础依赖；Windows 后续计划转向 Tauri / 重构版。
+  - 12 月 28 日曾声明因 Actions 多轮出错不再随官方更新。
+- 对比目录树规模记录（来自旧 README）：
+  - DSH-CVR.txt: 254,790 行（28.65 MB；node_modules 157,034 行、.git 969 行、其余 96,787 行）
+  - DSH-tauri-example-.txt: 38,258 行（2.99 MB；.git 693 行）
+  - DSHU--example-.txt: 32,110 行（1.80 MB；.git 45 行）
+  - deepseek-harness-desktop.txt: 6,492 行（0.32 MB；.git 44 行）
+  - deepseek-harness-studio.txt: 9,763 行（0.56 MB；.git 44 行）
+
+========================================
+二、旧仓库 9 次历史构建失败与对照（来自用户提供的排查记录）
+========================================
+时间        阶段              实际错误 / 结果
+12/27 07:06 build             pnpm 二进制被 Node 当作 JS 模块解析，触发 SyntaxError
+12/27 07:12 prepare:packages  @deepseek-ai/dsh 依赖 deepseek-flow，但 package closure 找不到对应 unpacked package
+12/27 07:39 prepare:dsh       Runtime smoke test 引用了不存在的 tests/fixtures/runtime-payload-smoke.mjs（Electron MODULE_NOT_FOUND）
+12/27 08:08 macOS packaging   成功
+12/28 02:35 build             cvr-proxy 的 TypeScript project reference / rootDir 边界泄漏（误纳入 app-boot、native-command、vendor/loader）
+12/28 02:38 build             同类 TS6059、TS6307 及其他类型错误
+12/28 03:56 macOS packaging   成功
+12/29 01:27 build             Host/Desktop bundle 与 client compiler 已通过，但随后进程被 SIGKILL（原因未定性，待查系统日志/内存压力）
+
+========================================
+三、旧仓库按维度归类的已记录问题（来自旧 README 与分析记录）
+========================================
+1. 仓库结构与依赖管理（Repository defects）
+   - 曾出现 pnpm-workspace.yaml、pnpm-lock.yaml 缺失，需要恢复。
+   - 路径硬编码（如特定目录/配置/fixture），缺少即报错。
+   - 约 211 个 workspace packages，耦合重。
+   - 非 unsigned 的 macOS Release 打包要求 apps/desktop/.env.macos，但仓库缺 .env.macos.example（unsigned 路径使用 localUnsignedPackageEnvironment()，不依赖该文件）。
+   - OpenAI 官方底层回调端口硬编码记录：127.0.0.1:1455/auth/callback。
+   - 历史 git 提交 c0f0cae8 包含 clash-verge-内核- MAC OS/ 二进制。
+
+2. 架构与编译边界（Architecture defects）
+   - cvr-proxy 涉及 744 个 TypeScript aliases（部分需重指向 .d.ts），且 rootDir 与 project reference 边界泄漏导致 TS6059 / TS6307。
+   - Host / Client 双编译体系（solution tsconfig + project references），Runtime / Native / Desktop packaging 耦合重。
+   - scripts/client-build-environment.ts 强制检查 CLIENT_BUILD_RECORD_PATH 与 apps/web/dist/**/* 一致性（测试走源码/内存模块，打包消费构建产物，容易“测试全过但打包失败”）。
+   - 7+ 个互保复活的 Hook 与多层 system prompt / mode 存储，维护困难。
+
+3. 跨平台构建与 CI（Build defects）
+   - 根 package.json 声明 Node "^24.22.3 || >=26.13.1"（本地 24.24.0 / pnpm 11.28.5），但旧 release-desktop.yml 实际使用 Node 22（明确配置冲突）。
+   - CI 存在两套 pnpm store：setup-node cache: pnpm 与 prepare-dsh.ts 使用的 BUILD_PATHS.pnpmStore（后者在 runtime:reset 时有意不清理、开启 verify-store-integrity、import 方式为 copy）。
+   - 环境变量传递链排查已排除断裂：DSH_DESKTOP_PACKAGE_CACHE_DIR 在 localUnsignedPackageEnvironment() -> loadDesktopPackageEnvironment() -> targetEnv -> downloadEnv -> runPnpm -> prepare-dsh.ts 过程中会被保留；但 target 输出仍固定在 .desktop-build/targets/<target>（未完全迁出仓库）。
+   - --with-kernel 的下载链（fetch-target-kernel.mjs）未在旧排查输出中找到明确调用点，怀疑存在本地残留内核与 CI 差异。
+   - Windows：slim 与 with-kernel 两种模式均在 app-cast 阶段失败；MSVC 14.52.37025 + /std:c++17 + 依赖链间接触发 <experimental/coroutine>，报 STL1011；即使确认兼容宏 _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS 已传入 cl.exe 仍失败（工具链与源码硬冲突）。app-cast 同时耦合 Windows API、C++/WinRT、LibreOffice Kit SDK、MSVC。
+   - Windows 会并行运行 pack() 与 prepareRuntime()（潜在并发目录冲突待确认，未定性）。
+   - macOS：增加 proxy 修复后构建变炸（具体原因当时未完全定性）。
+   - Linux：旧阶段唯一未炸的构建路径。
+   - 本地发现过 nvm warning（环境污染风险，未证实是故障原因）。
+   - apps/desktop/scripts/package-target.ts（注意不是根目录 scripts/package-target.ts）整体链路：build/build:official -> build:native -> pack(pack-local-packages/release:pack) -> prepareRuntime -> prepare:packages -> prepare:dsh -> electron-builder -> smoke test。
+
+4. 依赖与安全（Dependency & security）
+   - 官方自带依赖 System.Text.Json 11.0.0 触发 NU1903 高危漏洞告警（Windows，涉及 2 个 GitHub Security Advisories）；当时评估不可盲目升级以免引入兼容性问题。
+   - 不同 OS/CPU native package 安装存在 Unsupported platform warnings。
+
+5. 旧仓库 CVR 代理功能层问题（来自旧 README）
+   - 配置、内核生命周期、规则状态、请求路由和状态展示未形成一致闭环。
+   - API Key 疑似未走代理；搭载内核版本仍报“没找到内核”；规则疑似未启用。
+   - 外部 MetaCubeX / Mihomo 内核未实际搭载（尽管安装流程已拆分双版本）。
+   - 强制子进程与工具继承代理（dsh-http-proxy 注入 HTTP_PROXY/HTTPS_PROXY/ALL_PROXY/NO_PROXY/NODE_USE_ENV_PROXY=1）缺少测试与验证。
+   - 网关流量统计几乎无作用。
+   - 修复后网络接口 pre-release 检查崩溃报错。
+
+6. 历史总结（社区维护负担）
+   - 旧仓库在 Web 基础功能和部分 Desktop 打包流程上验证通过（12/27、12/28 曾成功打出 macOS 包）。
+   - 但跨层隐式约束、硬连接、路径契约、多套 Node/pnpm/store 体系和跨平台构建失败导致二次开发与维护成本极高，因此后来被放弃/切换为当前 0.1.1-rc.2 方向。
