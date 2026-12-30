@@ -41,7 +41,7 @@ jobs:
           persist-credentials: false
           ref: ${{ inputs.release_tag }}
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           dest: ${{ runner.temp }}\setup-pnpm
 
