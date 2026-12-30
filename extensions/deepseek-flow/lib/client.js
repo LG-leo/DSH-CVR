@@ -1,0 +1,4940 @@
+/* deepseek-flow client-rev:5ee98ce1dc2a */
+window.__ModuleLoader__.load({ id: "deepseek-flow", factory: (require) => {
+var module = { exports: {} }; var exports = module.exports;
+var __create = Object.create;
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __getProtoOf = Object.getPrototypeOf;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, { get: all[name], enumerable: true });
+};
+var __copyProps = (to, from, except, desc) => {
+  if (from && typeof from === "object" || typeof from === "function") {
+    for (let key of __getOwnPropNames(from))
+      if (!__hasOwnProp.call(to, key) && key !== except)
+        __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+  }
+  return to;
+};
+var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
+  // If the importer is in node compatibility mode or this is not an ESM
+  // file that has been converted to a CommonJS file using a Babel-
+  // compatible transform (i.e. "__esModule" has not been set), then set
+  // "default" to the CommonJS "module.exports" for node compatibility.
+  isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
+  mod
+));
+var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+
+// src/client/entry.js
+var entry_exports = {};
+__export(entry_exports, {
+  apply: () => apply,
+  inject: () => inject
+});
+module.exports = __toCommonJS(entry_exports);
+var import_react2 = __toESM(require("react"), 1);
+
+// lib/condition-gates.js
+var CONDITION_GATE_TYPES = Object.freeze([
+  "ifElse",
+  "and",
+  "or",
+  "not",
+  "nand",
+  "nor",
+  "xor",
+  "xnor"
+]);
+var AUTO_FAN_OUT_GATES = /* @__PURE__ */ new Set(["and", "or", "nand", "nor", "xor", "xnor"]);
+var GATE_ALIASES = /* @__PURE__ */ new Map([
+  ["ifelse", "ifElse"],
+  ["if/else", "ifElse"],
+  ["if-else", "ifElse"],
+  ["branch", "ifElse"],
+  ["boolean", "ifElse"],
+  ["yesno", "ifElse"],
+  ["truefalse", "ifElse"],
+  ["\u662F\u5426", "ifElse"],
+  ["\u5224\u65AD", "ifElse"],
+  ["and", "and"],
+  ["all", "and"],
+  ["\u4E0E", "and"],
+  ["\u4E0E\u95E8", "and"],
+  ["or", "or"],
+  ["any", "or"],
+  ["\u6216", "or"],
+  ["\u6216\u95E8", "or"],
+  ["not", "not"],
+  ["negate", "not"],
+  ["\u975E", "not"],
+  ["\u975E\u95E8", "not"],
+  ["nand", "nand"],
+  ["notand", "nand"],
+  ["andnot", "nand"],
+  ["\u4E0E\u975E", "nand"],
+  ["\u4E0E\u975E\u95E8", "nand"],
+  ["nor", "nor"],
+  ["notor", "nor"],
+  ["ornot", "nor"],
+  ["\u6216\u975E", "nor"],
+  ["\u6216\u975E\u95E8", "nor"],
+  ["xor", "xor"],
+  ["exclusiveor", "xor"],
+  ["\u5F02\u6216", "xor"],
+  ["\u5F02\u6216\u95E8", "xor"],
+  ["xnor", "xnor"],
+  ["equivalence", "xnor"],
+  ["exclusiveornot", "xnor"],
+  ["\u540C\u6216", "xnor"],
+  ["\u540C\u6216\u95E8", "xnor"],
+  ["\u5F02\u6216\u975E", "xnor"],
+  ["\u5F02\u6216\u975E\u95E8", "xnor"]
+]);
+var BRANCH_ALIASES = /* @__PURE__ */ new Map([
+  ["true", "true"],
+  ["yes", "true"],
+  ["\u662F", "true"],
+  ["false", "false"],
+  ["no", "false"],
+  ["\u5426", "false"],
+  ["and", "and"],
+  ["\u4E0E", "and"],
+  ["\u4E0E\u95E8", "and"],
+  ["or", "or"],
+  ["\u6216", "or"],
+  ["\u6216\u95E8", "or"],
+  ["not", "not"],
+  ["\u975E", "not"],
+  ["\u975E\u95E8", "not"],
+  ["nand", "nand"],
+  ["\u4E0E\u975E", "nand"],
+  ["\u4E0E\u975E\u95E8", "nand"],
+  ["nor", "nor"],
+  ["\u6216\u975E", "nor"],
+  ["\u6216\u975E\u95E8", "nor"],
+  ["xor", "xor"],
+  ["\u5F02\u6216", "xor"],
+  ["\u5F02\u6216\u95E8", "xor"],
+  ["xnor", "xnor"],
+  ["\u540C\u6216", "xnor"],
+  ["\u540C\u6216\u95E8", "xnor"],
+  ["\u5F02\u6216\u975E", "xnor"],
+  ["\u5F02\u6216\u975E\u95E8", "xnor"]
+]);
+function compact(value) {
+  return String(value ?? "").trim().replace(/[\s_-]+/g, "").toLowerCase();
+}
+function normalizeGateType(value, fallback = "ifElse") {
+  if (CONDITION_GATE_TYPES.includes(value)) return value;
+  return GATE_ALIASES.get(compact(value)) ?? fallback;
+}
+function gateBranchForEdge(edge) {
+  const raw = edge?.sourceHandle ?? edge?.branch ?? edge?.logic;
+  if (raw === true) return "true";
+  if (raw === false) return "false";
+  return BRANCH_ALIASES.get(compact(raw));
+}
+function conditionGateType(node, outgoingEdges = []) {
+  const explicit = node?.data?.gateType ?? node?.gateType;
+  if (explicit !== void 0 && explicit !== null && String(explicit).trim()) {
+    return normalizeGateType(explicit);
+  }
+  const branches = new Set(outgoingEdges.map(gateBranchForEdge).filter(Boolean));
+  if (branches.size === 1) {
+    const [branch] = branches;
+    if (branch === "not" || AUTO_FAN_OUT_GATES.has(branch)) return branch;
+  }
+  return "ifElse";
+}
+function branchesForGate(gateType) {
+  const gate = normalizeGateType(gateType);
+  return gate === "ifElse" ? ["true", "false"] : [gate];
+}
+function availableGateBranches(gateType, outgoingEdges = [], excludeEdgeId = null) {
+  const gate = normalizeGateType(gateType);
+  const relevant = outgoingEdges.filter((edge) => edge?.id !== excludeEdgeId);
+  if (AUTO_FAN_OUT_GATES.has(gate)) return [gate];
+  if (gate === "not") return relevant.length === 0 ? ["not"] : [];
+  const used = new Set(relevant.map(gateBranchForEdge).filter(Boolean));
+  return ["true", "false"].filter((branch) => !used.has(branch));
+}
+function validateGateBranch(gateType, outgoingEdges, branch, excludeEdgeId = null) {
+  const gate = normalizeGateType(gateType);
+  const normalizedBranch = gateBranchForEdge({ sourceHandle: branch });
+  if (!branchesForGate(gate).includes(normalizedBranch)) {
+    return { valid: false, code: "logicMismatch", gateType: gate, branch: normalizedBranch };
+  }
+  const available = availableGateBranches(gate, outgoingEdges, excludeEdgeId);
+  if (!available.includes(normalizedBranch)) {
+    return {
+      valid: false,
+      code: gate === "ifElse" ? "branchUsed" : "gateLimit",
+      gateType: gate,
+      branch: normalizedBranch
+    };
+  }
+  return { valid: true, code: "ok", gateType: gate, branch: normalizedBranch };
+}
+
+// lib/step-prompts.js
+function stepPrompt(label, kind) {
+  if (kind === "input") return "Routing gate: collect inputs for the selected route. Benchmark gate: identify missing required values before proceeding.";
+  if (kind === "output") return "Routing gate: deliver the result in the requested format. Benchmark gate: include verification evidence and disclose unmet checks.";
+  if (kind === "condition") return "Routing gate: use flow_evaluate with upstream values. Benchmark gate: follow only the computed branches. Never guess missing operands.";
+  if (kind === "merge") return "Routing gate: combine results from reached branches. Benchmark gate: resolve conflicts and report any required input that is missing.";
+  return `Routing gate: complete "${label}" using the supplied input and hand off the result. Benchmark gate: verify the result against the workflow's acceptance criteria.`;
+}
+
+// lib/graph-analysis.js
+function isFeedbackEdge(edge) {
+  return Boolean(edge && Object.hasOwn(edge, "feedback"));
+}
+function normalEdges(edges = []) {
+  return edges.filter((edge) => !isFeedbackEdge(edge));
+}
+function compareById(left, right) {
+  return String(left).localeCompare(String(right));
+}
+function stableTopologicalOrder(nodes = [], edges = [], compare = compareById) {
+  const ids = new Set(nodes.map((node) => node?.id).filter(Boolean));
+  const executableEdges = normalEdges(edges).filter((edge) => ids.has(edge?.source) && ids.has(edge?.target));
+  const incoming = new Map([...ids].map((id) => [id, 0]));
+  const outgoing = new Map([...ids].map((id) => [id, []]));
+  for (const edge of executableEdges) {
+    incoming.set(edge.target, (incoming.get(edge.target) ?? 0) + 1);
+    outgoing.get(edge.source)?.push(edge.target);
+  }
+  const queue = [...ids].filter((id) => incoming.get(id) === 0);
+  const order = [];
+  const depth = new Map(queue.map((id) => [id, 0]));
+  while (queue.length > 0) {
+    queue.sort(compare);
+    const id = queue.shift();
+    order.push(id);
+    for (const target of outgoing.get(id) ?? []) {
+      depth.set(target, Math.max(depth.get(target) ?? 0, (depth.get(id) ?? 0) + 1));
+      const nextIncoming = (incoming.get(target) ?? 0) - 1;
+      incoming.set(target, nextIncoming);
+      if (nextIncoming === 0) queue.push(target);
+    }
+  }
+  const visited = new Set(order);
+  const remaining = [...ids].filter((id) => !visited.has(id));
+  const levels = Array.from({ length: Math.max(0, ...depth.values()) + 1 }, () => []);
+  for (const id of order) levels[depth.get(id)].push(id);
+  return {
+    order,
+    remaining,
+    complete: order.length === ids.size,
+    depth,
+    levels,
+    incoming,
+    outgoing,
+    edges: executableEdges
+  };
+}
+function placeFlowNodes(nodes, edges, { preserve = true, x = 40, y = 80 } = {}) {
+  const positioned = (node) => preserve && Number.isFinite(node.position?.x) && Number.isFinite(node.position?.y);
+  if (nodes.every(positioned)) return nodes;
+  const { depth, levels } = stableTopologicalOrder(nodes, edges);
+  const occupied = nodes.filter(positioned).map((node) => node.position);
+  const rows = /* @__PURE__ */ new Map();
+  return nodes.map((node, index) => {
+    if (positioned(node)) return node;
+    const column = depth.get(node.id) ?? levels.length + index;
+    const left = x + column * 245;
+    let row = rows.get(column) ?? 0;
+    while (occupied.some((p) => Math.abs(p.x - left) < 220 && Math.abs(p.y - (y + row * 160)) < 130)) row++;
+    rows.set(column, row + 1);
+    return { ...node, position: { x: left, y: y + row * 160 } };
+  });
+}
+
+// lib/logic-semantics.js
+var LOGIC_PREDICATES = Object.freeze(["truthy", "falsy", "nonEmpty"]);
+var GATE_RULES = Object.freeze({
+  ifElse: { minInputs: 1, maxInputs: 1, formula: "A", outputMode: "selected-branch" },
+  and: { minInputs: 2, maxInputs: Number.POSITIVE_INFINITY, formula: "A \u2227 B \u2227 \u2026", outputMode: "boolean-fan-out" },
+  or: { minInputs: 2, maxInputs: Number.POSITIVE_INFINITY, formula: "A \u2228 B \u2228 \u2026", outputMode: "boolean-fan-out" },
+  not: { minInputs: 1, maxInputs: 1, formula: "\xACA", outputMode: "boolean-fan-out" },
+  nand: { minInputs: 2, maxInputs: Number.POSITIVE_INFINITY, formula: "\xAC(A \u2227 B \u2227 \u2026)", outputMode: "boolean-fan-out" },
+  nor: { minInputs: 2, maxInputs: Number.POSITIVE_INFINITY, formula: "\xAC(A \u2228 B \u2228 \u2026)", outputMode: "boolean-fan-out" },
+  xor: { minInputs: 2, maxInputs: Number.POSITIVE_INFINITY, formula: "A \u2295 B \u2295 \u2026 (odd parity)", outputMode: "boolean-fan-out" },
+  xnor: { minInputs: 2, maxInputs: Number.POSITIVE_INFINITY, formula: "\xAC(A \u2295 B \u2295 \u2026) (even parity)", outputMode: "boolean-fan-out" }
+});
+function gateRule(gateType) {
+  return GATE_RULES[normalizeGateType(gateType)];
+}
+
+// lib/topology-model.js
+var TOPOLOGY_DATA_KEYS = Object.freeze([
+  "label",
+  "gateType",
+  "predicate",
+  "inputPredicates",
+  "order"
+]);
+function definedEntries(value) {
+  return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== void 0));
+}
+function topologyNode(node) {
+  return {
+    id: String(node?.id ?? ""),
+    kind: String(node?.kind ?? node?.data?.kind ?? "agent"),
+    data: definedEntries(Object.fromEntries(
+      TOPOLOGY_DATA_KEYS.map((key) => [key, node?.data?.[key]])
+    ))
+  };
+}
+function topologyEdge(edge) {
+  return definedEntries({
+    id: String(edge?.id ?? ""),
+    source: String(edge?.source ?? ""),
+    target: String(edge?.target ?? ""),
+    sourceHandle: edge?.sourceHandle ?? edge?.branch,
+    targetHandle: edge?.targetHandle,
+    label: edge?.autoLogicLabel ? void 0 : edge?.label,
+    feedback: edge?.feedback === void 0 ? void 0 : {
+      maxIterations: edge.feedback?.maxIterations,
+      exitCondition: edge.feedback?.exitCondition
+    }
+  });
+}
+function topologyProjection(flow) {
+  return {
+    id: String(flow?.id ?? ""),
+    nodes: (flow?.nodes ?? []).map(topologyNode),
+    edges: (flow?.edges ?? []).map(topologyEdge),
+    inputs: (flow?.inputs ?? []).map(String),
+    outputs: (flow?.outputs ?? []).map(String)
+  };
+}
+function topologySignature(flow) {
+  return JSON.stringify(topologyProjection(flow));
+}
+function topologySyncDecision(baseFlow, draftFlow, remoteFlow) {
+  const base = topologySignature(baseFlow);
+  const draft = topologySignature(draftFlow);
+  const remote = topologySignature(remoteFlow);
+  if (remote === base) return "documents-only";
+  if (remote === draft) return "already-persisted";
+  if (draft === base) return "remote-advanced-clean";
+  return "conflict";
+}
+function indexed(items) {
+  return new Map(items.map((item) => [item.id, item]));
+}
+function changedIds(beforeItems, afterItems) {
+  const before = indexed(beforeItems);
+  const after = indexed(afterItems);
+  const added = afterItems.filter((item) => !before.has(item.id)).map((item) => item.id);
+  const removed = beforeItems.filter((item) => !after.has(item.id)).map((item) => item.id);
+  const changed = afterItems.filter((item) => before.has(item.id) && JSON.stringify(before.get(item.id)) !== JSON.stringify(item)).map((item) => item.id);
+  return { added, removed, changed };
+}
+function topologyDiff(beforeFlow, afterFlow) {
+  const before = topologyProjection(beforeFlow);
+  const after = topologyProjection(afterFlow);
+  const nodes = changedIds(before.nodes, after.nodes);
+  const edges = changedIds(before.edges, after.edges);
+  const nodeOrderChanged = JSON.stringify(before.nodes.map((node) => node.id)) !== JSON.stringify(after.nodes.map((node) => node.id));
+  const edgeOrderChanged = JSON.stringify(before.edges.map((edge) => edge.id)) !== JSON.stringify(after.edges.map((edge) => edge.id));
+  const ioChanged = JSON.stringify([before.inputs, before.outputs]) !== JSON.stringify([after.inputs, after.outputs]);
+  const count = nodes.added.length + nodes.removed.length + nodes.changed.length + edges.added.length + edges.removed.length + edges.changed.length + Number(nodeOrderChanged) + Number(edgeOrderChanged) + Number(ioChanged);
+  return {
+    changed: count > 0,
+    count,
+    nodes,
+    edges,
+    nodeOrderChanged,
+    edgeOrderChanged,
+    ioChanged
+  };
+}
+function documentDataPatch(node) {
+  if (!node?.data) return {};
+  return withoutTopologyData(node.data);
+}
+function mergeDocumentEdits(persistedFlow, editorFlow, canvasNodes = []) {
+  if (!persistedFlow) return editorFlow;
+  const editorNodes = indexed(canvasNodes.map((node) => ({
+    ...node,
+    kind: node.kind ?? node.data?.kind
+  })));
+  const docs = { ...persistedFlow.docs ?? {} };
+  for (const node of persistedFlow.nodes ?? []) {
+    if (!editorNodes.has(node.id)) continue;
+    const nextPath = editorFlow?.docs?.[node.id];
+    if (typeof nextPath === "string" && nextPath.trim()) docs[node.id] = nextPath;
+    else delete docs[node.id];
+  }
+  return {
+    ...persistedFlow,
+    workflowDoc: editorFlow?.workflowDoc ?? persistedFlow.workflowDoc,
+    workflowContent: editorFlow?.workflowContent ?? persistedFlow.workflowContent,
+    docRoot: editorFlow?.docRoot ?? persistedFlow.docRoot,
+    docs,
+    nodes: (persistedFlow.nodes ?? []).map((node) => {
+      const editorNode = editorNodes.get(node.id);
+      return editorNode ? { ...node, data: { ...node.data, ...documentDataPatch(editorNode) } } : node;
+    })
+  };
+}
+function refreshCanvasDocuments(canvasNodes, latest) {
+  const saved = indexed(latest?.nodes ?? []);
+  return canvasNodes.map((node) => {
+    const current = saved.get(node.id);
+    if (!current) return node;
+    return {
+      ...node,
+      data: {
+        ...withoutTopologyData(current.data),
+        ...topologyNode(node).data,
+        kind: node.data.kind,
+        docPath: latest.docs?.[node.id] ?? ""
+      }
+    };
+  });
+}
+function documentsChanged(base, merged) {
+  if (base.workflowContent !== merged.workflowContent || base.workflowDoc !== merged.workflowDoc || base.docRoot !== merged.docRoot) return true;
+  const nodes = indexed(merged.nodes);
+  return base.nodes.some((node) => {
+    const other = nodes.get(node.id);
+    return base.docs?.[node.id] !== merged.docs?.[node.id] || node.data?.prompt !== other?.data?.prompt || node.data?.instructions !== other?.data?.instructions;
+  });
+}
+function withoutTopologyData(data = {}) {
+  const next = { ...data };
+  for (const key of [...TOPOLOGY_DATA_KEYS, "kind", "docPath", "language"]) delete next[key];
+  return next;
+}
+
+// src/client/graph-canvas.js
+var import_react = __toESM(require("react"), 1);
+
+// src/client/graph-model.js
+function branchDisplayLabel(branch, copy) {
+  return copy?.branchLabel?.[branch] ?? String(branch ?? "");
+}
+function flowToCanvasNodes(flow, positionOverrides) {
+  return placeFlowNodes(flow?.nodes ?? [], flow?.edges ?? []).map((node) => ({
+    id: node.id,
+    type: "flow",
+    position: positionOverrides?.[node.id] ?? node.position ?? { x: 120, y: 80 },
+    data: {
+      ...node.data,
+      kind: node.kind,
+      ...node.kind === "condition" ? { gateType: conditionGateType(node, (flow?.edges ?? []).filter((edge) => edge.source === node.id && !isFeedbackEdge(edge))) } : {},
+      docPath: flow?.docs?.[node.id] ?? ""
+    }
+  }));
+}
+function flowToCanvasEdges(edges, copy) {
+  return (edges ?? []).map((edge) => {
+    const branch = gateBranchForEdge(edge);
+    const generatedLabel = !edge.label && branch ? branchDisplayLabel(branch, copy) : null;
+    return {
+      ...edge,
+      type: "workflow",
+      ...branch ? { sourceHandle: branch } : {},
+      ...edge.label ? { label: edge.label } : {},
+      ...generatedLabel ? { label: generatedLabel, autoLogicLabel: true } : {}
+    };
+  });
+}
+function portableFlow(flow) {
+  if (typeof flow?.id !== "string" || !flow.id.trim() || flow.id === "__proto__" || !Array.isArray(flow.nodes) || !Array.isArray(flow.edges) || flow.nodes.some((node) => typeof node?.id !== "string" || !node.id.trim() || node.id === "__proto__" || typeof node.kind !== "string") || flow.edges.some((edge) => typeof edge?.source !== "string" || typeof edge.target !== "string")) {
+    throw new Error("Expected a workflow id, nodes and edges.");
+  }
+  const {
+    docRoot,
+    sessionId,
+    revision,
+    originalRevision,
+    revisionSource,
+    publishedAt,
+    createdAt,
+    updatedAt,
+    documentBase,
+    skillPath,
+    skillName,
+    skillDisplayName,
+    workflowStructureSignature,
+    ...portable
+  } = flow;
+  return portable;
+}
+function serializeFlow(currentFlow, nodes, edges) {
+  const serializedNodes = nodes.map((node) => ({
+    id: node.id,
+    kind: node.data.kind ?? "agent",
+    position: node.position,
+    data: Object.fromEntries(Object.entries(node.data).filter(([key]) => key !== "kind" && key !== "docPath" && key !== "language"))
+  }));
+  return {
+    ...currentFlow,
+    nodes: serializedNodes,
+    edges: edges.map((edge) => ({
+      id: edge.id,
+      source: edge.source,
+      target: edge.target,
+      ...!edge.autoLogicLabel && edge.label ? { label: edge.label } : {},
+      ...edge.sourceHandle === null || edge.sourceHandle === void 0 ? {} : { sourceHandle: edge.sourceHandle },
+      ...edge.targetHandle === null || edge.targetHandle === void 0 ? {} : { targetHandle: edge.targetHandle },
+      ...edge.feedback === void 0 ? {} : { feedback: {
+        maxIterations: edge.feedback?.maxIterations,
+        exitCondition: edge.feedback?.exitCondition
+      } }
+    })),
+    inputs: serializedNodes.filter((node) => node.kind === "input").map((node) => node.id),
+    outputs: serializedNodes.filter((node) => node.kind === "output").map((node) => node.id)
+  };
+}
+function connectionProblem(nodes, edges, connection, branch = null) {
+  if (!connection?.source || !connection?.target) return { valid: false, code: "invalidConnection" };
+  const feedback = connection.feedback !== void 0;
+  if (connection.source === connection.target && !feedback) return { valid: false, code: "selfFeedbackRequired" };
+  if (edges.some((edge) => edge.source === connection.source && edge.target === connection.target && edge.id !== connection.edgeId)) {
+    return { valid: false, code: "duplicateConnection" };
+  }
+  const sourceNode = nodes.find((node) => node.id === connection.source);
+  const targetNode = nodes.find((node) => node.id === connection.target);
+  if (!sourceNode || !targetNode) return { valid: false, code: "invalidConnection" };
+  if (feedback || sourceNode.data?.kind !== "condition") return { valid: true, code: "ok" };
+  const outgoing = edges.filter((edge) => edge.source === connection.source && !isFeedbackEdge(edge));
+  const gateType = conditionGateType(sourceNode, outgoing);
+  const available = availableGateBranches(gateType, outgoing, connection.edgeId ?? null);
+  if (branch === null || branch === void 0) {
+    if (available.length > 0) return { valid: true, code: "ok", gateType, available };
+    return { valid: false, code: gateType === "ifElse" ? "ifElseFull" : "notFull", gateType, available };
+  }
+  const result = validateGateBranch(gateType, outgoing, branch, connection.edgeId ?? null);
+  return result.valid ? { ...result, available } : result;
+}
+function connectionProblemMessage(problem, copy) {
+  if (!problem || problem.valid) return "";
+  if (problem.code === "duplicateConnection") return copy.duplicateConnection;
+  if (problem.code === "ifElseFull") return copy.ifElseFull;
+  if (problem.code === "gateLimit" || problem.code === "notFull") return copy.notFull;
+  if (problem.code === "branchUsed") return copy.branchUsed;
+  if (problem.code === "logicMismatch") return copy.gateMismatch;
+  if (problem.code === "selfFeedbackRequired") return copy.selfFeedbackRequired;
+  return copy.invalidConnection;
+}
+function graphSnapshot(nodes, edges) {
+  return JSON.parse(JSON.stringify({ nodes, edges }));
+}
+function reconnectFlowEdge(oldEdge, connection, edges) {
+  return edges.map((edge) => edge.id === oldEdge.id ? {
+    ...edge,
+    source: connection.source,
+    target: connection.target,
+    ...isFeedbackEdge(edge) ? { sourceHandle: null, targetHandle: null } : { sourceHandle: connection.sourceHandle ?? null, targetHandle: connection.targetHandle ?? null }
+  } : edge);
+}
+function layoutNodes(nodes, edges) {
+  return placeFlowNodes(nodes, edges, { preserve: false, x: 70, y: 90 });
+}
+function liveProgress(nodes = [], run, labels = {}) {
+  const counts = { done: 0, skipped: 0, failed: 0 };
+  for (const node of nodes) {
+    const status = run?.steps?.[node.id]?.status;
+    if (Object.hasOwn(counts, status)) counts[status]++;
+  }
+  return {
+    total: nodes.length,
+    resolved: counts.done + counts.skipped + counts.failed,
+    detail: Object.entries(counts).map(([key, count]) => `${labels[key] ?? key} ${count}`).join(" \xB7 ")
+  };
+}
+
+// src/client/graph-canvas.js
+function FlowNode({ data, selected, copy, runStatus }) {
+  const kind = data.kind ?? "agent";
+  const kindLabel = kind === "condition" ? `${copy.nodeKind[kind]} \xB7 ${copy.gateType[normalizeGateType(data.gateType)]}` : copy.nodeKind[kind] ?? kind;
+  const preview = String(data.prompt ?? data.instructions ?? "").replace(/^# [^\n]*\n+/, "").trim();
+  const children = [
+    import_react.default.createElement("div", { className: "df-node__kind" }, kindLabel),
+    import_react.default.createElement("div", { className: "df-node__label" }, String(data.label ?? kind)),
+    preview ? import_react.default.createElement("div", { className: "df-node__prompt" }, preview) : null,
+    data.docPath ? import_react.default.createElement("div", { className: "df-node__file" }, String(data.docPath)) : null,
+    runStatus ? import_react.default.createElement("span", { className: `df-node__run is-${runStatus}` }, String(copy.liveRunStepStatus?.[runStatus] ?? runStatus)) : null
+  ];
+  return import_react.default.createElement("div", { className: `df-node df-node--${kind}${selected ? " is-selected" : ""}` }, children);
+}
+var GRAPH_NODE_WIDTH = 208;
+var GRAPH_NODE_HEIGHT = 116;
+var GRAPH_MIN_ZOOM = 0.1;
+var GRAPH_MAX_ZOOM = 2.5;
+function runStepMap(run) {
+  const steps = run?.steps;
+  if (!steps) return /* @__PURE__ */ new Map();
+  if (Array.isArray(steps)) return new Map(steps.filter((step) => step?.stepId).map((step) => [step.stepId, step]));
+  if (typeof steps === "object") return new Map(Object.entries(steps));
+  return /* @__PURE__ */ new Map();
+}
+function clamp(value, minimum, maximum) {
+  return Math.max(minimum, Math.min(maximum, value));
+}
+function connectionTargetAt(clientX, clientY) {
+  const element = document.elementFromPoint(clientX, clientY);
+  return element?.closest?.("[data-df-connect-target-id]")?.getAttribute("data-df-connect-target-id") ?? null;
+}
+function feedbackLane(edges, edge) {
+  if (!isFeedbackEdge(edge)) return 0;
+  return Math.max(0, edges.filter(isFeedbackEdge).indexOf(edge));
+}
+function graphEdgeGeometry(edge, byId, lane = 0) {
+  const source = byId.get(edge.source);
+  const target = byId.get(edge.target);
+  if (!source || !target) return null;
+  const start = { x: source.position.x + GRAPH_NODE_WIDTH, y: source.position.y + GRAPH_NODE_HEIGHT / 2 };
+  const end = { x: target.position.x, y: target.position.y + GRAPH_NODE_HEIGHT / 2 };
+  if (edge.source === edge.target) {
+    const loopX = source.position.x + GRAPH_NODE_WIDTH + 72 + lane * 24;
+    const loopY = source.position.y - 58 - lane * 20;
+    return {
+      start,
+      end,
+      bounds: { minX: source.position.x, minY: loopY, maxX: loopX, maxY: source.position.y + GRAPH_NODE_HEIGHT },
+      label: { x: loopX + 4, y: loopY + 12 },
+      path: `M ${start.x} ${start.y} C ${loopX} ${start.y}, ${loopX} ${loopY}, ${source.position.x + GRAPH_NODE_WIDTH / 2} ${loopY} C ${source.position.x - 32} ${loopY}, ${source.position.x - 32} ${end.y}, ${end.x} ${end.y}`
+    };
+  }
+  const reverse = end.x < start.x || isFeedbackEdge(edge);
+  const bend = reverse ? Math.max(108, Math.abs(end.x - start.x) * 0.56) + lane * 28 : Math.max(54, Math.abs(end.x - start.x) * 0.46) + lane * 16;
+  const lift = reverse ? -72 - lane * 28 : lane * 12;
+  return {
+    start,
+    end,
+    bounds: {
+      minX: Math.min(start.x, end.x, start.x - (reverse ? bend : 0)),
+      minY: Math.min(start.y, end.y, start.y + lift, end.y + lift),
+      maxX: Math.max(start.x, end.x, start.x + bend),
+      maxY: Math.max(start.y, end.y, start.y + lift, end.y + lift)
+    },
+    label: { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 + lift / 2 },
+    path: reverse ? `M ${start.x} ${start.y} C ${start.x + bend} ${start.y + lift}, ${end.x - bend} ${end.y + lift}, ${end.x} ${end.y}` : `M ${start.x} ${start.y} C ${start.x + bend} ${start.y}, ${end.x - bend} ${end.y}, ${end.x} ${end.y}`
+  };
+}
+function GraphCanvas({
+  nodes,
+  edges,
+  copy,
+  run,
+  selectedNode,
+  selectedEdge,
+  onInit,
+  onNodeDragStart,
+  onNodeMove,
+  onNodeSelect,
+  onEdgeSelect,
+  onPaneClick,
+  onConnect,
+  onConnectionRejected,
+  isValidConnection,
+  fitLabel,
+  zoomInLabel,
+  zoomOutLabel
+}) {
+  const rootRef = import_react.default.useRef(null);
+  const cleanupRef = import_react.default.useRef(null);
+  const viewportRef = import_react.default.useRef({ x: 32, y: 32, zoom: 0.8 });
+  const viewportAnimationRef = import_react.default.useRef(null);
+  const markerIdRef = import_react.default.useRef(`df-arrow-${Math.random().toString(36).slice(2, 10)}`);
+  const [viewport, setViewport] = (0, import_react.useState)({ x: 32, y: 32, zoom: 0.8 });
+  const [panning, setPanning] = (0, import_react.useState)(false);
+  const [draggingNode, setDraggingNode] = (0, import_react.useState)(null);
+  const [liveDrag, setLiveDrag] = (0, import_react.useState)(null);
+  const [connectionDraft, setConnectionDraft] = (0, import_react.useState)(null);
+  const renderNodes = (0, import_react.useMemo)(() => liveDrag ? nodes.map((node) => node.id === liveDrag.id ? { ...node, position: liveDrag.position } : node) : nodes, [nodes, liveDrag]);
+  const runSteps = (0, import_react.useMemo)(() => runStepMap(run), [run]);
+  const runIsActive = run?.status === "running";
+  const nodesRef = import_react.default.useRef(renderNodes);
+  (0, import_react.useEffect)(() => {
+    nodesRef.current = renderNodes;
+  }, [renderNodes]);
+  const byId = (0, import_react.useMemo)(() => new Map(renderNodes.map((node) => [node.id, node])), [renderNodes]);
+  const updateViewport = (0, import_react.useCallback)((value) => {
+    setViewport((current) => {
+      const next = typeof value === "function" ? value(current) : value;
+      viewportRef.current = next;
+      return next;
+    });
+  }, []);
+  const cancelViewportAnimation = (0, import_react.useCallback)(() => {
+    const active = viewportAnimationRef.current;
+    if (!active) return;
+    cancelAnimationFrame(active.frame);
+    viewportAnimationRef.current = null;
+  }, []);
+  const animateViewport = (0, import_react.useCallback)((target, duration = 0) => {
+    cancelViewportAnimation();
+    const milliseconds = Math.max(0, Number(duration) || 0);
+    if (milliseconds === 0) {
+      updateViewport(target);
+      return;
+    }
+    const start = viewportRef.current;
+    const startedAt = performance.now();
+    const active = { frame: 0 };
+    viewportAnimationRef.current = active;
+    const tick = (now) => {
+      if (viewportAnimationRef.current !== active) return;
+      const progress = clamp((now - startedAt) / milliseconds, 0, 1);
+      const eased = 1 - Math.pow(1 - progress, 4);
+      updateViewport({
+        x: start.x + (target.x - start.x) * eased,
+        y: start.y + (target.y - start.y) * eased,
+        zoom: start.zoom + (target.zoom - start.zoom) * eased
+      });
+      if (progress < 1) active.frame = requestAnimationFrame(tick);
+      else viewportAnimationRef.current = null;
+    };
+    active.frame = requestAnimationFrame(tick);
+  }, [cancelViewportAnimation, updateViewport]);
+  const stopGesture = (0, import_react.useCallback)(() => {
+    cancelViewportAnimation();
+    cleanupRef.current?.();
+    cleanupRef.current = null;
+    setPanning(false);
+    setDraggingNode(null);
+    setLiveDrag(null);
+  }, [cancelViewportAnimation]);
+  (0, import_react.useEffect)(() => stopGesture, [stopGesture]);
+  const fitView = (0, import_react.useCallback)((options = {}) => {
+    const rect = rootRef.current?.getBoundingClientRect();
+    const nodes2 = nodesRef.current;
+    if (!rect || nodes2.length === 0) return;
+    const requestedIds = new Set((options.nodes ?? []).map((node) => typeof node === "string" ? node : node?.id).filter(Boolean));
+    const visibleNodes = requestedIds.size > 0 ? nodes2.filter((node) => requestedIds.has(node.id)) : nodes2;
+    if (visibleNodes.length === 0) return;
+    const selectedNodes = new Map(visibleNodes.map((node) => [node.id, node]));
+    const bounds = visibleNodes.map((node) => ({
+      minX: node.position.x,
+      minY: node.position.y,
+      maxX: node.position.x + GRAPH_NODE_WIDTH,
+      maxY: node.position.y + GRAPH_NODE_HEIGHT
+    }));
+    edges.filter((edge) => selectedNodes.has(edge.source) && selectedNodes.has(edge.target)).forEach((edge) => {
+      const geometry = graphEdgeGeometry(edge, selectedNodes, feedbackLane(edges, edge));
+      if (geometry?.bounds) bounds.push(geometry.bounds);
+    });
+    const minX = Math.min(...bounds.map((bound) => bound.minX));
+    const minY = Math.min(...bounds.map((bound) => bound.minY));
+    const maxX = Math.max(...bounds.map((bound) => bound.maxX));
+    const maxY = Math.max(...bounds.map((bound) => bound.maxY));
+    const paddingRatio = Number(options.padding ?? 0.16);
+    const padding = clamp(Math.min(rect.width, rect.height) * paddingRatio, 18, 42);
+    const minZoom = Number(options.minZoom ?? GRAPH_MIN_ZOOM);
+    const maxZoom = Number(options.maxZoom ?? 1.15);
+    const graphWidth = Math.max(1, maxX - minX);
+    const graphHeight = Math.max(1, maxY - minY);
+    const zoom = clamp(Math.min((rect.width - padding * 2) / graphWidth, (rect.height - padding * 2) / graphHeight), minZoom, maxZoom);
+    animateViewport({
+      x: (rect.width - graphWidth * zoom) / 2 - minX * zoom,
+      y: (rect.height - graphHeight * zoom) / 2 - minY * zoom,
+      zoom
+    }, options.duration);
+  }, [animateViewport, edges]);
+  const focusNode = (0, import_react.useCallback)((id, options = {}) => {
+    const rect = rootRef.current?.getBoundingClientRect();
+    const node = nodesRef.current.find((candidate) => candidate.id === id);
+    if (!rect || !node) return;
+    const zoom = clamp(Number(options.zoom ?? Math.max(viewportRef.current.zoom, 0.96)), GRAPH_MIN_ZOOM, 1.15);
+    animateViewport({
+      x: rect.width / 2 - (node.position.x + GRAPH_NODE_WIDTH / 2) * zoom,
+      y: rect.height / 2 - (node.position.y + GRAPH_NODE_HEIGHT / 2) * zoom,
+      zoom
+    }, options.duration ?? 720);
+  }, [animateViewport]);
+  const screenCenter = (0, import_react.useCallback)(() => {
+    const rect = rootRef.current?.getBoundingClientRect();
+    if (!rect) return { x: 160, y: 120 };
+    const view = viewportRef.current;
+    return {
+      x: Math.round((rect.width / 2 - view.x) / view.zoom - GRAPH_NODE_WIDTH / 2),
+      y: Math.round((rect.height / 2 - view.y) / view.zoom - GRAPH_NODE_HEIGHT / 2)
+    };
+  }, []);
+  (0, import_react.useEffect)(() => {
+    onInit?.({ fitView, focusNode, screenCenter });
+  }, [fitView, focusNode, onInit, screenCenter]);
+  const screenToWorld = (0, import_react.useCallback)((clientX, clientY) => {
+    const rect = rootRef.current?.getBoundingClientRect();
+    if (!rect) return { x: 0, y: 0 };
+    return {
+      x: (clientX - rect.left - viewport.x) / viewport.zoom,
+      y: (clientY - rect.top - viewport.y) / viewport.zoom
+    };
+  }, [viewport]);
+  const zoomAtCenter = (0, import_react.useCallback)((factor) => {
+    const rect = rootRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    cancelViewportAnimation();
+    updateViewport((current) => {
+      const zoom = clamp(current.zoom * factor, GRAPH_MIN_ZOOM, GRAPH_MAX_ZOOM);
+      const centerX = rect.width / 2;
+      const centerY = rect.height / 2;
+      return {
+        x: centerX - (centerX - current.x) * (zoom / current.zoom),
+        y: centerY - (centerY - current.y) * (zoom / current.zoom),
+        zoom
+      };
+    });
+  }, [cancelViewportAnimation, updateViewport]);
+  const beginPan = (0, import_react.useCallback)((event) => {
+    if (event.button !== 0 || event.target.closest?.(".df-graph__node,.df-graph__controls")) return;
+    event.preventDefault();
+    stopGesture();
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const origin = viewportRef.current;
+    setPanning(true);
+    let moved = false;
+    const move = (next) => {
+      const dx = next.clientX - startX;
+      const dy = next.clientY - startY;
+      if (Math.abs(dx) > 2 || Math.abs(dy) > 2) moved = true;
+      updateViewport({ x: origin.x + dx, y: origin.y + dy, zoom: origin.zoom });
+    };
+    const up = () => {
+      if (!moved) onPaneClick?.();
+      stopGesture();
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up, { once: true });
+    cleanupRef.current = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+  }, [onPaneClick, stopGesture, updateViewport]);
+  const beginNodeDrag = (0, import_react.useCallback)((node, event) => {
+    if (event.button !== 0 || event.target.closest?.(".df-graph__handle")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    stopGesture();
+    onNodeSelect?.(node.id);
+    onNodeDragStart?.();
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const origin = node.position;
+    setDraggingNode(node.id);
+    setLiveDrag({ id: node.id, position: origin });
+    let latest = origin;
+    const move = (next) => {
+      latest = {
+        x: origin.x + (next.clientX - startX) / viewportRef.current.zoom,
+        y: origin.y + (next.clientY - startY) / viewportRef.current.zoom
+      };
+      setLiveDrag({ id: node.id, position: latest });
+    };
+    const up = () => {
+      if (latest !== origin) onNodeMove?.(node.id, latest);
+      setLiveDrag(null);
+      stopGesture();
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up, { once: true });
+    cleanupRef.current = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+  }, [onNodeDragStart, onNodeMove, onNodeSelect, stopGesture]);
+  const beginConnection = (0, import_react.useCallback)((source, event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    stopGesture();
+    const sourceNode = byId.get(source);
+    if (!sourceNode) return;
+    const start = { x: sourceNode.position.x + GRAPH_NODE_WIDTH, y: sourceNode.position.y + GRAPH_NODE_HEIGHT / 2 };
+    setConnectionDraft({ source, start, end: start, hoverTarget: null });
+    const move = (next) => setConnectionDraft((draft) => draft ? {
+      ...draft,
+      end: screenToWorld(next.clientX, next.clientY),
+      hoverTarget: connectionTargetAt(next.clientX, next.clientY)
+    } : null);
+    const up = (next) => {
+      const target = connectionTargetAt(next.clientX, next.clientY);
+      const connection = { source, target, sourceHandle: null, targetHandle: null };
+      if (target) {
+        if (target === source || (isValidConnection?.(connection) ?? true)) onConnect?.(connection);
+        else onConnectionRejected?.(connection);
+      }
+      setConnectionDraft(null);
+      stopGesture();
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up, { once: true });
+    cleanupRef.current = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+  }, [byId, isValidConnection, onConnect, onConnectionRejected, screenToWorld, stopGesture]);
+  (0, import_react.useEffect)(() => {
+    const canvas = rootRef.current;
+    if (!canvas) return void 0;
+    const onCanvasWheel = (event) => {
+      event.preventDefault();
+      cancelViewportAnimation();
+      const rect = canvas.getBoundingClientRect();
+      const cursorX = event.clientX - rect.left;
+      const cursorY = event.clientY - rect.top;
+      if (event.ctrlKey || event.metaKey) {
+        updateViewport((current) => {
+          const zoom = clamp(current.zoom * Math.exp(-event.deltaY * 12e-4), GRAPH_MIN_ZOOM, GRAPH_MAX_ZOOM);
+          return {
+            x: cursorX - (cursorX - current.x) * (zoom / current.zoom),
+            y: cursorY - (cursorY - current.y) * (zoom / current.zoom),
+            zoom
+          };
+        });
+      } else {
+        updateViewport((current) => ({
+          ...current,
+          x: current.x - (Number.isFinite(event.deltaX) ? event.deltaX : 0),
+          y: current.y - (Number.isFinite(event.deltaY) ? event.deltaY : 0)
+        }));
+      }
+    };
+    canvas.addEventListener("wheel", onCanvasWheel, { passive: false });
+    return () => canvas.removeEventListener("wheel", onCanvasWheel);
+  }, [cancelViewportAnimation, updateViewport]);
+  const edgeElements = [];
+  for (const edge of edges) {
+    const geometry = graphEdgeGeometry(edge, byId, feedbackLane(edges, edge));
+    if (!geometry) continue;
+    const selected = selectedEdge === edge.id;
+    const sourceRun = runSteps.get(edge.source)?.status ?? null;
+    const targetRun = runSteps.get(edge.target)?.status ?? null;
+    const traversed = !isFeedbackEdge(edge) || (run?.history ?? []).some((event, index, history) => event.stepId === edge.target && event.status === "running" && history.slice(0, index).some((prior) => prior.stepId === edge.source && ["done", "failed"].includes(prior.status)));
+    const reached = traversed && (sourceRun === "done" || isFeedbackEdge(edge) && sourceRun === "failed");
+    const edgeRunActive = runIsActive && reached && targetRun === "running";
+    const edgeRunDone = reached && targetRun === "done";
+    const edgeRunFailed = reached && targetRun === "failed";
+    const edgeRunClass = edgeRunActive ? " is-run-active" : edgeRunFailed ? " is-run-failed" : edgeRunDone ? " is-run-done" : "";
+    const displayLabel = isFeedbackEdge(edge) ? `${copy.feedbackEdgeLabel} ${edge.feedback?.maxIterations ?? "?"}` : edge.autoLogicLabel ? branchDisplayLabel(gateBranchForEdge(edge), copy) : edge.label;
+    edgeElements.push(
+      import_react.default.createElement(
+        "g",
+        { key: edge.id, className: "df-graph__edge-group", "data-edge-id": edge.id },
+        import_react.default.createElement("path", {
+          className: `df-graph__edge${isFeedbackEdge(edge) ? " is-feedback" : ""}${selected ? " is-selected" : ""}${edgeRunClass}`,
+          d: geometry.path,
+          markerEnd: `url(#${markerIdRef.current})`
+        }),
+        import_react.default.createElement("path", {
+          className: "df-graph__edge-hit",
+          d: geometry.path,
+          onPointerDown: (event) => event.stopPropagation(),
+          onClick: (event) => {
+            event.stopPropagation();
+            onEdgeSelect?.(edge.id);
+          }
+        }),
+        displayLabel ? import_react.default.createElement(
+          "g",
+          { transform: `translate(${geometry.label.x} ${geometry.label.y})` },
+          import_react.default.createElement("rect", { className: "df-graph__label-bg", x: -18, y: -10, width: 36, height: 20, rx: 7 }),
+          import_react.default.createElement("text", { className: "df-graph__label", x: 0, y: 1 }, String(displayLabel))
+        ) : null
+      )
+    );
+  }
+  if (connectionDraft) {
+    const bend = Math.max(54, Math.abs(connectionDraft.end.x - connectionDraft.start.x) * 0.46);
+    edgeElements.push(import_react.default.createElement("path", {
+      key: "connection-draft",
+      className: "df-graph__connection",
+      d: `M ${connectionDraft.start.x} ${connectionDraft.start.y} C ${connectionDraft.start.x + bend} ${connectionDraft.start.y}, ${connectionDraft.end.x - bend} ${connectionDraft.end.y}, ${connectionDraft.end.x} ${connectionDraft.end.y}`
+    }));
+  }
+  return import_react.default.createElement(
+    "div",
+    {
+      ref: rootRef,
+      className: `df-canvas${panning ? " is-panning" : ""}`,
+      onPointerDown: beginPan
+    },
+    import_react.default.createElement(
+      "div",
+      {
+        className: `df-graph__stage${viewport.zoom < 0.72 ? " is-overview" : ""}`,
+        style: {
+          transform: `translate(${viewport.x}px,${viewport.y}px) scale(${viewport.zoom})`,
+          "--df-node-title": `${clamp(12 / viewport.zoom, 14, 32)}px`,
+          "--df-node-meta": `${clamp(9 / viewport.zoom, 10, 17)}px`
+        }
+      },
+      import_react.default.createElement(
+        "svg",
+        { className: "df-graph__edges", width: 1, height: 1, "aria-label": "Workflow arrows" },
+        import_react.default.createElement(
+          "defs",
+          null,
+          import_react.default.createElement("marker", {
+            id: markerIdRef.current,
+            markerWidth: 10,
+            markerHeight: 10,
+            refX: 9,
+            refY: 5,
+            orient: "auto",
+            markerUnits: "strokeWidth",
+            viewBox: "0 0 10 10"
+          }, import_react.default.createElement("path", { d: "M 0 0 L 10 5 L 0 10 Z", fill: "var(--df-brand)" }))
+        ),
+        edgeElements
+      ),
+      renderNodes.map((node) => {
+        const runStatus = runSteps.get(node.id)?.status ?? null;
+        return import_react.default.createElement(
+          "div",
+          {
+            key: node.id,
+            className: `df-graph__node${draggingNode === node.id ? " is-dragging" : ""}${connectionDraft?.hoverTarget === node.id ? " is-connect-target" : ""}${runStatus ? ` is-run-${runStatus}` : ""}`,
+            style: { left: `${node.position.x}px`, top: `${node.position.y}px` },
+            "data-node-id": node.id,
+            title: String(node.data.label ?? node.id),
+            "data-df-connect-target-id": node.id,
+            onPointerDown: (event) => beginNodeDrag(node, event),
+            onClick: (event) => {
+              event.stopPropagation();
+              onNodeSelect?.(node.id);
+            }
+          },
+          import_react.default.createElement(FlowNode, { data: node.data, selected: selectedNode === node.id, copy, runStatus }),
+          import_react.default.createElement("button", {
+            type: "button",
+            className: "df-graph__handle df-graph__handle--target",
+            "data-df-target-id": node.id,
+            "aria-label": `Connect into ${String(node.data.label ?? node.id)}`,
+            onPointerDown: (event) => event.stopPropagation()
+          }),
+          import_react.default.createElement("button", {
+            type: "button",
+            className: "df-graph__handle df-graph__handle--source",
+            "data-df-source-id": node.id,
+            "aria-label": `Connect from ${String(node.data.label ?? node.id)}`,
+            onPointerDown: (event) => beginConnection(node.id, event)
+          })
+        );
+      })
+    ),
+    import_react.default.createElement(
+      "div",
+      { className: "df-graph__controls" },
+      import_react.default.createElement("button", { type: "button", title: zoomInLabel, "aria-label": zoomInLabel, onClick: () => zoomAtCenter(1.2) }, "+"),
+      import_react.default.createElement("button", { type: "button", title: zoomOutLabel, "aria-label": zoomOutLabel, onClick: () => zoomAtCenter(1 / 1.2) }, "\u2212"),
+      import_react.default.createElement("button", { type: "button", title: fitLabel, "aria-label": fitLabel, onClick: () => fitView({}) }, "\u2299")
+    )
+  );
+}
+
+// src/client/i18n.js
+function localeLanguage(localeService) {
+  try {
+    const snapshot = localeService?.getLocale?.();
+    const active = String(snapshot?.active ?? "");
+    if (active) return active.toLowerCase().startsWith("zh") ? "zh" : "en";
+  } catch {
+  }
+  return browserLanguage();
+}
+function browserLanguage() {
+  try {
+    return String(navigator.language ?? "en").toLowerCase().startsWith("zh") ? "zh" : "en";
+  } catch {
+    return "en";
+  }
+}
+function text(language) {
+  return language === "zh" ? {
+    view: "DeepSeek Flow",
+    studio: "\u6D41\u7A0B\u8BBE\u8BA1",
+    editorPanel: "\u7F16\u8F91\u5668",
+    versions: "\u7248\u672C\u5386\u53F2",
+    noVersions: "\u6682\u65E0\u66F4\u65E9\u7684\u7248\u672C\u3002",
+    versionRetention: "\u56FA\u5B9A\u4FDD\u7559\u539F\u521D\u7248\u548C\u6700\u8FD1 5 \u4E2A\u5386\u53F2\u7248\u672C\u3002\u56DE\u9000\u4F1A\u751F\u6210\u65B0\u7684\u5F53\u524D\u7248\u672C\u3002",
+    originalVersion: "\u539F\u521D\u7248",
+    earliestVersion: "\u6700\u65E9\u53EF\u7528\u7248",
+    restoredVersion: "\u56DE\u9000",
+    rsiApplied: "RSI \u5DF2\u81EA\u52A8\u4FDD\u5B58\u5E76\u542F\u7528",
+    restoreVersion: "\u6062\u590D\u4E3A\u65B0\u7248\u672C",
+    liveRun: "\u5B9E\u65F6\u8FDB\u5EA6",
+    liveCount: "\u5DF2\u62A5\u544A\u7ED3\u679C\u7684\u6B65\u9AA4",
+    evaluations: "\u6700\u8FD1\u7684\u8BC4\u4F30",
+    previousScore: "\u4E0A\u4E00\u7248\u672C",
+    stable: "\u7A33\u5B9A",
+    confirmScore: "\u590D\u8BC4",
+    iterate: "\u91CD\u5199",
+    streak: "\u8FDE\u7EED\u901A\u8FC7",
+    userFeedback: "\u7528\u6237\u53CD\u9988",
+    passed: "\u901A\u8FC7",
+    failedScore: "\u672A\u901A\u8FC7",
+    closeScores: "\u5173\u95ED",
+    liveRunIdle: "\u6682\u65E0\u5B9E\u65F6\u8FDB\u5EA6",
+    liveRunHint: "\u7B49\u5F85\u5F53\u524D\u4F1A\u8BDD\u4E0A\u62A5\u7B2C\u4E00\u4E2A\u6B65\u9AA4",
+    liveRunCurrent: "\u5F53\u524D\u6B65\u9AA4",
+    liveRunFocus: "\u5B9A\u4F4D\u5F53\u524D\u6B65\u9AA4",
+    liveRunStatus: {
+      running: "\u6267\u884C\u4E2D",
+      completed: "\u5DF2\u5B8C\u6210",
+      failed: "\u5931\u8D25",
+      cancelled: "\u5DF2\u53D6\u6D88"
+    },
+    liveRunStepStatus: {
+      running: "\u6267\u884C\u4E2D",
+      done: "\u5DF2\u5B8C\u6210",
+      failed: "\u5931\u8D25",
+      skipped: "\u5DF2\u8DF3\u8FC7"
+    },
+    ready: "\u5C31\u7EEA",
+    saving: "\u4FDD\u5B58\u4E2D\u2026",
+    saved: "\u5DF2\u4FDD\u5B58",
+    autoSaving: "\u6B63\u5728\u540C\u6B65 Markdown\u2026",
+    autoSaved: "Markdown \u5DF2\u5199\u5165",
+    shared: "\u5171\u4EAB",
+    flowSwitcherTitle: "\u5207\u6362\u5DE5\u4F5C\u6D41",
+    flowSwitcherEmpty: "\u6682\u65E0\u5DE5\u4F5C\u6D41",
+    flowSwitcherPlaceholder: "\u9009\u62E9\u5DE5\u4F5C\u6D41\u2026",
+    flowGroupCurrent: "\u5F53\u524D Session",
+    flowGroupShared: "\u5171\u4EAB\u6A21\u677F",
+    flowGroupHistory: "\u5176\u4ED6 Session",
+    noFlowWithHistory: "\u672C Session \u8FD8\u6CA1\u6709\u5DE5\u4F5C\u6D41",
+    emptyFlowHintWithHistory: "\u4ECE\u4E0A\u65B9\u4E0B\u62C9\u83DC\u5355\u9009\u62E9\u4E00\u4E2A\u5386\u53F2\u5DE5\u4F5C\u6D41\uFF0C\u9009\u62E9\u201C\u6587\u4EF6 \u2192 \u5BFC\u5165 JSON\u201D\uFF0C\u6216\u56DE\u5230 Session \u8BA9 Agent \u7528 flow_create \u65B0\u5EFA",
+    flowNotFound: "\u672A\u627E\u5230\u8BE5\u5DE5\u4F5C\u6D41",
+    fileMenu: "\u6587\u4EF6",
+    importLabel: "\u5BFC\u5165 JSON",
+    exportLabel: "\u5BFC\u51FA JSON",
+    save: "\u4FDD\u5B58",
+    topologyApply: "\u5E94\u7528\u4FEE\u6539",
+    topologyApplyTitle: "\u5E94\u7528\u8FD9\u6B21\u62D3\u6251\u4FEE\u6539\uFF1F",
+    topologyApplyWarning: "\u6D41\u7A0B\u6846\u3001\u903B\u8F91\u95E8\u548C\u7BAD\u5934\u4F1A\u5148\u7ECF\u8FC7\u786E\u5B9A\u6027\u6821\u9A8C\uFF0C\u518D\u4EA4\u7ED9\u5F53\u524D\u4E3B Session \u7ED1\u5B9A\u7684 Agent \u5BA1\u67E5\u5E76\u5728\u5FC5\u8981\u65F6\u91CD\u6784\uFF1B\u5168\u90E8\u901A\u8FC7\u540E\u624D\u539F\u5B50\u4FDD\u5B58\u3002Agent \u4E0D\u4F1A\u6539\u5199\u73B0\u6709 Markdown \u6B63\u6587\uFF0C\u7CFB\u7EDF\u751F\u6210\u7684\u62D3\u6251\u7D22\u5F15\u4F1A\u968F\u7ED3\u6784\u540C\u6B65\u3002",
+    topologyApplyConfirm: "\u786E\u8BA4\u5E76\u4EA4\u7ED9\u4E3B Session",
+    topologyPending: "\u8BF7\u5148\u4FDD\u5B58\u5DE5\u4F5C\u6D41\uFF08\u62D3\u6251\u4FEE\u6539\u5C1A\u672A\u5E94\u7528\uFF09",
+    topologyApplying: "\u4E3B Session \u6821\u9A8C\u91CD\u6784\u4E2D\u2026",
+    topologyApplied: "\u62D3\u6251\u4FEE\u6539\u5DF2\u6821\u9A8C\u5E76\u5E94\u7528",
+    topologyAppliedWithNewDraft: "\u5DF2\u5E94\u7528\u63D0\u4EA4\u65F6\u7684\u62D3\u6251\uFF1B\u5BA1\u67E5\u671F\u95F4\u4EA7\u751F\u7684\u65B0\u4FEE\u6539\u4ECD\u662F\u5F85\u5E94\u7528\u8349\u7A3F",
+    topologyApplyFailed: "\u62D3\u6251\u672A\u5199\u5165\uFF0C\u8349\u7A3F\u5DF2\u4FDD\u7559\uFF1A",
+    topologyApplyFirst: "\u8BF7\u5148\u5E94\u7528\u65B0\u5DE5\u4F5C\u6D41\u62D3\u6251\uFF0C\u518D\u4FDD\u5B58\u5176 Markdown",
+    topologyNoChanges: "\u6CA1\u6709\u9700\u8981\u5E94\u7528\u7684\u62D3\u6251\u4FEE\u6539",
+    topologyAlreadyPersisted: "\u4E3B Session \u5DF2\u4FDD\u5B58\u76F8\u540C\u62D3\u6251\uFF0C\u753B\u5E03\u5DF2\u76F4\u63A5\u540C\u6B65\uFF0C\u65E0\u9700\u518D\u6B21\u5BA1\u6838",
+    topologySessionSynced: "\u5DF2\u540C\u6B65\u4E3B Session \u4FDD\u5B58\u7684\u6700\u65B0\u62D3\u6251",
+    documentSessionConflict: "\u4F1A\u8BDD\u5DF2\u66F4\u65B0\u6587\u6863\u3002\u5DF2\u4FDD\u7559\u4F60\u7684\u672A\u4FDD\u5B58\u5185\u5BB9\uFF0C\u8BF7\u5148\u590D\u5236\u4FEE\u6539\uFF0C\u91CD\u65B0\u52A0\u8F7D\u540E\u5408\u5E76\u3002",
+    topologySessionConflict: "\u4E3B Session \u548C\u753B\u5E03\u90FD\u6709\u65B0\u7684\u62D3\u6251\u4FEE\u6539\uFF1B\u5DF2\u4FDD\u7559\u753B\u5E03\u8349\u7A3F\uFF0C\u8BF7\u5148\u5408\u5E76\u540E\u518D\u5E94\u7528",
+    activeFlowFollowed: "\u5DF2\u8DDF\u968F DSF Skill \u5207\u6362\u5230\u5DE5\u4F5C\u6D41",
+    activeFlowFollowSkipped: "DSF Skill \u5DF2\u6FC0\u6D3B\u65B0\u5DE5\u4F5C\u6D41\uFF1B\u5F53\u524D\u6709\u672A\u4FDD\u5B58\u4FEE\u6539\uFF0C\u4FDD\u5B58\u6216\u653E\u5F03\u540E\u518D\u5207\u6362",
+    residentToggleLabel: "\u5E38\u9A7B Skill",
+    residentShort: "\u5E38\u9A7B",
+    documentsShort: "\u6587\u6863",
+    residentOn: "\u5DF2\u5F00\u542F",
+    residentOff: "\u5DF2\u5173\u95ED",
+    residentUndecided: "\u672A\u9009\u62E9",
+    residentToggleTitle: "\u5E38\u9A7B Skill\uFF1A\u5F00\u542F\u540E DeepSeek Flow \u59CB\u7EC8\u751F\u6548\uFF0C\u5E76\u63A5\u7BA1 skill-creator",
+    residentTitle: "\u8981\u628A DeepSeek Flow \u8BBE\u4E3A\u5E38\u9A7B Skill \u5417\uFF1F",
+    residentDescription: "\u5E38\u9A7B Skill \u4F1A\u5728\u6BCF\u4E2A\u4F1A\u8BDD\u4E2D\u65E0\u9700\u659C\u6760\u8C03\u7528\u3001\u65E0\u9700\u6309\u9700\u52A0\u8F7D\u5C31\u59CB\u7EC8\u751F\u6548\uFF0C\u5E76\u63A5\u7BA1\u5185\u7F6E\u7684 skill-creator\uFF1A\u4E4B\u540E\u6240\u6709\u521B\u5EFA\u3001\u8BBE\u8BA1\u3001\u4FEE\u6539\u6216\u6253\u5305 skill \u7684\u5DE5\u4F5C\u90FD\u7531 DeepSeek Flow \u5B8C\u6210\u3002\u4E4B\u540E\u53EF\u4EE5\u968F\u65F6\u5728\u5DE5\u5177\u680F\u5F00\u5173\u3002",
+    residentEnable: "\u5F00\u542F\u5E38\u9A7B",
+    residentDisable: "\u6682\u4E0D\u5F00\u542F",
+    residentEnabledMessage: "\u5E38\u9A7B Skill \u5DF2\u5F00\u542F\uFF1ADeepSeek Flow \u5DF2\u63A5\u7BA1 skill-creator",
+    residentDisabledMessage: "\u5E38\u9A7B Skill \u5DF2\u5173\u95ED\uFF1A\u6062\u590D\u6B63\u5E38 skill \u6A21\u5F0F",
+    hiddenFinalizeApplying: "\u6B63\u5728\u76F4\u63A5\u5B9A\u7A3F\u5916\u90E8\u6587\u4EF6\u4FEE\u6539\u2026",
+    hiddenFinalizeApplied: "\u5916\u90E8\u6587\u4EF6\u4FEE\u6539\u5DF2\u76F4\u63A5\u5B9A\u7A3F\uFF0C\u65E0\u9700\u518D\u6B21\u4EA4\u7ED9\u4E3B Session",
+    hiddenFinalizeFailed: "\u81EA\u52A8\u5B9A\u7A3F\u672A\u5B8C\u6210\uFF0C\u5DF2\u4FDD\u7559\u666E\u901A\u5E94\u7528\u6D41\u7A0B\uFF1A",
+    topologyNodes: "\u6D41\u7A0B\u6846",
+    topologyEdges: "\u7BAD\u5934",
+    undo: "\u64A4\u9500",
+    redo: "\u91CD\u505A",
+    tidy: "\u4E00\u952E\u6574\u7406",
+    flow: "\u5DE5\u4F5C\u6D41",
+    documents: "\u5DE5\u4F5C\u6D41\u6587\u6863",
+    workflowDoc: "\u603B\u63A7\u6D41\u7A0B",
+    stepDocs: "\u5206\u6B65\u5DE5\u4F5C\u533A",
+    openDocument: "\u9009\u62E9\u4E00\u4E2A Markdown \u6587\u4EF6\u8FDB\u884C\u7F16\u8F91",
+    markdownContent: "Markdown \u5185\u5BB9",
+    docRoot: "\u6587\u6863\u5DE5\u4F5C\u533A",
+    filePath: "\u6587\u4EF6",
+    documentFirst: "\u6587\u6863\u4F18\u5148",
+    documentFirstNote: "\u6309 WORKFLOW.md \u7684\u8DEF\u7531\u8BFB\u53D6\u5F53\u524D\u6B65\u9AA4\u3002",
+    collapseDocs: "\u6536\u8D77\u5DE5\u4F5C\u6D41\u6587\u6863",
+    expandDocs: "\u5C55\u5F00\u5DE5\u4F5C\u6D41\u6587\u6863",
+    resizeDocs: "\u62D6\u52A8\u8C03\u6574\u6587\u6863\u680F\u5BBD\u5EA6\uFF1B\u53CC\u51FB\u6536\u8D77\u6216\u5C55\u5F00",
+    collapseEditor: "\u6536\u8D77 Markdown \u7F16\u8F91\u5668",
+    expandEditor: "\u5C55\u5F00 Markdown \u7F16\u8F91\u5668",
+    resizeEditor: "\u62D6\u52A8\u8C03\u6574\u7F16\u8F91\u5668\u5BBD\u5EA6\uFF1B\u53CC\u51FB\u6536\u8D77\u6216\u5C55\u5F00",
+    resizeAssistant: "\u62D6\u52A8\u8C03\u6574\u52A9\u624B\u9AD8\u5EA6\uFF1B\u53CC\u51FB\u6536\u8D77\u6216\u5C55\u5F00",
+    fitAll: "\u663E\u793A\u5168\u56FE",
+    zoomIn: "\u653E\u5927",
+    zoomOut: "\u7F29\u5C0F",
+    addNode: "\u6DFB\u52A0\u8282\u70B9",
+    connectHint: "\u9009\u4E2D\u8FDE\u7EBF\u53EF\u8BBE\u7F6E\u5206\u652F\u6216\u91CD\u8BD5\u4E0A\u9650\u3002",
+    nodeKind: {
+      input: "\u8F93\u5165",
+      agent: "Agent",
+      mapAgent: "Map Agent",
+      condition: "\u6761\u4EF6",
+      merge: "\u5408\u5E76",
+      output: "\u8F93\u51FA"
+    },
+    properties: "\u8282\u70B9\u5C5E\u6027",
+    stage: "\u9636\u6BB5",
+    predicate: "\u9ED8\u8BA4\u8F93\u5165\u8C13\u8BCD",
+    logicInputs: "\u903B\u8F91\u8F93\u5165\u4E0E\u8C13\u8BCD",
+    logicInputsEmpty: "\u5C1A\u672A\u8FDE\u63A5\u8F93\u5165\uFF1B\u7EC4\u5408\u95E8\u81F3\u5C11\u9700\u8981\u4E24\u4E2A\u8F93\u5165\uFF0CIF/ELSE \u4E0E NOT \u9700\u8981\u4E00\u4E2A\u3002",
+    logicInputCount: "\u5F53\u524D\u8F93\u5165",
+    logicInputUnary: "\u8981\u6C42\u6070\u597D 1 \u4E2A",
+    logicInputAggregate: "\u8981\u6C42\u81F3\u5C11 2 \u4E2A",
+    gateTypeLabel: "\u903B\u8F91\u95E8\u7C7B\u578B",
+    gateType: {
+      ifElse: "\u662F / \u5426\uFF08IF / ELSE\uFF09",
+      and: "\u4E0E\u95E8\uFF08AND\uFF09",
+      or: "\u6216\u95E8\uFF08OR\uFF09",
+      not: "\u975E\u95E8\uFF08NOT\uFF09",
+      nand: "\u4E0E\u975E\u95E8\uFF08NAND\uFF09",
+      nor: "\u6216\u975E\u95E8\uFF08NOR\uFF09",
+      xor: "\u5F02\u6216\u95E8\uFF08XOR\uFF09",
+      xnor: "\u540C\u6216\u95E8\uFF08XNOR\uFF09"
+    },
+    gateDescription: {
+      ifElse: "\u4E00\u4E2A\u8F93\u5165\uFF1B\u6309\u771F\u503C\u9009\u62E9\u201C\u662F\u201D\u6216\u201C\u5426\u201D\u5206\u652F",
+      and: "\u81F3\u5C11\u4E24\u4E2A\u8F93\u5165\uFF1B\u5168\u90E8\u4E3A\u771F\u624D\u5411\u76EE\u6807\u4F20\u64AD\u771F\u503C",
+      or: "\u81F3\u5C11\u4E24\u4E2A\u8F93\u5165\uFF1B\u4EFB\u4E00\u4E3A\u771F\u5373\u5411\u76EE\u6807\u4F20\u64AD\u771F\u503C",
+      not: "\u4E00\u4E2A\u8F93\u5165\uFF1B\u53D6\u53CD\u540E\u6CBF\u552F\u4E00\u8F93\u51FA\u4F20\u64AD",
+      nand: "\u81F3\u5C11\u4E24\u4E2A\u8F93\u5165\uFF1BAND \u7ED3\u679C\u53D6\u53CD\u540E\u4F20\u64AD",
+      nor: "\u81F3\u5C11\u4E24\u4E2A\u8F93\u5165\uFF1BOR \u7ED3\u679C\u53D6\u53CD\u540E\u4F20\u64AD",
+      xor: "\u81F3\u5C11\u4E24\u4E2A\u8F93\u5165\uFF1B\u771F\u503C\u4E2A\u6570\u4E3A\u5947\u6570\u65F6\u7ED3\u679C\u4E3A\u771F",
+      xnor: "\u81F3\u5C11\u4E24\u4E2A\u8F93\u5165\uFF1B\u771F\u503C\u4E2A\u6570\u4E3A\u5076\u6570\u65F6\u7ED3\u679C\u4E3A\u771F"
+    },
+    chooseGateTitle: "\u9009\u62E9\u6761\u4EF6\u6846\u7684\u903B\u8F91\u95E8",
+    chooseGateIntro: "\u95E8\u4F1A\u8BA1\u7B97\u6240\u6709\u5165\u8FB9\u7684\u5E03\u5C14\u503C\u5E76\u4F20\u64AD\u771F\u5B9E\u7ED3\u679C\uFF0C\u4E0D\u53EA\u662F\u663E\u793A\u7BAD\u5934\u6807\u7B7E\u3002\u521B\u5EFA\u540E\u4ECD\u53EF\u5728\u6CA1\u6709\u51FA\u7EBF\u65F6\u4FEE\u6539\u3002",
+    chooseBranchTitle: "\u9009\u62E9\u5224\u65AD\u5206\u652F",
+    chooseBranchIntro: "\u201C\u662F\u201D\u548C\u201C\u5426\u201D\u5404\u53EA\u80FD\u8FDE\u63A5\u4E00\u4E2A\u76EE\u6807\u3002",
+    connectionWarningTitle: "\u65E0\u6CD5\u521B\u5EFA\u7BAD\u5934",
+    branchLabel: {
+      true: "\u662F",
+      false: "\u5426",
+      and: "\u4E0E",
+      or: "\u6216",
+      not: "\u975E",
+      nand: "\u4E0E\u975E",
+      nor: "\u6216\u975E",
+      xor: "\u5F02\u6216",
+      xnor: "\u540C\u6216"
+    },
+    cancel: "\u53D6\u6D88",
+    dismiss: "\u77E5\u9053\u4E86",
+    duplicateConnection: "\u8FD9\u4E24\u4E2A\u6D41\u7A0B\u6846\u4E4B\u95F4\u5DF2\u7ECF\u5B58\u5728\u7BAD\u5934\uFF0C\u4E0D\u80FD\u91CD\u590D\u8FDE\u63A5\u3002",
+    ifElseFull: "\u8FD9\u4E2A\u662F/\u5426\u6761\u4EF6\u5DF2\u7ECF\u6709\u4E24\u6761\u5206\u652F\uFF0C\u4E0D\u80FD\u518D\u62C9\u51FA\u7B2C\u4E09\u6761\u7BAD\u5934\u3002",
+    notFull: "\u975E\u95E8\u53EA\u5141\u8BB8\u4E00\u6761\u51FA\u7EBF\uFF0C\u4E0D\u80FD\u518D\u521B\u5EFA\u7BAD\u5934\u3002",
+    branchUsed: "\u8FD9\u4E2A\u5206\u652F\u5DF2\u7ECF\u8FDE\u63A5\u8FC7\u76EE\u6807\uFF1B\u201C\u662F\u201D\u548C\u201C\u5426\u201D\u5404\u53EA\u80FD\u4F7F\u7528\u4E00\u6B21\u3002",
+    gateMismatch: "\u7BAD\u5934\u903B\u8F91\u4E0E\u5F53\u524D\u95E8\u7C7B\u578B\u4E0D\u5339\u914D\u3002",
+    gateChangeBlocked: "\u8BE5\u6761\u4EF6\u6846\u5DF2\u6709\u51FA\u7EBF\u3002\u8BF7\u5148\u5220\u9664\u8FD9\u4E9B\u7BAD\u5934\uFF0C\u518D\u4FEE\u6539\u903B\u8F91\u95E8\u7C7B\u578B\u3002",
+    invalidConnection: "\u8FD9\u6761\u7BAD\u5934\u4E0D\u7B26\u5408\u5F53\u524D\u6761\u4EF6\u95E8\u89C4\u5219\u3002",
+    model: "\u6A21\u578B",
+    provider: "Provider",
+    outputSchema: "\u8F93\u51FA Schema (JSON)",
+    none: "\u65E0",
+    noFlow: "\u8FD8\u6CA1\u6709\u5DE5\u4F5C\u6D41\uFF1A\u8BF7\u8BA9 Agent \u521B\u5EFA\uFF0C\u6216\u5BFC\u5165 JSON",
+    emptyFlowHint: "\u9009\u62E9\u201C\u6587\u4EF6 \u2192 \u5BFC\u5165 JSON\u201D\uFF0C\u6216\u56DE\u5230 Session \u8BA9 Agent \u7528 flow_create \u6784\u5EFA\u5DE5\u4F5C\u6D41",
+    deleteFlowLabel: "\u5220\u9664",
+    deleteFlowTitle: "\u5220\u9664\u5DE5\u4F5C\u6D41\uFF1A",
+    deleteFlowWarningOwned: "\u8BE5\u5DE5\u4F5C\u6D41\u5C06\u4ECE\u5F53\u524D Session \u79FB\u9664\uFF1B\u63D2\u4EF6\u6258\u7BA1\u7684\u6587\u6863\u5DE5\u4F5C\u533A\u4F1A\u79FB\u5165\u56DE\u6536\u533A\uFF08deepseek-flow/trash\uFF09\u4EE5\u4FBF\u6062\u590D\uFF0C\u5916\u90E8\u81EA\u5B9A\u4E49\u76EE\u5F55\u4E0D\u4F1A\u88AB\u79FB\u52A8\u3002",
+    deleteFlowWarningShared: "\u8FD9\u662F\u5171\u4EAB\u6A21\u677F\uFF1A\u6240\u6709 Session \u90FD\u5C06\u4E0D\u518D\u770B\u5230\u5B83\uFF1B\u6258\u7BA1\u6587\u6863\u5DE5\u4F5C\u533A\u4F1A\u79FB\u5165\u56DE\u6536\u533A\u4EE5\u4FBF\u6062\u590D\u3002",
+    deleteFlowConfirm: "\u786E\u8BA4\u5220\u9664",
+    deleteFlowBusyLabel: "\u5220\u9664\u4E2D\u2026",
+    deleteFlowFailed: "\u5220\u9664\u5931\u8D25\uFF1A",
+    deleteFlowDone: "\u5DF2\u5220\u9664\uFF1A",
+    switchFlowTitle: "\u5207\u6362\u5DE5\u4F5C\u6D41\uFF1F",
+    switchFlowWarning: "\u5F53\u524D\u753B\u5E03\u6709\u672A\u5E94\u7528\u7684\u62D3\u6251\u4FEE\u6539\u548C\u672A\u4FDD\u5B58\u7684\u6587\u6863\u4FEE\u6539\uFF1B\u5207\u6362\u540E\u5C06\u4E22\u5F03\u8FD9\u4E9B\u8349\u7A3F\u3002\u5DF2\u81EA\u52A8\u5199\u5165\u78C1\u76D8\u7684 Markdown \u4E0D\u53D7\u5F71\u54CD\u3002",
+    switchFlowConfirm: "\u4E22\u5F03\u4FEE\u6539\u5E76\u5207\u6362",
+    discardedDraftSwitch: "\u5DF2\u4E22\u5F03\u8349\u7A3F\u5E76\u5207\u6362\u5DE5\u4F5C\u6D41",
+    draftRestored: "\u5DF2\u6062\u590D\u4E0A\u6B21\u672A\u5E94\u7528\u7684\u753B\u5E03\u8349\u7A3F",
+    invalidJson: "JSON \u65E0\u6548\uFF1A",
+    importOk: "\u5DF2\u5BFC\u5165\uFF1A",
+    deleteNode: "\u5220\u9664\u8282\u70B9",
+    exportOk: "\u5DF2\u5BFC\u51FA",
+    docFile: "\u6587\u6863\u6587\u4EF6\uFF08\u76F8\u5BF9 docRoot\uFF09",
+    advancedHints: "Session \u63D0\u793A\uFF08\u9AD8\u7EA7\uFF09",
+    assistant: "AI \u6587\u6863\u52A9\u624B",
+    assistModelLabel: "AI \u52A9\u624B\u4F7F\u7528\u6A21\u578B",
+    assistModelFollow: "\u8DDF\u968F\u4F1A\u8BDD",
+    assistEffortLabel: "\u601D\u8003\u5F3A\u5EA6",
+    assistEffortFollow: "\u8DDF\u968F\u4F1A\u8BDD",
+    assistEffortOff: "off",
+    assistEffortHigh: "high",
+    assistEffortMax: "max",
+    assistantTarget: "\u5F53\u524D\u6587\u6863",
+    assistantInstruction: "AI \u4F18\u5316\u8981\u6C42\uFF08\u53EF\u9009\uFF09",
+    assistantInstructionHint: "\u4F8B\u5982\uFF1A\u66F4\u5F3A\u8C03\u622A\u56FE\u8D28\u68C0\u3001\u5931\u8D25\u56DE\u9000\u548C\u4EA4\u4ED8\u6587\u4EF6",
+    aiOptimize: "AI \u4F18\u5316\u5F53\u524D\u6587\u6863",
+    logicValidation: "\u903B\u8F91\u6821\u9A8C",
+    cancelValidation: "\u53D6\u6D88\u6821\u9A8C",
+    cancelDocOptimize: "\u53D6\u6D88\u4F18\u5316",
+    cancelConfirmLogic: "AI \u6821\u9A8C\u4E2D\uFF0C\u786E\u8BA4\u53D6\u6D88\u5417\uFF1F",
+    cancelConfirmDoc: "AI \u4F18\u5316\u4E2D\uFF0C\u786E\u8BA4\u53D6\u6D88\u5417\uFF1F",
+    confirmCancel: "\u786E\u8BA4\u53D6\u6D88",
+    waitMore: "\u518D\u7B49\u7B49",
+    assistantCancelled: "\u5DF2\u8BF7\u6C42\u53D6\u6D88 Agent \u64CD\u4F5C",
+    acceptSuggestion: "\u63A5\u53D7\u4FEE\u6539",
+    discardSuggestion: "\u62D2\u7EDD\u4FEE\u6539",
+    acceptedSuggestion: "\u4F18\u5316\u65B9\u6848\u5DF2\u63A5\u53D7\u5E76\u540C\u6B65",
+    discardedSuggestion: "\u5DF2\u62D2\u7EDD\u65B9\u6848\uFF0C\u539F\u59CB\u6587\u6863\u672A\u6539\u53D8",
+    staleSuggestion: "\u539F\u6587\u5728\u65B9\u6848\u751F\u6210\u540E\u5DF2\u53D8\u5316\uFF0C\u8BF7\u62D2\u7EDD\u5E76\u91CD\u65B0\u4F18\u5316",
+    suggestionPreview: "\u5B8C\u6574 Markdown \u4FEE\u6539\u65B9\u6848",
+    proposalPending: "\u5F85\u52A0\u8F7D",
+    proposalDecision: "\u63A5\u53D7\u6216\u62D2\u7EDD\u4FEE\u6539",
+    noFindings: "\u672A\u53D1\u73B0\u9519\u8BEF\u6216\u8B66\u544A",
+    issues: "\u9879\u6821\u9A8C\u7ED3\u679C",
+    validationIdle: "\u70B9\u51FB\u201C\u903B\u8F91\u6821\u9A8C\u201D\u626B\u63CF WORKFLOW.md \u4E0E\u5168\u90E8 STEP.md",
+    validationComplete: "Agent \u903B\u8F91\u6821\u9A8C\u5B8C\u6210",
+    proposalIdle: "\u9009\u62E9\u4E00\u4E2A\u6587\u6863\uFF0C\u7136\u540E\u624B\u52A8\u70B9\u51FB\u201CAI \u4F18\u5316\u5F53\u524D\u6587\u6863\u201D",
+    expandAssistant: "\u5C55\u5F00 AI \u6587\u6863\u52A9\u624B",
+    collapseAssistant: "\u6536\u8D77 AI \u6587\u6863\u52A9\u624B",
+    assistantFailed: "\u64CD\u4F5C\u5931\u8D25\uFF1A",
+    edgeSelected: "\u5DF2\u9009\u62E9\u7BAD\u5934\uFF0C\u53EF\u914D\u7F6E\u53CD\u9988\u5FAA\u73AF\u6216\u6309 Delete \u5220\u9664",
+    edgeProperties: "\u7BAD\u5934\u5C5E\u6027",
+    edgeRoute: "\u8FDE\u7EBF",
+    deleteEdge: "\u5220\u9664\u7BAD\u5934",
+    feedbackLoop: "\u6709\u754C\u53CD\u9988\u5FAA\u73AF",
+    feedbackLoopNote: "\u53CD\u9988\u7BAD\u5934\u53EA\u8868\u8FBE\u5F53\u524D Session \u63A7\u5236\u7684\u6709\u9650\u91CD\u8BD5\uFF1B\u5B83\u4E0D\u53C2\u4E0E\u5355\u6B21\u5E03\u5C14\u6C42\u503C\uFF0C\u4E5F\u4E0D\u4F1A\u81EA\u52A8\u6267\u884C\u6B65\u9AA4\u3002\u5FC5\u987B\u586B\u5199\u4E0A\u9650\u548C\u9000\u51FA\u6761\u4EF6\u3002",
+    feedbackIterations: "\u6700\u5927\u91CD\u8BD5\u6B21\u6570",
+    feedbackExitCondition: "\u9000\u51FA\u6761\u4EF6",
+    feedbackMake: "\u6807\u8BB0\u4E3A\u53CD\u9988\u5FAA\u73AF",
+    feedbackMakeOrdinary: "\u6539\u4E3A\u666E\u901A\u6267\u884C\u7BAD\u5934",
+    feedbackConnect: "\u53CD\u9988\u8FDE\u7EBF",
+    feedbackConfigureRequired: "\u81EA\u73AF\u5DF2\u521B\u5EFA\u4E3A\u53CD\u9988\u5FAA\u73AF\uFF1B\u8BF7\u586B\u5199\u9000\u51FA\u6761\u4EF6\u540E\u518D\u5E94\u7528\u4FEE\u6539\u3002",
+    selfFeedbackRequired: "\u81EA\u73AF\u53EA\u80FD\u4F5C\u4E3A\u6709\u754C\u53CD\u9988\u5FAA\u73AF\u521B\u5EFA\u3002",
+    feedbackEdgeLabel: "\u53CD\u9988"
+  } : {
+    view: "DeepSeek Flow",
+    studio: "Flow editor",
+    editorPanel: "Editor",
+    versions: "History",
+    noVersions: "No earlier revisions yet.",
+    versionRetention: "The original and the five most recent past revisions are kept. Restoring creates a new current revision.",
+    originalVersion: "Original",
+    earliestVersion: "Earliest available",
+    restoredVersion: "Restored",
+    rsiApplied: "RSI saved and activated",
+    restoreVersion: "Restore as new revision",
+    liveRun: "Live progress",
+    liveCount: "Steps with reported outcomes",
+    evaluations: "Recent evaluations",
+    previousScore: "Previous",
+    stable: "Stable",
+    confirmScore: "Confirm",
+    iterate: "Iterate",
+    streak: "Passing streak",
+    userFeedback: "User feedback",
+    passed: "Pass",
+    failedScore: "Fail",
+    closeScores: "Close",
+    liveRunIdle: "No live progress yet",
+    liveRunHint: "Waiting for the first step from this session",
+    liveRunCurrent: "Current step",
+    liveRunFocus: "Focus current step",
+    liveRunStatus: {
+      running: "Running",
+      completed: "Completed",
+      failed: "Failed",
+      cancelled: "Cancelled"
+    },
+    liveRunStepStatus: {
+      running: "Running",
+      done: "Done",
+      failed: "Failed",
+      skipped: "Skipped"
+    },
+    ready: "Ready",
+    saving: "Saving\u2026",
+    saved: "Saved",
+    autoSaving: "Syncing Markdown\u2026",
+    autoSaved: "Markdown written",
+    shared: "Shared",
+    flowSwitcherTitle: "Switch workflow",
+    flowSwitcherEmpty: "No workflow yet",
+    flowSwitcherPlaceholder: "Choose a workflow\u2026",
+    flowGroupCurrent: "Current session",
+    flowGroupShared: "Shared templates",
+    flowGroupHistory: "Other sessions",
+    noFlowWithHistory: "No workflow in this session yet",
+    emptyFlowHintWithHistory: "Pick a past workflow from the dropdown above, use File \u2192 Import JSON, or return to the Session and let the Agent create one with flow_create",
+    flowNotFound: "Workflow not found",
+    fileMenu: "File",
+    importLabel: "Import JSON",
+    exportLabel: "Export JSON",
+    save: "Save",
+    topologyApply: "Apply changes",
+    topologyApplyTitle: "Apply these topology changes?",
+    topologyApplyWarning: "Boxes, logic gates, and arrows will pass deterministic validation, then a current-main-Session-bound Agent will review and rebuild them only when necessary. The result is saved atomically only after all checks pass. The Agent never rewrites existing Markdown prose; generated topology indexes update with the structure.",
+    topologyApplyConfirm: "Confirm with main Session",
+    topologyPending: "Please save the workflow first (topology changes pending)",
+    topologyApplying: "Main Session is reviewing topology\u2026",
+    topologyApplied: "Topology changes validated and applied",
+    topologyAppliedWithNewDraft: "The submitted topology was applied; newer edits made during review remain a pending draft",
+    topologyApplyFailed: "Topology was not written; the draft is preserved: ",
+    topologyApplyFirst: "Apply the new workflow topology before saving its Markdown",
+    topologyNoChanges: "No topology changes to apply",
+    topologyAlreadyPersisted: "The main Session already saved this topology; Studio synced it without another review",
+    topologySessionSynced: "Synced the latest topology saved by the main Session",
+    documentSessionConflict: "The Session changed these documents. Copy your unsaved edits, reload and merge them before saving.",
+    topologySessionConflict: "The main Session and canvas both changed topology; the canvas draft was preserved for merging",
+    activeFlowFollowed: "Following the active DSF skill workflow",
+    activeFlowFollowSkipped: "A DSF skill activated another workflow; save or discard your current edits before switching",
+    residentToggleLabel: "Resident Skill",
+    residentShort: "Resident",
+    documentsShort: "Docs",
+    residentOn: "On",
+    residentOff: "Off",
+    residentUndecided: "Not chosen",
+    residentToggleTitle: "Resident Skill: keep DeepSeek Flow always active and take over skill-creator",
+    residentTitle: "Make DeepSeek Flow your resident Skill?",
+    residentDescription: "A resident Skill stays active in every session without a slash command or an explicit skill load, and takes over the built-in skill-creator: every request to create, design, edit, or package a skill goes through DeepSeek Flow. You can switch it on or off in the toolbar at any time.",
+    residentEnable: "Enable resident",
+    residentDisable: "Not now",
+    residentEnabledMessage: "Resident Skill enabled: DeepSeek Flow now owns skill-creator",
+    residentDisabledMessage: "Resident Skill disabled: normal skill mode restored",
+    hiddenFinalizeApplying: "Finalizing external file changes directly\u2026",
+    hiddenFinalizeApplied: "External file changes were finalized without another main-Session review",
+    hiddenFinalizeFailed: "Automatic finalize did not complete; the normal Apply flow remains available: ",
+    topologyNodes: "Boxes",
+    topologyEdges: "Arrows",
+    undo: "Undo",
+    redo: "Redo",
+    tidy: "Auto layout",
+    flow: "Flow",
+    documents: "Workflow docs",
+    workflowDoc: "Master workflow",
+    stepDocs: "Step workspaces",
+    openDocument: "Select a Markdown file to edit",
+    markdownContent: "Markdown content",
+    docRoot: "Document workspace",
+    filePath: "File",
+    documentFirst: "Docs first",
+    documentFirstNote: "Follow WORKFLOW.md and read the active step.",
+    collapseDocs: "Collapse workflow documents",
+    expandDocs: "Expand workflow documents",
+    resizeDocs: "Drag to resize the document rail; double-click to collapse or expand",
+    collapseEditor: "Collapse Markdown editor",
+    expandEditor: "Expand Markdown editor",
+    resizeEditor: "Drag to resize the editor; double-click to collapse or expand",
+    resizeAssistant: "Drag to resize the assistant; double-click to collapse or expand",
+    fitAll: "Fit all",
+    zoomIn: "Zoom in",
+    zoomOut: "Zoom out",
+    addNode: "Add node",
+    connectHint: "Select a connection to edit its branch or retry limit.",
+    nodeKind: {
+      input: "Input",
+      agent: "Agent",
+      mapAgent: "Map Agent",
+      condition: "Condition",
+      merge: "Merge",
+      output: "Output"
+    },
+    properties: "Node properties",
+    stage: "Stage",
+    predicate: "Default input predicate",
+    logicInputs: "Logic inputs and predicates",
+    logicInputsEmpty: "No input is connected. Aggregate gates need at least two inputs; IF/ELSE and NOT need one.",
+    logicInputCount: "Current inputs",
+    logicInputUnary: "exactly 1 required",
+    logicInputAggregate: "at least 2 required",
+    gateTypeLabel: "Logic gate",
+    gateType: {
+      ifElse: "Yes / No (IF / ELSE)",
+      and: "AND gate",
+      or: "OR gate",
+      not: "NOT gate",
+      nand: "NAND gate",
+      nor: "NOR gate",
+      xor: "XOR gate",
+      xnor: "XNOR gate"
+    },
+    gateDescription: {
+      ifElse: "One input; select the Yes or No branch from its truth value",
+      and: "Two or more inputs; propagate true only when every input is true",
+      or: "Two or more inputs; propagate true when any input is true",
+      not: "One input; invert it and propagate through the single output",
+      nand: "Two or more inputs; invert the AND result",
+      nor: "Two or more inputs; invert the OR result",
+      xor: "Two or more inputs; true when an odd number of inputs are true",
+      xnor: "Two or more inputs; true when an even number of inputs are true"
+    },
+    chooseGateTitle: "Choose a logic gate",
+    chooseGateIntro: "The gate computes incoming Boolean values and propagates a real result; it is not just an arrow label. You can change it while it has no outgoing arrows.",
+    chooseBranchTitle: "Choose a decision branch",
+    chooseBranchIntro: "Yes and No can each connect to one target only.",
+    connectionWarningTitle: "Cannot create arrow",
+    branchLabel: {
+      true: "Yes",
+      false: "No",
+      and: "AND",
+      or: "OR",
+      not: "NOT",
+      nand: "NAND",
+      nor: "NOR",
+      xor: "XOR",
+      xnor: "XNOR"
+    },
+    cancel: "Cancel",
+    dismiss: "Got it",
+    duplicateConnection: "An arrow already connects these two boxes.",
+    ifElseFull: "This Yes/No condition already has both branches; a third arrow is not allowed.",
+    notFull: "A NOT gate allows only one outgoing arrow.",
+    branchUsed: "That branch is already connected; Yes and No can each be used once.",
+    gateMismatch: "The arrow logic does not match the selected gate.",
+    gateChangeBlocked: "This condition already has outgoing arrows. Delete them before changing the logic gate.",
+    invalidConnection: "This arrow violates the current condition-gate rules.",
+    model: "Model",
+    provider: "Provider",
+    outputSchema: "Output schema (JSON)",
+    none: "None",
+    noFlow: "No flow yet: ask the Agent to create one, or import JSON",
+    emptyFlowHint: "Use File \u2192 Import JSON, or return to the Session and let the Agent build one with flow_create",
+    deleteFlowLabel: "Delete",
+    deleteFlowTitle: "Delete workflow: ",
+    deleteFlowWarningOwned: "This workflow will be removed from the current Session; managed document workspaces move to the trash area (deepseek-flow/trash) for recovery. External custom folders are never moved.",
+    deleteFlowWarningShared: "This is a shared template: no Session will see it anymore; managed document workspaces move to the trash area for recovery.",
+    deleteFlowConfirm: "Delete",
+    deleteFlowBusyLabel: "Deleting\u2026",
+    deleteFlowFailed: "Delete failed: ",
+    deleteFlowDone: "Deleted: ",
+    switchFlowTitle: "Switch workflow?",
+    switchFlowWarning: "The canvas has unapplied topology changes and unsaved document edits; switching discards those drafts. Markdown already synced to disk is unaffected.",
+    switchFlowConfirm: "Discard and switch",
+    discardedDraftSwitch: "Draft discarded; switched workflow",
+    draftRestored: "Restored your last unapplied canvas draft",
+    invalidJson: "Invalid JSON: ",
+    importOk: "Imported: ",
+    deleteNode: "Delete node",
+    exportOk: "Exported",
+    docFile: "Doc file (relative to docRoot)",
+    advancedHints: "Session hints (advanced)",
+    assistant: "AI",
+    assistModelLabel: "Model used by the AI assistant",
+    assistModelFollow: "Follow session",
+    assistEffortLabel: "Reasoning effort",
+    assistEffortFollow: "Follow session",
+    assistEffortOff: "Off",
+    assistEffortHigh: "High",
+    assistEffortMax: "Max",
+    assistantTarget: "Current document",
+    assistantInstruction: "AI optimization request (optional)",
+    assistantInstructionHint: "For example: emphasize screenshot QA, fallback and deliverables",
+    aiOptimize: "AI optimize current doc",
+    logicValidation: "Logic validation",
+    cancelValidation: "Cancel validation",
+    cancelDocOptimize: "Cancel optimization",
+    cancelConfirmLogic: "AI validation is in progress. Cancel it?",
+    cancelConfirmDoc: "AI optimization is in progress. Cancel it?",
+    confirmCancel: "Confirm cancel",
+    waitMore: "Not yet",
+    assistantCancelled: "Agent cancellation requested",
+    acceptSuggestion: "Accept changes",
+    discardSuggestion: "Reject changes",
+    acceptedSuggestion: "Optimization accepted and syncing",
+    discardedSuggestion: "Proposal rejected; original document unchanged",
+    staleSuggestion: "The source changed after this proposal; undo and optimize again",
+    suggestionPreview: "Full Markdown proposal",
+    proposalPending: "Waiting to load",
+    proposalDecision: "Accept or reject changes",
+    noFindings: "No errors or warnings found",
+    issues: "validation findings",
+    validationIdle: "Click Logic validation to scan WORKFLOW.md and every STEP.md",
+    validationComplete: "Agent logic validation completed",
+    proposalIdle: "Select one document, then manually click AI optimize current doc",
+    expandAssistant: "Expand AI document assistant",
+    collapseAssistant: "Collapse AI document assistant",
+    assistantFailed: "Operation failed: ",
+    edgeSelected: "Arrow selected; configure bounded feedback or press Delete to remove",
+    edgeProperties: "Arrow properties",
+    edgeRoute: "Route",
+    deleteEdge: "Delete arrow",
+    feedbackLoop: "Bounded feedback loop",
+    feedbackLoopNote: "A feedback arrow describes finite retries controlled by the current Session. It is not part of one-pass Boolean evaluation and never runs steps automatically. Set a limit and an exit condition.",
+    feedbackIterations: "Maximum retry attempts",
+    feedbackExitCondition: "Exit condition",
+    feedbackMake: "Mark as feedback loop",
+    feedbackMakeOrdinary: "Make ordinary execution arrow",
+    feedbackConnect: "Feedback",
+    feedbackConfigureRequired: "The self-loop was created as feedback. Set its exit condition before applying changes.",
+    selfFeedbackRequired: "A self-loop can only be created as bounded feedback.",
+    feedbackEdgeLabel: "Retry"
+  };
+}
+
+// src/client/styles.js
+var styles = String.raw`
+.deepseek-flow-root{--df-border:var(--dsw-alias-border-l1);--df-border-strong:var(--dsw-alias-border-l2);--df-bg:var(--dsw-alias-bg-base);--df-layer:var(--dsw-alias-bg-layer-1);--df-layer-2:var(--dsw-alias-bg-layer-2);--df-brand:var(--dsw-alias-brand-primary);--df-accent:var(--dsw-alias-state-business-primary,var(--dsw-alias-link,var(--df-brand)));--df-on-brand:var(--dsw-alias-label-primary-inverse,var(--dsw-alias-label-reverse,var(--df-bg)));--df-ink:var(--dsw-alias-label-primary);--df-ink-2:var(--dsw-alias-label-secondary);--df-ok:var(--dsw-alias-state-success-primary);--df-warn:var(--dsw-alias-state-warn-primary);--df-err:var(--dsw-alias-state-error-primary);position:relative;inset:auto;width:100%;height:100%;max-height:100vh;min-height:0;display:grid;grid-template-rows:minmax(0,1fr);background:var(--df-bg);color:var(--df-ink);font:13px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
+.deepseek-flow-root *{box-sizing:border-box}
+.deepseek-flow-root button,.deepseek-flow-root input,.deepseek-flow-root select,.deepseek-flow-root textarea{font:inherit}
+.deepseek-flow-root button{cursor:pointer}
+.df-footer{grid-column:1/-1;display:flex;align-items:center;min-width:0;padding:3px 12px;gap:12px;background:var(--df-layer);border-top:1px solid var(--df-border)}
+.df-run-strip{grid-column:1/-1;min-width:0;container-type:inline-size}
+.df-confirm.df-versions{width:min(760px,94vw);color:var(--df-ink)}
+.df-versions select{max-width:100%;padding:6px;color:var(--df-ink);background:var(--df-layer-2);border:1px solid var(--df-border);border-radius:6px}
+.df-versions__docs{max-height:54vh;overflow:auto;margin-top:12px;overscroll-behavior:contain}
+.df-versions summary{padding:5px;cursor:pointer;font-weight:600}
+.df-versions pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--df-layer-2);padding:10px;font:12px/1.6 ui-monospace,monospace}
+.df-versions::backdrop{background:color-mix(in srgb,var(--df-bg) 70%,transparent)}
+.df-titlebar__rev{margin-left:auto;color:var(--df-ink-2);font:9px/1 ui-monospace,SFMono-Regular,Menlo,monospace;opacity:.72}
+.df-main{min-height:0;overflow:hidden;container-type:inline-size}
+.df-toolbar{grid-column:1/-1;min-width:0;min-height:48px;display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--df-layer);border-bottom:1px solid var(--df-border);flex-wrap:wrap;position:relative;z-index:8}
+.df-toolbar>*{flex:none}
+.df-toolbar .df-toolbar__spacer{flex:1 0 0}
+.df-toolbar .df-btn{font-size:12px;line-height:18px;min-height:31px;padding:5px 9px}
+.df-toolbar .df-btn[aria-pressed=true]{border-color:var(--df-accent);color:var(--df-accent)}
+.df-toolbar .df-btn.is-primary:disabled{color:var(--df-ink-2);border-color:var(--df-border);background:var(--df-layer)}
+.df-file-menu{position:relative}
+.df-file-menu summary{list-style:none;cursor:pointer}
+.df-file-menu summary::-webkit-details-marker{display:none}
+.df-file-menu summary::after{content:"⌄";margin-left:7px;color:var(--df-ink-2)}
+.df-file-actions{position:absolute;top:calc(100% + 5px);left:0;min-width:144px;display:grid;gap:2px;background:var(--df-layer);border-radius:10px;padding:4px;box-shadow:0 8px 24px color-mix(in srgb,var(--df-ink) 12%,transparent);border:1px solid var(--df-border-strong)}
+.df-file-actions .df-btn{border-color:transparent;text-align:left}
+.df-file-actions .df-btn:hover{transform:none;background:var(--df-layer-2)}
+.df-file-actions .df-btn:last-child{border-top-color:var(--df-border);border-radius:0 0 6px 6px}
+@container (max-width:940px){.df-toolbar{gap:5px;padding:6px 8px}.df-toolbar .df-btn{padding:4px 6px;font-size:11px}.df-toolbar select{max-width:19cqw}}
+.df-toolbar select{max-width:min(32vw,260px)}
+@container (max-width:870px){.df-toolbar select{max-width:clamp(112px,20cqw,166px)}}
+@container (max-width:690px){.df-toolbar select{max-width:clamp(110px,28cqw,180px)}.df-toolbar .df-toolbar__spacer{display:none}}
+.df-toolbar>label{display:flex;align-items:center;gap:7px;color:var(--df-ink-2);font-size:12px}
+.df-toolbar select,.df-toolbar input,.df-toolbar textarea{border:1px solid var(--df-border-strong);border-radius:7px;background:var(--df-layer-2);color:var(--df-ink);padding:6px 8px;outline:0}
+.df-toolbar input:focus,.df-toolbar select:focus,.df-toolbar textarea:focus{border-color:var(--df-brand)}
+.df-btn{border:1px solid var(--df-border-strong);border-radius:8px;background:var(--df-layer-2);color:var(--df-ink);padding:6px 11px;transition:border-color .15s ease,transform .15s ease,background .15s ease}
+.df-btn:hover{border-color:var(--df-brand);transform:translateY(-1px)}
+.df-btn.is-primary{border-color:var(--df-brand);background:var(--df-brand);color:var(--df-on-brand);font-weight:650}
+.df-btn.is-ghost{background:transparent}
+.df-btn:disabled{opacity:.5;cursor:default}
+ .df-btn.is-disabled{opacity:.45;cursor:not-allowed}
+.df-status{color:var(--df-ink-2);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.df-studio{position:relative;height:100%;display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;min-height:0;min-width:0;background:var(--df-bg);overflow:hidden}
+.df-canvas-shell{container-type:inline-size;position:relative;flex:1;min-width:0;display:flex;flex-direction:column;background:var(--df-bg);overflow:hidden}
+.df-canvas-stage{position:relative;flex:1;min-height:0;display:flex;overflow:hidden}
+.df-canvas{flex:1;min-height:0;position:relative;overflow:hidden;touch-action:none;user-select:none;background-color:var(--df-bg);background-image:radial-gradient(circle,var(--df-border-strong) 1.1px,transparent 1.2px),radial-gradient(circle at 50% 0%,color-mix(in srgb,var(--df-brand) 6%,transparent),transparent 42%);background-size:24px 24px,100% 100%;cursor:grab}
+.df-canvas.is-panning{cursor:grabbing}
+.df-graph__stage{position:absolute;left:0;top:0;width:1px;height:1px;transform-origin:0 0;will-change:transform}
+.df-graph__edges{position:absolute;left:0;top:0;width:1px;height:1px;overflow:visible;pointer-events:none}
+.df-graph__edge{fill:none!important;stroke:color-mix(in srgb,var(--df-ink-2) 65%,var(--df-border));stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke;pointer-events:none}
+@supports (fill:context-stroke){.df-graph__edges marker path{fill:context-stroke}}
+.df-graph__edge.is-selected{stroke:var(--df-accent);stroke-width:2.6;filter:drop-shadow(0 0 4px color-mix(in srgb,var(--df-brand) 58%,transparent))}
+.df-graph__edge.is-feedback{stroke:var(--df-warn);stroke-dasharray:8 5;filter:drop-shadow(0 0 2px color-mix(in srgb,var(--df-warn) 42%,transparent))}
+.df-graph__edge-hit{fill:none!important;stroke:transparent;stroke-width:18;vector-effect:non-scaling-stroke;pointer-events:stroke;cursor:pointer}
+.df-graph__connection{fill:none!important;stroke:var(--df-brand);stroke-width:2;stroke-dasharray:7 5;vector-effect:non-scaling-stroke;pointer-events:none}
+.df-graph__label-bg{fill:var(--df-layer);stroke:var(--df-border);stroke-width:1;vector-effect:non-scaling-stroke}
+.df-graph__label{fill:var(--df-ink);font-size:10px;font-weight:750;text-anchor:middle;dominant-baseline:middle;pointer-events:none}
+.df-graph__node{position:absolute;width:208px;height:116px;pointer-events:auto;cursor:grab}
+.df-graph__node.is-dragging{cursor:grabbing}
+.df-graph__node.is-connect-target{outline:2px solid var(--df-brand);outline-offset:3px;box-shadow:0 0 0 4px color-mix(in srgb,var(--df-brand) 14%,transparent),0 10px 28px color-mix(in srgb,var(--df-ink) 18%,transparent)}
+.df-graph__node.is-connect-target .df-graph__handle--target{transform:translateY(-50%) scale(1.25);background:var(--df-brand)}
+.df-graph__handle{position:absolute;z-index:4;top:50%;width:13px;height:13px;padding:0;border:2px solid var(--df-bg);border-radius:50%;background:var(--df-brand);transform:translateY(-50%);cursor:crosshair;box-shadow:0 0 0 1px color-mix(in srgb,var(--df-brand) 65%,var(--df-border-strong));transition:transform .14s ease,box-shadow .14s ease}
+.df-graph__handle:hover,.df-graph__handle:focus-visible{transform:translateY(-50%) scale(1.18);box-shadow:0 0 0 5px color-mix(in srgb,var(--df-brand) 18%,transparent);outline:0}
+.df-graph__handle--target{left:-6px}
+.df-graph__handle--source{right:-6px}
+.df-graph__controls{position:absolute;z-index:8;left:12px;bottom:12px;display:grid;border:1px solid var(--df-border-strong);border-radius:9px;overflow:hidden;background:var(--df-layer);box-shadow:0 8px 20px color-mix(in srgb,var(--df-ink) 9%,transparent)}
+.df-graph__controls button{width:32px;height:30px;border:0;border-bottom:1px solid var(--df-border);background:var(--df-layer-2);color:var(--df-ink);font-weight:750}
+.df-graph__controls button:last-child{border-bottom:0}
+.df-graph__controls button:hover{background:color-mix(in srgb,var(--df-brand) 10%,var(--df-layer-2));color:var(--df-brand)}
+.df-empty-flow{position:absolute;inset:0;z-index:6;display:grid;place-items:center;padding:24px;pointer-events:none}
+.df-empty-flow__card{max-width:430px;padding:22px 26px;border:1px dashed var(--df-border-strong);border-radius:14px;background:var(--df-layer);color:var(--df-ink-2);font-size:12px;line-height:1.7;text-align:center;box-shadow:0 10px 30px color-mix(in srgb,var(--df-ink) 10%,transparent)}
+.df-empty-flow__card strong{display:block;margin-bottom:6px;color:var(--df-ink);font-size:13px}
+.df-topology-apply{position:absolute;z-index:14;right:18px;bottom:18px;display:flex;filter:drop-shadow(0 10px 22px color-mix(in srgb,var(--df-ink) 20%,transparent))}
+.deepseek-flow-root .df-topology-apply>.df-btn{min-height:42px;display:inline-flex;align-items:center;gap:8px;padding:8px 13px;border-radius:12px}
+.df-topology-apply__icon{display:grid;place-items:center;width:20px;height:20px;border-radius:50%;background:color-mix(in srgb,var(--df-on-brand) 20%,transparent);font-size:12px;font-weight:850}
+.df-topology-apply__count{display:grid;place-items:center;min-width:20px;height:20px;padding:0 5px;border-radius:999px;background:color-mix(in srgb,var(--df-on-brand) 18%,transparent);font-size:10px;font-weight:800}
+.df-node{display:flex;flex-direction:column;width:100%;height:100%;padding:9px 14px;border:1px solid var(--df-border-strong);border-radius:12px;background:color-mix(in srgb,var(--df-layer) 96%,var(--df-brand) 4%);color:var(--df-ink);box-shadow:0 8px 24px color-mix(in srgb,var(--df-ink) 9%,transparent);transition:border-color .16s ease,box-shadow .16s ease,transform .16s ease;overflow:hidden}
+.df-node:hover{border-color:color-mix(in srgb,var(--df-brand) 55%,var(--df-border-strong));box-shadow:0 12px 30px color-mix(in srgb,var(--df-ink) 12%,transparent)}
+.df-node.is-selected{border-color:var(--df-brand);box-shadow:0 0 0 3px color-mix(in srgb,var(--df-brand) 18%,transparent),0 12px 30px color-mix(in srgb,var(--df-ink) 12%,transparent)}
+.df-node__kind{font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:var(--df-ink-2);margin-bottom:2px}
+.df-node__label{font-weight:650;font-size:13px;word-break:break-word}
+.df-node__prompt{margin:4px 0;line-height:1.35;min-height:0;font-size:11px;color:var(--df-ink-2);white-space:pre-wrap;max-height:34px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.df-node__file{margin-top:auto;padding-top:4px;flex:none;border-top:1px solid var(--df-border);font:10px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--df-ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.df-node .df-node__label{flex:none;font-size:var(--df-node-title,14px);line-height:1.22;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.df-node .df-node__kind,.df-node .df-node__run{flex:none;font-size:var(--df-node-meta,10px)}
+.df-graph__stage.is-overview .df-node{justify-content:center;gap:5px}
+.df-graph__stage.is-overview .df-node__file,.df-graph__stage.is-overview .df-node__prompt{display:none}
+.df-graph__stage.is-overview .df-node__run{position:static;align-self:flex-start;max-width:100%}
+.df-graph__stage.is-overview .df-node:has(.df-node__run) .df-node__kind{display:none}
+.df-graph__stage.is-overview .df-node__kind{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.df-node--input .df-node__kind{color:var(--df-ok)}
+.df-node--agent .df-node__kind{color:var(--df-brand)}
+.df-node--mapAgent .df-node__kind{color:var(--df-warn)}
+.df-node--condition .df-node__kind{color:var(--df-warn)}
+.df-node--merge .df-node__kind{color:var(--df-ink-2)}
+.df-node--output .df-node__kind{color:var(--df-accent)}
+.df-docrail{min-width:0;width:auto;display:flex;flex-direction:column;background:var(--df-layer);min-height:0;overflow:hidden}
+.df-docrail.is-collapsed{visibility:hidden;pointer-events:none}
+.df-docrail__head{position:relative;min-height:58px;padding:12px 14px 10px;border-bottom:1px solid var(--df-border)}
+.df-docrail__title{font-size:13px;font-weight:700;color:var(--df-ink)}
+.df-docrail__note{margin-top:3px;font-size:10px;line-height:1.45;color:var(--df-ink-2)}
+.df-docrail__list{flex:1 1 0;height:0;min-height:0;overflow:auto;overscroll-behavior:contain;padding:9px;display:flex;flex-direction:column;gap:6px;scrollbar-width:thin}
+.df-docgroup{padding:5px 7px 2px;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--df-ink-2)}
+.df-docitem{width:100%;display:grid;grid-template-columns:24px minmax(0,1fr);gap:9px;align-items:center;text-align:left;border:1px solid transparent;border-radius:10px;background:transparent;color:var(--df-ink);padding:8px}
+.df-docitem:hover{background:var(--df-layer-2);border-color:var(--df-border)}
+.df-docitem.is-active{background:color-mix(in srgb,var(--df-accent) 10%,var(--df-layer));border-color:color-mix(in srgb,var(--df-accent) 45%,var(--df-border));color:var(--df-accent)}
+.df-docitem__icon{width:24px;height:28px;border:1px solid currentColor;border-radius:5px;display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:800;opacity:.76}
+.df-docitem__label{display:block;font-size:12px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.df-docitem__path{display:block;font:9px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--df-ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.df-inspector{min-width:0;width:auto;height:100%;max-height:100%;display:flex;flex-direction:column;background:var(--df-layer);overflow:hidden;min-height:0}
+ .df-inspector__scroll{flex:1 1 0;height:0;min-height:0;overflow:auto;overscroll-behavior:contain;padding:15px;display:flex;flex-direction:column;gap:11px;scrollbar-width:thin}
+ .df-inspector__scroll>*{flex-shrink:0}
+ .df-inspector>*{flex-shrink:0}
+.df-inspector.is-collapsed{visibility:hidden;pointer-events:none;padding:0}
+.df-inspector h3{margin:0;font-size:14px;color:var(--df-ink)}
+.df-inspector label{display:grid;gap:4px;color:var(--df-ink-2);font-size:12px}
+.df-inspector input,.df-inspector select,.df-inspector textarea{width:100%;border:1px solid var(--df-border-strong);border-radius:7px;background:var(--df-layer-2);color:var(--df-ink);padding:6px 8px;outline:0}
+.df-inspector textarea{min-height:92px;resize:none;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;line-height:1.55}
+.df-inspector textarea.df-markdown-editor{min-height:300px;max-height:60vh;resize:none;background:var(--df-bg);border-radius:10px;overflow-y:auto;scrollbar-width:thin}
+.df-advanced{border:1px solid var(--df-border);border-radius:9px;background:var(--df-layer-2);padding:0 9px}
+.df-advanced summary{cursor:pointer;padding:8px 0;color:var(--df-ink-2);font-size:11px;font-weight:650}
+.df-advanced__content{display:grid;gap:9px;padding:0 0 10px}
+.df-pathbox{display:flex;flex-direction:column;gap:2px;padding:9px 10px;border:1px solid var(--df-border);border-radius:9px;background:var(--df-layer-2)}
+.df-pathbox__label{font-size:10px;color:var(--df-ink-2)}
+.df-pathbox__value{font:10px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--df-ink);word-break:break-all}
+.df-path-details summary{color:var(--df-ink-2);font-size:12px;cursor:pointer}
+.df-path-details[open] summary{margin-bottom:5px}
+.df-inspector .df-master-editor{flex:1;grid-template-rows:auto minmax(240px,1fr)}
+.df-inspector .df-master-editor textarea.df-markdown-editor{min-height:0;max-height:none;font-size:12px;line-height:1.6;padding:10px}
+.df-inspector .df-empty{color:var(--df-ink-2);font-size:12px}
+.df-addbar{flex:none;display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:8px 14px;border-top:1px solid var(--df-border);background:var(--df-layer)}
+.df-addbar button{font-size:11px;padding:4px 8px}
+@container (max-width:820px){.df-connect-hint{display:none}.df-addbar{padding:7px;gap:5px}.df-addbar button{padding:4px 6px}}
+.df-connect-hint{margin-left:auto;color:var(--df-ink-2);font-size:10px;line-height:1.4;white-space:normal}
+.df-iconbtn{width:32px;height:32px;padding:0;display:inline-flex;align-items:center;justify-content:center;font-size:16px}
+.df-splitter{position:relative;z-index:12;min-width:9px;width:9px;cursor:col-resize;touch-action:none;background:var(--df-layer);outline:0}
+.df-splitter::before{content:"";position:absolute;inset:0 3px;background:var(--df-border)}
+.df-splitter::after{content:"";position:absolute;top:50%;left:50%;width:3px;height:42px;transform:translate(-50%,-50%);border-radius:999px;background:var(--df-border-strong);box-shadow:0 -7px 0 var(--df-border-strong),0 7px 0 var(--df-border-strong)}
+.df-splitter:hover::before,.df-splitter:focus-visible::before,.df-splitter.is-dragging::before{inset:0 2px;background:var(--df-brand)}
+.df-splitter.is-collapsed{background:color-mix(in srgb,var(--df-brand) 5%,var(--df-layer))}
+.df-splitter.is-collapsed::after{background:var(--df-brand);box-shadow:0 -7px 0 var(--df-brand),0 7px 0 var(--df-brand)}
+.df-assistant-splitter{position:relative;z-index:10;flex:none;height:8px;cursor:row-resize;touch-action:none;background:var(--df-layer)}
+.df-assistant-splitter::before{content:"";position:absolute;inset:3px 0;background:var(--df-border)}
+.df-assistant-splitter::after{content:"";position:absolute;left:50%;top:50%;width:44px;height:3px;transform:translate(-50%,-50%);border-radius:999px;background:var(--df-border-strong)}
+.df-assistant-splitter:hover::before,.df-assistant-splitter:focus-visible::before,.df-assistant-splitter.is-dragging::before{inset:2px 0;background:var(--df-brand)}
+.df-assistant{flex:none;background:var(--df-layer);min-height:44px;display:flex;flex-direction:column;overflow:hidden}
+.df-assistant.is-open{max-height:min(440px,54%)}
+.df-assistant__head{height:46px;flex:none;display:flex;align-items:center;gap:8px;padding:7px 14px}
+.df-assistant__spark{width:27px;height:27px;border-radius:8px;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--df-brand) 12%,var(--df-layer));color:var(--df-brand);font-weight:800}
+.df-assistant__title{font-size:11px;font-weight:750;color:var(--df-ink);white-space:nowrap}
+.df-assistant__target{max-width:190px;padding:3px 8px;border:1px solid var(--df-border);border-radius:999px;color:var(--df-ink-2);font:9px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ .df-assist-menu-wrap{position:relative;display:flex;align-items:center;flex:none}
+ .deepseek-flow-root .df-assist-menu-btn{display:inline-flex;align-items:center;gap:4px;max-width:170px;border:1px solid var(--df-border-strong);border-radius:999px;background:var(--df-layer-2);color:var(--df-ink);padding:2px 8px;font-size:9px;line-height:1.35;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ .deepseek-flow-root .df-assist-menu-btn:hover{border-color:var(--df-brand)}
+ .deepseek-flow-root .df-assist-menu-caret{font-size:8px;color:var(--df-ink-2);flex:none}
+ .df-assist-menu{position:absolute;top:calc(100% + 6px);left:0;z-index:40;min-width:230px;max-height:340px;overflow-y:auto;display:flex;flex-direction:column;gap:2px;padding:6px;border:1px solid var(--df-border-strong);border-radius:14px;background:var(--df-layer);box-shadow:0 14px 36px color-mix(in srgb,var(--df-ink) 16%,transparent)}
+ .deepseek-flow-root .df-assist-menu-item{display:flex;align-items:center;gap:6px;text-align:left;border:0;border-radius:10px;background:transparent;color:var(--df-ink);padding:8px 11px;font-size:11px;cursor:pointer}
+ .deepseek-flow-root .df-assist-menu-item:hover{background:var(--df-layer-2)}
+ .deepseek-flow-root .df-assist-menu-back{display:flex;align-items:center;border:0;border-radius:10px;background:transparent;color:var(--df-ink-2);padding:7px 11px;font-size:11px;cursor:pointer}
+ .deepseek-flow-root .df-assist-menu-back:hover{background:var(--df-layer-2)}
+.df-assistant__actions{margin-left:auto;display:flex;align-items:center;gap:6px;flex:none}
+.df-assistant__head .df-btn{font-size:10px;padding:4px 8px}
+.df-assistant__toggle{width:28px;height:28px;padding:0;font-size:14px}
+.df-assistant__body{min-height:0;flex:1;display:grid;grid-template-columns:minmax(230px,.72fr) minmax(360px,1.28fr);gap:10px;padding:0 14px 12px;overflow:hidden}
+.df-assistant__control{display:flex;min-width:0;min-height:0;flex-direction:column;gap:7px;padding:9px;border:1px solid var(--df-border);border-radius:12px;background:var(--df-layer-2);overflow:hidden}
+.df-assistant__control label{flex:none;font-size:10px;color:var(--df-ink-2)}
+.df-assistant__control input,.df-assistant__preview textarea{width:100%;border:1px solid var(--df-border-strong);border-radius:8px;background:var(--df-layer-2);color:var(--df-ink);padding:7px 9px;outline:0}
+.df-assistant__control input:focus,.df-assistant__preview textarea:focus{border-color:var(--df-brand)}
+.df-assistant__summary{display:flex;align-items:center;gap:6px;font-size:10px;color:var(--df-ink-2);min-height:24px}
+.df-count{appearance:none;padding:2px 7px;border-radius:999px;background:var(--df-layer-2);border:1px solid var(--df-border);font-size:9px;line-height:1.4;cursor:pointer}
+.df-count.is-error{color:var(--df-err)}
+.df-count.is-warning{color:var(--df-warn)}
+.df-count:hover,.df-count:focus-visible{border-color:currentColor;outline:0}
+.df-count.is-active{background:color-mix(in srgb,currentColor 14%,var(--df-layer-2));border-color:currentColor;box-shadow:inset 0 0 0 1px currentColor}
+.df-findings{flex:1 1 0;height:0;min-height:0;overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:5px;padding-right:3px;scrollbar-width:thin}
+.df-finding{display:grid;grid-template-columns:7px minmax(0,1fr);gap:7px;width:100%;text-align:left;border:0;border-radius:7px;background:var(--df-layer-2);color:var(--df-ink);padding:6px 8px}
+.df-finding:hover{background:color-mix(in srgb,var(--df-brand) 7%,var(--df-layer-2))}
+.df-finding__dot{width:7px;height:7px;border-radius:50%;margin-top:5px;background:var(--df-ink-2)}
+.df-finding.is-error .df-finding__dot{background:var(--df-err)}
+.df-finding.is-warning .df-finding__dot{background:var(--df-warn)}
+.df-finding__doc{display:block;color:var(--df-brand);font:8px/1.35 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:2px}
+.df-finding__message{display:block;font-size:10px;line-height:1.4}
+.df-finding__suggestion{display:block;color:var(--df-ink-2);font-size:9px;line-height:1.35;margin-top:2px}
+.df-assistant__preview{min-width:0;min-height:0;display:flex;flex-direction:column;border:1px solid var(--df-border);border-radius:12px;background:var(--df-bg);overflow:hidden}
+.df-assistant__preview-head{position:sticky;z-index:2;top:0;flex:none;min-height:40px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 9px;border-bottom:1px solid var(--df-border);background:var(--df-layer-2);font-size:10px;color:var(--df-ink-2)}
+.df-assistant__preview-head>span:last-child{display:inline-flex;align-items:center;gap:6px}
+.df-assistant__preview-title{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.df-assistant__preview textarea{flex:1;min-height:0;resize:none;overflow:auto;overscroll-behavior:contain;border:0;border-radius:0 0 12px 12px;padding:10px 12px;font:10px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--df-bg);scrollbar-width:thin}
+.df-assistant__pending{flex:1;min-height:0;display:grid;place-items:center;padding:18px;color:var(--df-ink-2);font-size:11px;text-align:center;overflow:auto}
+.df-confirm-backdrop{position:absolute;z-index:40;inset:0;display:grid;place-items:center;padding:20px;background:color-mix(in srgb,var(--df-bg) 72%,transparent);backdrop-filter:blur(4px)}
+.df-resident-backdrop{position:absolute;z-index:60;inset:0;display:grid;place-items:center;padding:20px;background:color-mix(in srgb,var(--df-bg) 78%,transparent);backdrop-filter:blur(6px)}
+.df-confirm{width:min(540px,100%);max-height:calc(100vh - 40px);overflow:auto;padding:18px;border:1px solid var(--df-border-strong);border-radius:14px;background:var(--df-layer);box-shadow:0 20px 60px color-mix(in srgb,var(--df-ink) 18%,transparent)}
+.df-confirm h3{margin:0 0 8px;font-size:15px;color:var(--df-ink)}
+.df-confirm p{margin:0;color:var(--df-ink-2);font-size:12px;line-height:1.65}
+.df-confirm__actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+.df-topology-summary{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:13px}
+.df-topology-summary span{padding:8px 10px;border:1px solid var(--df-border);border-radius:9px;background:var(--df-layer-2);color:var(--df-ink-2);font:10px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
+.df-gate-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:14px}
+.deepseek-flow-root .df-gate-choice{display:flex;min-height:82px;flex-direction:column;align-items:flex-start;gap:5px;text-align:left;border:1px solid var(--df-border-strong);border-radius:11px;background:var(--df-layer-2);color:var(--df-ink);padding:11px;cursor:pointer}
+.deepseek-flow-root .df-gate-choice:hover,.deepseek-flow-root .df-gate-choice:focus-visible{border-color:var(--df-brand);background:color-mix(in srgb,var(--df-brand) 7%,var(--df-layer-2));outline:0}
+.df-gate-choice strong{font-size:12px;color:var(--df-brand)}
+.df-gate-choice span{font-size:10px;line-height:1.45;color:var(--df-ink-2)}
+.df-branch-options{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+.deepseek-flow-root .df-branch-option{min-height:54px;border:1px solid var(--df-border-strong);border-radius:11px;background:var(--df-layer-2);color:var(--df-ink);font-size:14px;font-weight:750;cursor:pointer}
+.deepseek-flow-root .df-branch-option:hover:not(:disabled),.deepseek-flow-root .df-branch-option:focus-visible:not(:disabled){border-color:var(--df-brand);color:var(--df-brand);outline:0}
+.deepseek-flow-root .df-branch-option:disabled{opacity:.38;cursor:not-allowed;text-decoration:line-through}
+.df-import-hidden{display:none}
+[data-conversation-scroll][data-deepseek-flow-immersive="true"]{--dsh-composer-height:0px!important;overflow:hidden!important}
+[data-conversation-scroll][data-deepseek-flow-immersive="true"]>[data-composer-seat]{display:none!important}
+[data-conversation-scroll][data-deepseek-flow-immersive="true"]>:not([data-composer-seat]){flex:1 1 0;min-height:0;height:100%}
+[data-conversation-scroll][data-deepseek-flow-immersive="true"] .deepseek-flow-root{height:100%;min-height:0}
+.df-livebar{flex:none;display:flex;align-items:center;gap:10px;min-height:36px;padding:6px 12px;border-bottom:1px solid var(--df-border);background:color-mix(in srgb,var(--df-brand) 5%,var(--df-layer));color:var(--df-ink-2);font-size:11px;overflow:hidden}
+.df-livebar__meter{display:flex;gap:6px;align-items:center;font-variant-numeric:tabular-nums;white-space:nowrap}
+.df-livebar__meter progress{width:clamp(48px,7vw,112px);height:7px;accent-color:var(--df-accent)}
+.df-livebar.is-completed progress{accent-color:var(--df-ok)}
+.df-livebar.is-failed progress{accent-color:var(--df-err)}
+@container (max-width:520px){.df-assistant__head{overflow-x:auto;scrollbar-width:thin}.df-assistant__target,.df-assistant__title{display:none}.df-assistant__head>*{flex-shrink:0}}
+@container (max-width:690px){.df-livebar__label{display:none}.df-livebar__meter progress{width:54px}.df-livebar__step{flex:0 1 auto}}
+@container (max-width:430px){.df-livebar__meter progress{display:none}.df-livebar{gap:5px;overflow-x:auto}.df-livebar__btn{white-space:nowrap}.df-livebar__step{min-width:55px}}
+.df-scores{color:var(--df-ink);overflow-wrap:anywhere}
+.df-scores::backdrop{background:color-mix(in srgb,var(--df-bg) 70%,transparent)}
+.df-scores ol{padding:0;list-style:none}
+.df-scores li{border-top:1px solid var(--df-border);padding:10px 0;font-size:12px}
+.df-scores time{display:block;font-size:11px;color:var(--df-ink-2);margin:3px 0}
+.df-livebar__dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--df-border-strong)}
+.df-livebar.is-running .df-livebar__dot{background:var(--df-accent);animation:df-live-pulse 1.15s ease-in-out infinite}
+.df-livebar.is-completed .df-livebar__dot{background:var(--df-ok)}
+.df-livebar.is-failed .df-livebar__dot{background:var(--df-err)}
+.df-livebar.is-cancelled .df-livebar__dot{background:var(--df-warn)}
+.df-livebar__label{flex:none;font-weight:750;color:var(--df-ink);letter-spacing:.02em}
+.df-livebar__step{flex:none;max-width:42%;padding:2px 8px;border-radius:999px;font-weight:700;color:var(--df-accent);background:color-mix(in srgb,var(--df-accent) 12%,var(--df-layer-2));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.df-livebar.is-completed .df-livebar__step{color:var(--df-ok);background:color-mix(in srgb,var(--df-ok) 12%,var(--df-layer-2))}
+.df-livebar.is-failed .df-livebar__step{color:var(--df-err);background:color-mix(in srgb,var(--df-err) 12%,var(--df-layer-2))}
+.df-livebar.is-cancelled .df-livebar__step{color:var(--df-warn);background:color-mix(in srgb,var(--df-warn) 12%,var(--df-layer-2))}
+.df-livebar__note{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.df-livebar__btn{flex:none;border:1px solid var(--df-border-strong);border-radius:8px;background:var(--df-layer-2);color:var(--df-ink);font-size:11px;padding:3px 8px;cursor:pointer}
+.df-livebar__btn:hover,.df-livebar__btn:focus-visible{border-color:var(--df-brand);color:var(--df-brand);outline:0}
+@keyframes df-live-pulse{0%,100%{box-shadow:0 0 0 3px color-mix(in srgb,var(--df-accent) 16%,transparent)}50%{box-shadow:0 0 0 6px color-mix(in srgb,var(--df-accent) 32%,transparent)}}
+@keyframes df-node-flash{0%,100%{filter:brightness(1);box-shadow:0 0 0 3px color-mix(in srgb,var(--df-accent) 30%,transparent),0 0 18px color-mix(in srgb,var(--df-accent) 22%,transparent)}50%{box-shadow:0 0 0 6px color-mix(in srgb,var(--df-accent) 46%,transparent),0 0 34px color-mix(in srgb,var(--df-accent) 52%,transparent)}}
+.df-graph__node.is-run-running .df-node{background:color-mix(in srgb,var(--df-accent) 8%,var(--df-layer));border-color:var(--df-accent);animation:df-node-flash 1.05s ease-in-out infinite}
+.df-graph__node.is-run-done .df-node{background:color-mix(in srgb,var(--df-ok) 9%,var(--df-layer));border-color:var(--df-ok);box-shadow:0 0 0 2px color-mix(in srgb,var(--df-ok) 26%,transparent)}
+.df-graph__node.is-run-failed .df-node{border-color:var(--df-err);box-shadow:0 0 0 2px color-mix(in srgb,var(--df-err) 28%,transparent)}
+.df-graph__node.is-run-skipped .df-node{opacity:.6}
+.df-node{position:relative}
+.df-node__run{position:absolute;top:8px;right:9px;z-index:2;max-width:96px;padding:2px 7px;border-radius:999px;font-size:9px;font-weight:750;letter-spacing:.03em;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+.df-node__run.is-running{color:var(--df-on-brand);background:var(--df-accent)}
+.df-node__run.is-done{color:var(--df-ok);background:color-mix(in srgb,var(--df-ok) 16%,var(--df-layer))}
+.df-node__run.is-failed{color:var(--df-err);background:color-mix(in srgb,var(--df-err) 16%,var(--df-layer))}
+.df-node__run.is-skipped{color:var(--df-warn);background:color-mix(in srgb,var(--df-warn) 16%,var(--df-layer))}
+.df-graph__edge.is-run-active{stroke:var(--df-accent);stroke-width:2.6;filter:drop-shadow(0 0 6px color-mix(in srgb,var(--df-accent) 60%,transparent))}
+.df-graph__edge.is-run-done{stroke:var(--df-ok)}
+.df-graph__edge.is-run-failed{stroke:var(--df-err)}
+.df-docitem[data-run-status]{position:relative}
+.df-docitem[data-run-status]::after{content:"";position:absolute;right:9px;top:50%;width:7px;height:7px;margin-top:-3.5px;border-radius:50%;background:var(--df-border-strong)}
+.df-docitem[data-run-status="running"]::after{background:var(--df-accent);animation:df-live-pulse 1.15s ease-in-out infinite}
+.df-docitem[data-run-status="done"]::after{background:var(--df-ok)}
+.df-docitem[data-run-status="failed"]::after{background:var(--df-err)}
+.df-docitem[data-run-status="skipped"]::after{background:var(--df-warn)}
+.df-resident-toggle{display:inline-flex;align-items:center;gap:6px}
+.df-resident-toggle__dot{display:flex;align-items:center;padding:2px;flex:none;width:24px;height:14px;border-radius:99px;background:var(--df-ink-2)}
+.df-resident-toggle__dot::before{content:"";width:10px;height:10px;border-radius:50%;background:var(--df-layer)}
+.df-resident-toggle.is-on{color:var(--df-ink);background:var(--df-layer)}
+.df-resident-toggle.is-on .df-resident-toggle__dot{background:var(--df-accent);justify-content:flex-end}
+.df-resident-toggle:disabled{opacity:.55;cursor:default}
+.df-resident-dialog p+p{margin-top:10px}
+@container (max-width:620px){
+.df-inspector:not(.is-collapsed),.df-docrail:not(.is-collapsed){position:relative;z-index:6;width:min(90cqw,380px);box-shadow:0 8px 32px color-mix(in srgb,var(--df-ink) 14%,transparent)}
+.df-inspector:not(.is-collapsed){justify-self:end}
+.df-docrail:not(.is-collapsed){justify-self:start}
+}
+@media(prefers-reduced-motion:reduce){.df-graph__node.is-run-running .df-node,.df-livebar.is-running .df-livebar__dot,.df-docitem[data-run-status="running"]::after{animation:none}}
+@media(max-width:1180px){.df-assistant__target{max-width:120px}}
+@media(max-width:760px){.df-toolbar{padding:7px}.df-livebar{padding:5px 8px;gap:6px}.df-livebar:not([data-df-live=idle]) .df-livebar__note{display:none}.df-livebar__step{max-width:52%}.df-assistant__head{padding:7px;overflow-x:auto}.df-assistant__target{display:none}.df-assistant__body{grid-template-columns:1fr;overflow:auto;overscroll-behavior:contain}.df-assistant__control{min-height:150px}.df-findings{height:auto;min-height:80px}.df-assistant__preview{display:flex;min-height:210px}.df-assistant__head .df-btn{padding:4px 6px}.df-assistant__title{display:none}.df-topology-apply{right:10px;bottom:10px}.df-topology-summary{grid-template-columns:1fr}}
+`;
+
+// src/client/skill-menu.js
+function flowSkillSource({ inputTriggers, sessions, remote }) {
+  return {
+    trigger: "/",
+    name: "deepseek-flow",
+    order: 3,
+    showGroupTitle: false,
+    async candidates({ sessionId }, { query, signal }) {
+      if (signal.aborted || sessions.subagentAddress(sessionId) !== void 0) return [];
+      const binding = sessions.binding(sessionId);
+      if (!binding) return [];
+      const controller = inputTriggers.sessionOf(binding.ctx);
+      if (!controller.lexicon?.getSnapshot) return [];
+      const result = await remote.skills.list({ sessionId }, signal);
+      if (!result.ok || signal.aborted || sessions.binding(sessionId) !== binding) return [];
+      const known = new Set(controller.lexicon.getSnapshot().get("/"));
+      const search = query.trim().toLowerCase();
+      return result.value.skills.filter(({ name }) => name.startsWith("dsf-") && !known.has(name) && name.includes(search)).map(({ name, description }) => ({ name, description }));
+    },
+    onPick({ candidate }) {
+      return { text: `/${candidate.name} ` };
+    }
+  };
+}
+
+// src/client/entry.js
+function loadPositionOverrides(flowId) {
+  try {
+    return JSON.parse(localStorage.getItem(`deepseek-flow:positions:${flowId}`) ?? "null") ?? void 0;
+  } catch {
+    return void 0;
+  }
+}
+var inject = ["slots", "connection", "locale"];
+var CLIENT_REV = "5ee98ce1dc2a";
+async function remoteCall(connection, endpoint, args = {}) {
+  const result = await connection.rpc.call("/api", endpoint, { args });
+  if (!result.ok) throw new Error(result.error.message);
+  return result.value;
+}
+function newRequestId() {
+  try {
+    if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  } catch {
+  }
+  return `df-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+function download(content, fileName, mediaType) {
+  const url = URL.createObjectURL(new Blob([content], { type: mediaType }));
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = fileName;
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
+var PANEL_COLLAPSE_THRESHOLD = 108;
+var LEFT_PANEL_DEFAULT = 264;
+var RIGHT_PANEL_DEFAULT = 380;
+var ASSISTANT_DEFAULT = 240;
+var ASSISTANT_COLLAPSE_THRESHOLD = 118;
+function storedNumber(key, fallback) {
+  try {
+    const value = Number(window.localStorage.getItem(key));
+    return Number.isFinite(value) && value > 0 ? value : fallback;
+  } catch {
+    return fallback;
+  }
+}
+function storedBoolean(key, fallback) {
+  try {
+    const value = window.localStorage.getItem(key);
+    return value === null ? fallback : value === "true";
+  } catch {
+    return fallback;
+  }
+}
+function keepLayout(key, value) {
+  try {
+    window.localStorage.setItem(key, String(value));
+  } catch {
+  }
+}
+var reviewKey = (flowId, target) => JSON.stringify([flowId, target]);
+function dismissDialog(event, busy = false) {
+  if (event.key !== "Escape" || event.nativeEvent?.isComposing) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (!busy) event.currentTarget.close();
+}
+function VersionHistory({ connection, sessionId, current, t, onRestore, onClose }) {
+  const dialog = import_react2.default.useRef(null);
+  const [versions, setVersions] = (0, import_react2.useState)(null);
+  const [revision, setRevision] = (0, import_react2.useState)(null);
+  const [preview, setPreview] = (0, import_react2.useState)(null);
+  const [error, setError] = (0, import_react2.useState)("");
+  const [saving, setSaving] = (0, import_react2.useState)(false);
+  const request = (0, import_react2.useCallback)((options) => remoteCall(connection, "dflow/versions", {
+    request: { sessionId, flowId: current.id, ...options }
+  }), [connection, sessionId, current.id]);
+  (0, import_react2.useEffect)(() => {
+    let closed = false;
+    dialog.current.showModal();
+    request({}).then((list) => {
+      if (closed) return;
+      setVersions(list);
+      setRevision(list[0]?.revision ?? null);
+    }).catch((reason) => {
+      if (!closed) setError(String(reason));
+    });
+    return () => {
+      closed = true;
+    };
+  }, [request]);
+  (0, import_react2.useEffect)(() => {
+    if (revision === null) return;
+    let stale = false;
+    setPreview(null);
+    setError("");
+    request({ revision }).then((flow) => {
+      if (!stale) setPreview(flow);
+    }).catch((reason) => {
+      if (!stale) setError(String(reason));
+    });
+    return () => {
+      stale = true;
+    };
+  }, [revision, request]);
+  const restore = async () => {
+    setSaving(true);
+    try {
+      const saved = await request({ revision, restore: true, expectedRevision: current.revision });
+      onRestore(saved);
+      onClose();
+    } catch (reason) {
+      setError(String(reason));
+      setSaving(false);
+    }
+  };
+  return import_react2.default.createElement(
+    "dialog",
+    {
+      ref: dialog,
+      className: "df-confirm df-versions",
+      "aria-label": t.versions,
+      onClose,
+      onKeyDown: (event) => dismissDialog(event, saving),
+      onCancel: (event) => {
+        if (saving) event.preventDefault();
+      }
+    },
+    import_react2.default.createElement("h3", null, `${t.versions} \xB7 ${current.name} \xB7 r${current.revision}`),
+    error && import_react2.default.createElement("p", { role: "alert" }, error),
+    import_react2.default.createElement("p", null, t.versionRetention),
+    versions?.length === 0 && import_react2.default.createElement("p", null, t.noVersions),
+    versions?.length > 0 && import_react2.default.createElement("select", {
+      value: revision,
+      disabled: saving,
+      "aria-label": t.versions,
+      onChange: (event) => setRevision(Number(event.target.value))
+    }, versions.map((item) => {
+      const label = item.original ? item.revision === 1 ? t.originalVersion : t.earliestVersion : item.source === "rsi" ? "RSI" : item.source === "restore" ? t.restoredVersion : "";
+      const date = Number.isFinite(Date.parse(item.updatedAt)) ? new Date(item.updatedAt).toLocaleString() : "";
+      return import_react2.default.createElement(
+        "option",
+        { key: item.revision, value: item.revision },
+        [`r${item.revision}`, label, date, item.name].filter(Boolean).join(" \xB7 ")
+      );
+    })),
+    preview && import_react2.default.createElement(
+      "div",
+      { className: "df-versions__docs" },
+      import_react2.default.createElement("pre", null, preview.workflowContent),
+      preview.nodes.map((node) => import_react2.default.createElement(
+        "details",
+        { key: node.id },
+        import_react2.default.createElement("summary", null, preview.docs?.[node.id] ?? node.id),
+        import_react2.default.createElement("pre", null, node.data?.prompt ?? node.data?.instructions)
+      ))
+    ),
+    import_react2.default.createElement(
+      "div",
+      { className: "df-confirm__actions" },
+      import_react2.default.createElement("button", { className: "df-btn", onClick: onClose, disabled: saving }, t.closeScores),
+      import_react2.default.createElement("button", {
+        className: "df-btn is-primary",
+        "data-df-action": "restore-version",
+        onClick: restore,
+        disabled: saving || !preview || preview.revision !== revision
+      }, t.restoreVersion)
+    )
+  );
+}
+function Studio({ connection, sessionId, language }) {
+  const t = (0, import_react2.useMemo)(() => text(language), [language]);
+  const [flows, setFlows] = (0, import_react2.useState)([]);
+  const [allFlows, setAllFlows] = (0, import_react2.useState)([]);
+  const [currentId, setCurrentId] = (0, import_react2.useState)(null);
+  const [nodes, setNodes] = (0, import_react2.useState)([]);
+  const [edges, setEdges] = (0, import_react2.useState)([]);
+  const [selected, setSelected] = (0, import_react2.useState)(null);
+  const [selectedEdge, setSelectedEdge] = (0, import_react2.useState)(null);
+  const [activeDoc, setActiveDoc] = (0, import_react2.useState)("workflow");
+  const [wideDocs, setWideDocs] = (0, import_react2.useState)(() => storedBoolean("deepseek-flow:left-open", window.innerWidth > 1040));
+  const [wideInspector, setWideInspector] = (0, import_react2.useState)(() => storedBoolean("deepseek-flow:right-open", window.innerWidth > 1040));
+  const [documentWidth, setDocumentWidth] = (0, import_react2.useState)(() => storedNumber("deepseek-flow:left-width", LEFT_PANEL_DEFAULT));
+  const [inspectorWidth, setInspectorWidth] = (0, import_react2.useState)(() => storedNumber("deepseek-flow:right-width", RIGHT_PANEL_DEFAULT));
+  const [studioWidth, setStudioWidth] = (0, import_react2.useState)(() => Math.max(640, Number(window.innerWidth) || 1200));
+  const [compactDocs, setCompactDocs] = (0, import_react2.useState)(false);
+  const [compactInspector, setCompactInspector] = (0, import_react2.useState)(false);
+  const [documentsOpen, setDocumentsOpen] = studioWidth < 980 ? [compactDocs, setCompactDocs] : [wideDocs, setWideDocs];
+  const [inspectorOpen, setInspectorOpen] = studioWidth < 900 ? [compactInspector, setCompactInspector] : [wideInspector, setWideInspector];
+  const [message, setMessage] = (0, import_react2.useState)(t.ready);
+  const [dirty, setDirty] = (0, import_react2.useState)(false);
+  const [flowInstance, setFlowInstance] = (0, import_react2.useState)(null);
+  const [historyBase, setHistoryBase] = (0, import_react2.useState)(null);
+  const [liveState, setLiveState] = (0, import_react2.useState)(null);
+  const refreshRef = import_react2.default.useRef(null);
+  const scoresRef = import_react2.default.useRef(null);
+  const [resident, setResident] = (0, import_react2.useState)(void 0);
+  const [residentBusy, setResidentBusy] = (0, import_react2.useState)(false);
+  const [residentPromptOpen, setResidentPromptOpen] = (0, import_react2.useState)(false);
+  const [gatePickerOpen, setGatePickerOpen] = (0, import_react2.useState)(false);
+  const [pendingConnection, setPendingConnection] = (0, import_react2.useState)(null);
+  const [feedbackConnectionMode, setFeedbackConnectionMode] = (0, import_react2.useState)(false);
+  const [connectionWarning, setConnectionWarning] = (0, import_react2.useState)(null);
+  const [assistantOpen, setAssistantOpen] = (0, import_react2.useState)(() => storedBoolean("deepseek-flow:assistant-open", false));
+  const [assistantHeight, setAssistantHeight] = (0, import_react2.useState)(() => storedNumber("deepseek-flow:assistant-height", ASSISTANT_DEFAULT));
+  const [assistantBusy, setAssistantBusy] = (0, import_react2.useState)(null);
+  const [runningDocs, setRunningDocs] = (0, import_react2.useState)(() => /* @__PURE__ */ new Map());
+  const [assistModel, setAssistModel] = (0, import_react2.useState)("");
+  const [assistProvider, setAssistProvider] = (0, import_react2.useState)(null);
+  const [assistEffort, setAssistEffort] = (0, import_react2.useState)("");
+  const [assistMenuOpen, setAssistMenuOpen] = (0, import_react2.useState)(false);
+  const [assistMenuPage, setAssistMenuPage] = (0, import_react2.useState)(null);
+  const [assistModelOptions, setAssistModelOptions] = (0, import_react2.useState)(null);
+  const [assistantInstruction, setAssistantInstruction] = (0, import_react2.useState)(() => {
+    try {
+      return window.localStorage.getItem("deepseek-flow:assistant-instruction") ?? "";
+    } catch {
+      return "";
+    }
+  });
+  const [validationResult, setValidationResult] = (0, import_react2.useState)(null);
+  const [findingFilter, setFindingFilter] = (0, import_react2.useState)(null);
+  const [optimizationProposal, setOptimizationProposal] = (0, import_react2.useState)(null);
+  const [assistantDraft, setAssistantDraft] = (0, import_react2.useState)("");
+  const proposalStoreRef = import_react2.default.useRef(/* @__PURE__ */ new Map());
+  const pollsRef = import_react2.default.useRef(/* @__PURE__ */ new Set());
+  const lastDraftPayloadRef = import_react2.default.useRef(null);
+  const topologyPollRef = import_react2.default.useRef(null);
+  const [cancelConfirm, setCancelConfirm] = (0, import_react2.useState)(null);
+  const [topologyApplyConfirm, setTopologyApplyConfirm] = (0, import_react2.useState)(false);
+  const [topologyApplyBusy, setTopologyApplyBusy] = (0, import_react2.useState)(false);
+  const [persistedTopologySignature, setPersistedTopologySignature] = (0, import_react2.useState)("");
+  const [deleteFlowConfirm, setDeleteFlowConfirm] = (0, import_react2.useState)(false);
+  const [deleteFlowBusy, setDeleteFlowBusy] = (0, import_react2.useState)(false);
+  const [switchFlowTarget, setSwitchFlowTarget] = (0, import_react2.useState)(null);
+  const [docPathDraft, setDocPathDraft] = (0, import_react2.useState)(null);
+  const fileRef = import_react2.default.useRef(null);
+  const documentTimerRef = import_react2.default.useRef(null);
+  const fitTimerRef = import_react2.default.useRef(null);
+  const documentWriteChainRef = import_react2.default.useRef(Promise.resolve());
+  const documentRevisionRef = import_react2.default.useRef(0);
+  const persistedRevisionRef = import_react2.default.useRef(/* @__PURE__ */ new Map());
+  const persistedFlowRef = import_react2.default.useRef(null);
+  const canvasTopologyEditedRef = import_react2.default.useRef(false);
+  const agentFinalizeButtonRef = import_react2.default.useRef(null);
+  const pendingAgentFinalizeRef = import_react2.default.useRef(null);
+  const agentFinalizeBusyRef = import_react2.default.useRef(false);
+  const pendingReviews = import_react2.default.useRef(/* @__PURE__ */ new Map());
+  const activeAssistRef = import_react2.default.useRef(null);
+  const currentIdRef = import_react2.default.useRef(null);
+  const dirtyRef = import_react2.default.useRef(false);
+  const nodesRef = import_react2.default.useRef([]);
+  const edgesRef = import_react2.default.useRef([]);
+  const historyRef = import_react2.default.useRef({ past: [], future: [] });
+  const studioRef = import_react2.default.useRef(null);
+  const canvasShellRef = import_react2.default.useRef(null);
+  const panelDragRef = import_react2.default.useRef(null);
+  const assistantDragRef = import_react2.default.useRef(null);
+  const assistMenuRef = import_react2.default.useRef(null);
+  const flowMetaSnapshotRef = import_react2.default.useRef(null);
+  const initialLoadRef = import_react2.default.useRef(null);
+  const validationStoreRef = import_react2.default.useRef(/* @__PURE__ */ new Map());
+  const draftTimerRef = import_react2.default.useRef(null);
+  const draftSavedRef = import_react2.default.useRef(false);
+  const flushDocumentsRef = import_react2.default.useRef(null);
+  const pendingDocumentSnapshotRef = import_react2.default.useRef(null);
+  const flowMetaSnapshot = (0, import_react2.useCallback)((items) => JSON.stringify(
+    (Array.isArray(items) ? items : []).map((flow) => [flow.id, flow.sessionId ?? null, Number(flow.revision) || 0])
+  ), []);
+  const markCanvasTopologyEdit = (0, import_react2.useCallback)(() => {
+    canvasTopologyEditedRef.current = true;
+  }, []);
+  const fitWholeFlow = (0, import_react2.useCallback)((duration = 260) => {
+    flowInstance?.fitView?.({ padding: 0.18, minZoom: GRAPH_MIN_ZOOM, maxZoom: 1.15, duration });
+  }, [flowInstance]);
+  const beginPanelResize = (0, import_react2.useCallback)((side, event) => {
+    if (event.button !== void 0 && event.button !== 0) return;
+    event.preventDefault();
+    const isLeft = side === "left";
+    const wasOpen = isLeft ? documentsOpen : inspectorOpen;
+    const remembered = isLeft ? documentWidth : inspectorWidth;
+    const fallback = isLeft ? LEFT_PANEL_DEFAULT : RIGHT_PANEL_DEFAULT;
+    const startWidth = wasOpen ? remembered : 0;
+    const startX = event.clientX;
+    const pointerId = event.pointerId;
+    let moved = false;
+    let lastWidth = startWidth;
+    const maximum = Math.max(180, Math.min(isLeft ? 520 : 680, studioWidth * 0.46));
+    const setOpen = isLeft ? setDocumentsOpen : setInspectorOpen;
+    const setWidth = isLeft ? setDocumentWidth : setInspectorWidth;
+    const splitter = event.currentTarget;
+    const oldCursor = document.body.style.cursor;
+    const oldSelect = document.body.style.userSelect;
+    splitter?.classList?.add("is-dragging");
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    const onMove = (moveEvent) => {
+      if (pointerId !== void 0 && moveEvent.pointerId !== void 0 && moveEvent.pointerId !== pointerId) return;
+      const delta = isLeft ? moveEvent.clientX - startX : startX - moveEvent.clientX;
+      if (Math.abs(delta) > 3) moved = true;
+      lastWidth = Math.max(0, Math.min(maximum, startWidth + delta));
+      if (lastWidth > 4) setOpen(true);
+      setWidth(Math.max(1, lastWidth));
+    };
+    const onUp = (upEvent) => {
+      if (pointerId !== void 0 && upEvent.pointerId !== void 0 && upEvent.pointerId !== pointerId) return;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      splitter?.classList?.remove("is-dragging");
+      document.body.style.cursor = oldCursor;
+      document.body.style.userSelect = oldSelect;
+      panelDragRef.current = null;
+      if (!moved && !wasOpen) {
+        setWidth(Math.max(PANEL_COLLAPSE_THRESHOLD, remembered || fallback));
+        setOpen(true);
+      } else if (lastWidth < PANEL_COLLAPSE_THRESHOLD) {
+        setWidth(Math.max(PANEL_COLLAPSE_THRESHOLD, startWidth || remembered || fallback));
+        setOpen(false);
+      } else {
+        setWidth(lastWidth);
+        setOpen(true);
+      }
+      window.setTimeout(() => fitWholeFlow(180), 0);
+    };
+    panelDragRef.current = { side, onMove, onUp };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  }, [documentWidth, documentsOpen, fitWholeFlow, inspectorOpen, inspectorWidth, studioWidth]);
+  const panelKeyDown = (0, import_react2.useCallback)((side, event) => {
+    const isLeft = side === "left";
+    const open = isLeft ? documentsOpen : inspectorOpen;
+    const setOpen = isLeft ? setDocumentsOpen : setInspectorOpen;
+    const setWidth = isLeft ? setDocumentWidth : setInspectorWidth;
+    const delta = event.shiftKey ? 40 : 16;
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      setOpen(!open);
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      setOpen(false);
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      event.preventDefault();
+      const direction = event.key === "ArrowRight" ? 1 : -1;
+      setOpen(true);
+      setWidth((value) => Math.max(PANEL_COLLAPSE_THRESHOLD, value + (isLeft ? direction : -direction) * delta));
+    }
+  }, [documentsOpen, inspectorOpen, setDocumentsOpen, setInspectorOpen]);
+  const beginAssistantResize = (0, import_react2.useCallback)((event) => {
+    if (event.button !== void 0 && event.button !== 0) return;
+    event.preventDefault();
+    const wasOpen = assistantOpen;
+    const remembered = assistantHeight;
+    const startHeight = wasOpen ? remembered : 44;
+    const startY = event.clientY;
+    const pointerId = event.pointerId;
+    let moved = false;
+    let lastHeight = startHeight;
+    const maximum = Math.max(180, Math.min(440, (canvasShellRef.current?.getBoundingClientRect().height ?? 720) * 0.54));
+    const splitter = event.currentTarget;
+    const oldCursor = document.body.style.cursor;
+    const oldSelect = document.body.style.userSelect;
+    splitter?.classList?.add("is-dragging");
+    document.body.style.cursor = "row-resize";
+    document.body.style.userSelect = "none";
+    const onMove = (moveEvent) => {
+      if (pointerId !== void 0 && moveEvent.pointerId !== void 0 && moveEvent.pointerId !== pointerId) return;
+      const delta = startY - moveEvent.clientY;
+      if (Math.abs(delta) > 3) moved = true;
+      lastHeight = Math.max(44, Math.min(maximum, startHeight + delta));
+      if (lastHeight >= ASSISTANT_COLLAPSE_THRESHOLD) setAssistantOpen(true);
+      setAssistantHeight(lastHeight);
+    };
+    const onUp = (upEvent) => {
+      if (pointerId !== void 0 && upEvent.pointerId !== void 0 && upEvent.pointerId !== pointerId) return;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      splitter?.classList?.remove("is-dragging");
+      document.body.style.cursor = oldCursor;
+      document.body.style.userSelect = oldSelect;
+      assistantDragRef.current = null;
+      if (!moved && !wasOpen) {
+        setAssistantHeight(Math.max(ASSISTANT_COLLAPSE_THRESHOLD, remembered || ASSISTANT_DEFAULT));
+        setAssistantOpen(true);
+      } else if (lastHeight < ASSISTANT_COLLAPSE_THRESHOLD) {
+        setAssistantHeight(Math.max(ASSISTANT_COLLAPSE_THRESHOLD, remembered || ASSISTANT_DEFAULT));
+        setAssistantOpen(false);
+      } else {
+        setAssistantHeight(lastHeight);
+        setAssistantOpen(true);
+      }
+      window.setTimeout(() => fitWholeFlow(180), 0);
+    };
+    assistantDragRef.current = { onMove, onUp };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  }, [assistantHeight, assistantOpen, fitWholeFlow]);
+  const showFlow = (0, import_react2.useCallback)((flow, options = {}) => {
+    if (!flow) return;
+    canvasTopologyEditedRef.current = false;
+    persistedRevisionRef.current.set(flow.id, Number(flow.revision) || 0);
+    persistedFlowRef.current = flow;
+    setPersistedTopologySignature(topologySignature(flow));
+    currentIdRef.current = flow.id;
+    setCurrentId(flow.id);
+    setNodes(flowToCanvasNodes(flow, loadPositionOverrides(flow.id)));
+    setEdges(flowToCanvasEdges(flow.edges, t));
+    historyRef.current = { past: [], future: [] };
+    setSelectedEdge(null);
+    setTopologyApplyConfirm(false);
+    setTopologyApplyBusy(false);
+    if (options.resetDocument !== false) {
+      setSelected(null);
+      setActiveDoc("workflow");
+    }
+  }, [setEdges, setNodes, t]);
+  const restorePersistedDraft = (0, import_react2.useCallback)(async (flow) => {
+    if (!flow?.id) return;
+    try {
+      const draft = await remoteCall(connection, "dflow/draftGet", { sessionId, flowId: flow.id });
+      if (!draft || !Array.isArray(draft.nodes) || draft.nodes.length === 0) return;
+      const persistedRevision = persistedRevisionRef.current.get(flow.id);
+      if (Number.isInteger(persistedRevision) && Number(draft.baseRevision) !== persistedRevision) {
+        remoteCall(connection, "dflow/draftClear", { sessionId, flowId: flow.id }).catch(() => {
+        });
+        return;
+      }
+      canvasTopologyEditedRef.current = draft.canvasEdited ?? true;
+      nodesRef.current = draft.nodes;
+      edgesRef.current = draft.edges ?? [];
+      setNodes(draft.nodes);
+      setEdges(draft.edges ?? []);
+      if (draft.activeDoc) {
+        setSelected(draft.activeDoc === "workflow" ? null : draft.activeDoc);
+        setActiveDoc(draft.activeDoc);
+      }
+      setDirty(true);
+      draftSavedRef.current = true;
+      setMessage(t.draftRestored);
+    } catch {
+    }
+  }, [connection, sessionId, setEdges, setNodes, t.draftRestored]);
+  const loadFlows = (0, import_react2.useCallback)(async () => {
+    try {
+      const [items, history] = await Promise.all([
+        remoteCall(connection, "dflow/list", { sessionId }),
+        remoteCall(connection, "dflow/allFlows", { sessionId }).catch(() => [])
+      ]);
+      const safeItems = Array.isArray(items) ? items : [];
+      const safeHistory = Array.isArray(history) ? history : [];
+      setFlows(safeItems);
+      setAllFlows(safeHistory);
+      flowMetaSnapshotRef.current = flowMetaSnapshot(safeItems);
+      const activeEntry = safeHistory.find((entry) => entry.active);
+      const activeItem = activeEntry ? safeItems.find((item) => item.id === activeEntry.id) : null;
+      let first = safeItems.find((item) => item.id === currentIdRef.current) ?? activeItem ?? safeItems[0] ?? null;
+      if (!first && activeEntry) {
+        try {
+          const activated = await remoteCall(connection, "dflow/activate", { request: { sessionId, flowId: activeEntry.id } });
+          if (activated?.flow) {
+            first = activated.flow;
+            const refreshed = await remoteCall(connection, "dflow/list", { sessionId }).catch(() => null);
+            if (Array.isArray(refreshed)) {
+              setFlows(refreshed);
+              flowMetaSnapshotRef.current = flowMetaSnapshot(refreshed);
+            }
+          }
+        } catch (error) {
+          console.error("[deepseek-flow] activate persisted history flow failed:", error);
+        }
+      }
+      if (first) {
+        showFlow(first, { resetDocument: currentIdRef.current !== first.id });
+        await restorePersistedDraft(first);
+      } else {
+        currentIdRef.current = null;
+        persistedFlowRef.current = null;
+        setPersistedTopologySignature("");
+        setCurrentId(null);
+        setNodes([]);
+        setEdges([]);
+      }
+      setDirty(false);
+      setMessage(t.ready);
+    } catch (error) {
+      setMessage(String(error));
+    }
+  }, [connection, flowMetaSnapshot, restorePersistedDraft, sessionId, setEdges, setNodes, showFlow, t.ready]);
+  (0, import_react2.useEffect)(() => {
+    if (!initialLoadRef.current) initialLoadRef.current = loadFlows().catch(() => {
+    });
+  }, [loadFlows]);
+  (0, import_react2.useEffect)(() => {
+    dirtyRef.current = dirty;
+  }, [dirty]);
+  (0, import_react2.useEffect)(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const models = await remoteCall(connection, "dflow/models");
+        if (!cancelled) setAssistModelOptions(Array.isArray(models) ? models : []);
+      } catch {
+        if (!cancelled) setAssistModelOptions([]);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [connection]);
+  (0, import_react2.useEffect)(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const response = await remoteCall(connection, "dflow/resident");
+        if (cancelled) return;
+        const enabled = typeof response?.enabled === "boolean" ? response.enabled : null;
+        setResident(enabled);
+        setResidentPromptOpen(enabled === null);
+      } catch {
+        if (!cancelled) setResident(void 0);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [connection]);
+  (0, import_react2.useEffect)(() => {
+    let cancelled = false;
+    let polling = false;
+    let timer;
+    let previous;
+    setLiveState(null);
+    const poll = async () => {
+      if (cancelled || polling || document.hidden) return;
+      polling = true;
+      window.clearTimeout(timer);
+      let delay = 1200;
+      try {
+        await initialLoadRef.current;
+        if (cancelled) return;
+        const next = await remoteCall(connection, "dflow/liveState", { sessionId, flowId: currentId });
+        if (cancelled) return;
+        if (next?.activeFlowId && next.activeFlowId !== currentId && (!currentId || persistedFlowRef.current) || next?.revision > (persistedRevisionRef.current.get(currentId) ?? 0)) {
+          await refreshRef.current?.();
+        }
+        if (cancelled) return;
+        const signature = JSON.stringify(next);
+        if (signature !== previous) {
+          previous = signature;
+          setLiveState(next);
+        }
+        if (next?.run?.status === "running") delay = 650;
+      } catch {
+        delay = 2500;
+      } finally {
+        polling = false;
+        if (!cancelled && !document.hidden) timer = window.setTimeout(poll, delay);
+      }
+    };
+    poll();
+    document.addEventListener("visibilitychange", poll);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", poll);
+    };
+  }, [connection, currentId, sessionId]);
+  (0, import_react2.useEffect)(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        await (initialLoadRef.current ?? Promise.resolve());
+        const history = await remoteCall(connection, "dflow/assistHistory", { sessionId });
+        if (cancelled || !Array.isArray(history)) return;
+        const currentFlowId = currentIdRef.current;
+        const seen = /* @__PURE__ */ new Set();
+        for (const entry of history) {
+          const flowId = entry.flowId ?? currentFlowId;
+          if (!flowId) continue;
+          const requestId = entry.key.split(":").pop();
+          if (entry.mode === "optimize" && entry.target) {
+            const key = reviewKey(flowId, entry.target);
+            if (seen.has(key) || pendingReviews.current.has(key)) continue;
+            seen.add(key);
+            if (entry.status === "running") {
+              beginReview(key, requestId);
+              trackPoll(requestId, (result) => finishReview(flowId, entry.target, requestId, result));
+            } else if (entry.status === "done" && entry.result && !decided(key, requestId)) {
+              proposalStoreRef.current.set(key, { ...entry.result, target: entry.target, flowId, requestId });
+            }
+          } else if (entry.mode === "logic" && entry.status === "done" && entry.result) {
+            if (validationStoreRef.current.has(flowId)) continue;
+            validationStoreRef.current.set(flowId, entry.result);
+            if (flowId === currentFlowId) {
+              setValidationResult(entry.result);
+              setFindingFilter(null);
+            }
+          } else if (entry.mode === "logic" && entry.status === "running" && flowId === currentFlowId) {
+            activeAssistRef.current = { requestId, mode: "logic", cancelled: false };
+            setAssistantBusy("logic");
+            trackPoll(requestId, (result) => finishValidation(flowId, requestId, result));
+          } else if (entry.mode === "topology-apply" && entry.status === "running" && flowId === currentFlowId) {
+            setTopologyApplyBusy(true);
+            setMessage(t.topologyApplying);
+            if (topologyPollRef.current) pollsRef.current.delete(topologyPollRef.current);
+            topologyPollRef.current?.();
+            topologyPollRef.current = pollAssist(requestId, (finalEntry) => {
+              pollsRef.current.delete(topologyPollRef.current);
+              topologyPollRef.current = null;
+              setTopologyApplyBusy(false);
+              if (currentIdRef.current !== flowId) return;
+              if (finalEntry.status === "done" && finalEntry.result?.flow) {
+                showFlow(finalEntry.result.flow, { resetDocument: false });
+                setDirty(false);
+                setMessage(finalEntry.result.summary ? `${t.topologyApplied}\uFF1A${finalEntry.result.summary}` : t.topologyApplied);
+              } else {
+                setMessage(t.topologyApplyFailed + String(finalEntry.error ?? ""));
+              }
+            });
+            pollsRef.current.add(topologyPollRef.current);
+          }
+        }
+        const proposal = proposalStoreRef.current.get(reviewKey(currentFlowId, assistantTargetRef.current));
+        if (proposal && typeof proposal.suggestedContent === "string") {
+          setOptimizationProposal(proposal);
+          setAssistantDraft(proposal.suggestedContent);
+        }
+      } catch {
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [connection, sessionId]);
+  (0, import_react2.useEffect)(() => {
+    const element = studioRef.current;
+    if (!element) return void 0;
+    const update = () => setStudioWidth(Math.max(320, element.getBoundingClientRect().width));
+    update();
+    if (typeof ResizeObserver === "function") {
+      const observer = new ResizeObserver(update);
+      observer.observe(element);
+      return () => observer.disconnect();
+    }
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, []);
+  (0, import_react2.useEffect)(() => {
+    if (!assistMenuOpen) return void 0;
+    const onPointerDown = (event) => {
+      if (assistMenuRef.current && !assistMenuRef.current.contains(event.target)) setAssistMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [assistMenuOpen]);
+  (0, import_react2.useEffect)(() => keepLayout("deepseek-flow:left-open", wideDocs), [wideDocs]);
+  (0, import_react2.useEffect)(() => keepLayout("deepseek-flow:right-open", wideInspector), [wideInspector]);
+  (0, import_react2.useEffect)(() => keepLayout("deepseek-flow:left-width", Math.round(documentWidth)), [documentWidth]);
+  (0, import_react2.useEffect)(() => keepLayout("deepseek-flow:right-width", Math.round(inspectorWidth)), [inspectorWidth]);
+  (0, import_react2.useEffect)(() => keepLayout("deepseek-flow:assistant-open", assistantOpen), [assistantOpen]);
+  (0, import_react2.useEffect)(() => keepLayout("deepseek-flow:assistant-height", Math.round(assistantHeight)), [assistantHeight]);
+  (0, import_react2.useEffect)(() => keepLayout("deepseek-flow:assistant-instruction", assistantInstruction), [assistantInstruction]);
+  (0, import_react2.useEffect)(() => () => {
+    if (documentTimerRef.current) {
+      clearTimeout(documentTimerRef.current);
+      documentTimerRef.current = null;
+      flushDocumentsRef.current?.();
+    }
+    if (draftTimerRef.current) clearTimeout(draftTimerRef.current);
+    if (fitTimerRef.current) clearTimeout(fitTimerRef.current);
+    for (const cancel of pollsRef.current) cancel();
+    pollsRef.current.clear();
+    if (topologyPollRef.current) topologyPollRef.current();
+    if (panelDragRef.current) {
+      window.removeEventListener("pointermove", panelDragRef.current.onMove);
+      window.removeEventListener("pointerup", panelDragRef.current.onUp);
+    }
+    if (assistantDragRef.current) {
+      window.removeEventListener("pointermove", assistantDragRef.current.onMove);
+      window.removeEventListener("pointerup", assistantDragRef.current.onUp);
+    }
+    const activeAssist = activeAssistRef.current;
+    if (activeAssist) {
+      activeAssistRef.current = null;
+    }
+    document.body.style.cursor = "";
+    document.body.style.userSelect = "";
+  }, [connection, sessionId]);
+  (0, import_react2.useEffect)(() => {
+    nodesRef.current = nodes;
+  }, [nodes]);
+  (0, import_react2.useEffect)(() => {
+    edgesRef.current = edges;
+  }, [edges]);
+  (0, import_react2.useEffect)(() => {
+    if (!flowInstance || !currentId || nodes.length === 0) return void 0;
+    if (fitTimerRef.current) clearTimeout(fitTimerRef.current);
+    fitTimerRef.current = setTimeout(() => {
+      fitTimerRef.current = null;
+      flowInstance.fitView({ padding: 0.18, minZoom: GRAPH_MIN_ZOOM, maxZoom: 1.15, duration: 320 });
+    }, 150);
+    return () => {
+      if (fitTimerRef.current) clearTimeout(fitTimerRef.current);
+    };
+  }, [currentId, flowInstance, studioWidth, documentsOpen, inspectorOpen]);
+  const currentFlow = (0, import_react2.useMemo)(() => flows.find((f) => f.id === currentId) ?? null, [currentId, flows]);
+  const currentDraftFlow = (0, import_react2.useMemo)(
+    () => currentFlow ? serializeFlow(currentFlow, nodes, edges) : null,
+    [currentFlow, nodes, edges]
+  );
+  const currentTopologySignature = (0, import_react2.useMemo)(
+    () => currentDraftFlow ? topologySignature(currentDraftFlow) : "",
+    [currentDraftFlow]
+  );
+  const topologyDirty = Boolean(currentDraftFlow && currentTopologySignature !== persistedTopologySignature);
+  const topologyDelta = (0, import_react2.useMemo)(() => currentDraftFlow ? topologyDiff(persistedFlowRef.current ?? {
+    ...currentDraftFlow,
+    nodes: [],
+    edges: [],
+    inputs: [],
+    outputs: []
+  }, currentDraftFlow) : null, [currentDraftFlow, persistedTopologySignature]);
+  const selectedNode = (0, import_react2.useMemo)(() => nodes.find((n) => n.id === selected) ?? null, [nodes, selected]);
+  const selectedFlowEdge = (0, import_react2.useMemo)(() => edges.find((edge) => edge.id === selectedEdge) ?? null, [edges, selectedEdge]);
+  const snapshot = liveState?.flowId === currentId && liveState?.revision === currentFlow?.revision ? liveState : null;
+  const runState = snapshot?.run;
+  const scores = snapshot?.rsi;
+  const liveRun = (0, import_react2.useMemo)(() => {
+    if (!runState || typeof runState !== "object" || !runState.runId) return null;
+    const steps = Array.isArray(runState.steps) ? Object.fromEntries(runState.steps.filter((step) => step?.stepId).map((step) => [step.stepId, step])) : runState.steps && typeof runState.steps === "object" ? runState.steps : {};
+    return { ...runState, steps };
+  }, [runState]);
+  const liveStepStatus = (stepId) => liveRun?.steps?.[stepId]?.status ?? null;
+  const liveStepLabel = liveRun?.currentStepId ? liveRun.currentStepLabel ?? String(nodes.find((node) => node.id === liveRun.currentStepId)?.data?.label ?? liveRun.currentStepId) : null;
+  const liveNote = liveRun?.note ?? liveRun?.steps[liveRun.currentStepId]?.note ?? "";
+  const progress = liveProgress(currentFlow?.nodes, liveRun, t.liveRunStepStatus);
+  const selectFlow = async (id) => {
+    if (id === currentId) return;
+    if (topologyDirty) {
+      setSwitchFlowTarget(id);
+      return;
+    }
+    if (dirty || documentTimerRef.current) {
+      const saved = await save();
+      if (!saved) return;
+    }
+    try {
+      const activated = await remoteCall(connection, "dflow/activate", { request: { sessionId, flowId: id } });
+      if (!activated?.activated || !activated.flow) {
+        setMessage(t.flowNotFound);
+        return;
+      }
+      const items = await remoteCall(connection, "dflow/list", { sessionId }).catch(() => null);
+      if (Array.isArray(items)) {
+        setFlows(items);
+        flowMetaSnapshotRef.current = flowMetaSnapshot(items);
+      }
+      const history = await remoteCall(connection, "dflow/allFlows", { sessionId }).catch(() => null);
+      if (Array.isArray(history)) setAllFlows(history);
+      showFlow(activated.flow);
+      setDirty(false);
+    } catch (error) {
+      setMessage(String(error));
+    }
+  };
+  const discardAndSwitchFlow = (0, import_react2.useCallback)(async () => {
+    const target = switchFlowTarget;
+    setSwitchFlowTarget(null);
+    if (!target) return;
+    if (documentTimerRef.current) {
+      clearTimeout(documentTimerRef.current);
+      documentTimerRef.current = null;
+    }
+    ++documentRevisionRef.current;
+    pendingDocumentSnapshotRef.current = null;
+    const discardedFlowId = currentIdRef.current;
+    if (discardedFlowId && discardedFlowId !== target) {
+      draftSavedRef.current = false;
+      remoteCall(connection, "dflow/draftClear", { sessionId, flowId: discardedFlowId }).catch(() => {
+      });
+    }
+    try {
+      const activated = await remoteCall(connection, "dflow/activate", { request: { sessionId, flowId: target } });
+      if (!activated?.activated || !activated.flow) {
+        setMessage(t.flowNotFound);
+        return;
+      }
+      const items = await remoteCall(connection, "dflow/list", { sessionId }).catch(() => null);
+      if (Array.isArray(items)) {
+        setFlows(items);
+        flowMetaSnapshotRef.current = flowMetaSnapshot(items);
+      }
+      const history = await remoteCall(connection, "dflow/allFlows", { sessionId }).catch(() => null);
+      if (Array.isArray(history)) setAllFlows(history);
+      showFlow(activated.flow);
+      setDirty(false);
+    } catch (error) {
+      setMessage(String(error));
+      return;
+    }
+    setMessage(t.discardedDraftSwitch);
+  }, [connection, flowMetaSnapshot, flows, sessionId, setFlows, showFlow, switchFlowTarget, t.discardedDraftSwitch]);
+  const finalizeTopologyDirectly = (0, import_react2.useCallback)(async () => {
+    if (agentFinalizeBusyRef.current || canvasTopologyEditedRef.current) return;
+    const baseFlow = persistedFlowRef.current;
+    const flowId = currentIdRef.current;
+    if (!baseFlow || !flowId) return;
+    agentFinalizeBusyRef.current = true;
+    setTopologyApplyConfirm(false);
+    setTopologyApplyBusy(true);
+    setMessage(t.hiddenFinalizeApplying);
+    const pending = pendingAgentFinalizeRef.current;
+    try {
+      if (documentTimerRef.current) clearTimeout(documentTimerRef.current);
+      documentTimerRef.current = null;
+      await documentWriteChainRef.current.catch(() => {
+      });
+      const draftFlow = serializeFlow(baseFlow, nodesRef.current, edgesRef.current);
+      const finalized = await remoteCall(connection, "dflow/topologyFinalize", {
+        request: {
+          sessionId,
+          draftFlow,
+          ...pending?.requestId ? { requestId: pending.requestId } : {
+            source: "external-files",
+            expectedRevision: persistedRevisionRef.current.get(flowId)
+          }
+        }
+      });
+      if (!finalized?.finalized || !finalized.flow) throw new Error("Hidden finalize did not return a saved flow");
+      const saved = finalized.flow;
+      setFlows((items) => items.some((item) => item.id === saved.id) ? items.map((item) => item.id === saved.id ? { ...item, ...saved } : item) : [saved, ...items]);
+      showFlow(saved, { resetDocument: false });
+      setDirty(false);
+      setMessage(t.hiddenFinalizeApplied);
+    } catch (error) {
+      canvasTopologyEditedRef.current = true;
+      setMessage(t.hiddenFinalizeFailed + String(error));
+    } finally {
+      pendingAgentFinalizeRef.current = null;
+      agentFinalizeBusyRef.current = false;
+      setTopologyApplyBusy(false);
+    }
+  }, [connection, sessionId, showFlow, t.hiddenFinalizeApplied, t.hiddenFinalizeApplying, t.hiddenFinalizeFailed]);
+  (0, import_react2.useEffect)(() => {
+    if (!topologyDirty || topologyApplyBusy || canvasTopologyEditedRef.current) return void 0;
+    const timer = window.setTimeout(() => agentFinalizeButtonRef.current?.click(), 120);
+    return () => window.clearTimeout(timer);
+  }, [currentTopologySignature, topologyApplyBusy, topologyDirty]);
+  (0, import_react2.useEffect)(() => {
+    let cancelled = false;
+    let polling = false;
+    const poll = async () => {
+      const flowId = currentIdRef.current;
+      if (cancelled || polling || !flowId || !topologyDirty || topologyApplyBusy || canvasTopologyEditedRef.current) return;
+      polling = true;
+      try {
+        const pending = await remoteCall(connection, "dflow/finalizePending", { sessionId, id: flowId });
+        if (cancelled || !pending?.requestId) return;
+        pendingAgentFinalizeRef.current = pending;
+        agentFinalizeButtonRef.current?.click();
+      } catch {
+      } finally {
+        polling = false;
+      }
+    };
+    poll();
+    const timer = window.setInterval(poll, 1500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [connection, sessionId, topologyApplyBusy, topologyDirty]);
+  (0, import_react2.useEffect)(() => {
+    let cancelled = false;
+    let refreshing = false;
+    const refreshPersistedFlow = async () => {
+      if (refreshing || document.hidden || topologyApplyBusy || pendingDocumentSnapshotRef.current) return;
+      refreshing = true;
+      const previousId = currentIdRef.current;
+      try {
+        const [meta, history] = await Promise.all([
+          remoteCall(connection, "dflow/revisions", { sessionId }),
+          remoteCall(connection, "dflow/allFlows", { sessionId }).catch(() => null)
+        ]);
+        if (cancelled || previousId !== currentIdRef.current || pendingDocumentSnapshotRef.current) return;
+        const safeHistory = Array.isArray(history) ? history : null;
+        if (safeHistory) setAllFlows(safeHistory);
+        const activeEntry = safeHistory?.find((entry) => entry.active) ?? null;
+        if (activeEntry && activeEntry.id !== currentIdRef.current) {
+          if (dirtyRef.current || topologyDirty) {
+            setMessage(t.activeFlowFollowSkipped);
+          } else {
+            try {
+              const items2 = await remoteCall(connection, "dflow/list", { sessionId });
+              if (cancelled || !Array.isArray(items2) || currentIdRef.current !== previousId || dirtyRef.current || pendingDocumentSnapshotRef.current) return;
+              flowMetaSnapshotRef.current = flowMetaSnapshot(items2);
+              setFlows(items2);
+              const target = items2.find((item) => item.id === activeEntry.id);
+              if (target) {
+                showFlow(target, { resetDocument: true });
+                setDirty(false);
+                setMessage(t.activeFlowFollowed);
+              }
+              return;
+            } catch (error) {
+              console.error("[deepseek-flow] follow active DSF flow failed:", error);
+            }
+          }
+        }
+        if (!Array.isArray(meta)) return;
+        const nextSnapshot = flowMetaSnapshot(meta);
+        if (nextSnapshot === flowMetaSnapshotRef.current) return;
+        const items = await remoteCall(connection, "dflow/list", { sessionId });
+        if (cancelled || !Array.isArray(items) || previousId !== currentIdRef.current || pendingDocumentSnapshotRef.current) return;
+        const flowId = currentIdRef.current;
+        const baseFlow = persistedFlowRef.current;
+        const remoteFlow = items.find((item) => item.id === flowId);
+        const knownRevision = persistedRevisionRef.current.get(flowId) ?? 0;
+        if (remoteFlow && Number(remoteFlow.revision) < knownRevision) return;
+        flowMetaSnapshotRef.current = flowMetaSnapshot(items);
+        if (!flowId || !baseFlow || !remoteFlow || (Number(remoteFlow.revision) || 0) === knownRevision) {
+          setFlows(items);
+          return;
+        }
+        const draftFlow = serializeFlow(baseFlow, nodesRef.current, edgesRef.current);
+        const decision = topologySyncDecision(baseFlow, draftFlow, remoteFlow);
+        if (decision === "conflict") {
+          setMessage(t.topologySessionConflict);
+          return;
+        }
+        setFlows(items);
+        if (decision === "documents-only" && (dirtyRef.current || topologyDirty)) {
+          nodesRef.current = refreshCanvasDocuments(nodesRef.current, remoteFlow);
+          setNodes(nodesRef.current);
+          persistedFlowRef.current = remoteFlow;
+          persistedRevisionRef.current.set(flowId, Number(remoteFlow.revision) || 0);
+          setPersistedTopologySignature(topologySignature(remoteFlow));
+          if (remoteFlow.revisionSource === "rsi") setMessage(`${t.rsiApplied} r${remoteFlow.revision}`);
+          return;
+        }
+        showFlow(remoteFlow, { resetDocument: false });
+        setDirty(false);
+        setMessage(remoteFlow.revisionSource === "rsi" ? `${t.rsiApplied} r${remoteFlow.revision}` : decision === "already-persisted" ? t.topologyAlreadyPersisted : t.topologySessionSynced);
+      } catch {
+      } finally {
+        refreshing = false;
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") refreshPersistedFlow();
+    };
+    refreshRef.current = refreshPersistedFlow;
+    const timer = window.setInterval(refreshPersistedFlow, 15e3);
+    window.addEventListener("focus", refreshPersistedFlow);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      refreshRef.current = null;
+      window.removeEventListener("focus", refreshPersistedFlow);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [connection, flowMetaSnapshot, sessionId, setNodes, showFlow, t.rsiApplied, t.activeFlowFollowed, t.activeFlowFollowSkipped, t.topologyAlreadyPersisted, t.topologySessionConflict, t.topologySessionSynced, topologyApplyBusy, topologyDirty]);
+  const selectedConditionInputs = selectedNode?.data?.kind === "condition" ? edges.filter((edge) => edge.target === selectedNode.id && !isFeedbackEdge(edge)).map((edge) => {
+    const source = nodes.find((node) => node.id === edge.source);
+    return { edgeId: edge.id, sourceId: edge.source, label: source?.data?.label ?? edge.source };
+  }) : [];
+  const selectedGateRule = selectedNode?.data?.kind === "condition" ? gateRule(selectedNode.data.gateType) : null;
+  const selectedGateArityValid = !selectedGateRule || selectedConditionInputs.length >= selectedGateRule.minInputs && selectedConditionInputs.length <= selectedGateRule.maxInputs;
+  const persistDocumentSnapshot = (0, import_react2.useCallback)(async (flowSnapshot, nodeSnapshot, edgeSnapshot) => {
+    if (!flowSnapshot?.id) return null;
+    let editorFlow;
+    const pending = pendingDocumentSnapshotRef.current;
+    const operation = documentWriteChainRef.current.catch(() => {
+    }).then(async () => {
+      const persisted = persistedFlowRef.current;
+      if (!persisted || persisted.id !== flowSnapshot.id) return null;
+      editorFlow = serializeFlow(flowSnapshot, nodeSnapshot, edgeSnapshot);
+      const documentOnly = mergeDocumentEdits(persisted, editorFlow, nodeSnapshot);
+      if (!persisted.documentBase && !documentsChanged(persisted, documentOnly)) return persisted;
+      const persistedRevision = persistedRevisionRef.current.get(documentOnly.id);
+      const payload = Number.isInteger(persistedRevision) ? { ...documentOnly, revision: persistedRevision } : documentOnly;
+      return remoteCall(connection, "dflow/put", { flow: payload, sessionId });
+    });
+    documentWriteChainRef.current = operation.then(() => void 0, () => void 0);
+    const saved = await operation;
+    if (!saved) return null;
+    if (currentIdRef.current !== saved.id) return saved;
+    persistedFlowRef.current = saved;
+    persistedRevisionRef.current.set(saved.id, Number(saved.revision) || 0);
+    setPersistedTopologySignature(topologySignature(saved));
+    if (pending !== pendingDocumentSnapshotRef.current) return saved;
+    pendingDocumentSnapshotRef.current = null;
+    setFlows((items) => items.map((item) => item.id === saved.id ? saved : item));
+    setDirty(topologySignature(editorFlow) !== topologySignature(saved));
+    return saved;
+  }, [connection, sessionId]);
+  const scheduleDocumentSave = (0, import_react2.useCallback)((flowSnapshot, nodeSnapshot, edgeSnapshot) => {
+    if (!flowSnapshot?.id) return;
+    if (!persistedFlowRef.current || persistedFlowRef.current.id !== flowSnapshot.id) {
+      setMessage(t.topologyApplyFirst);
+      return;
+    }
+    if (documentTimerRef.current) clearTimeout(documentTimerRef.current);
+    const editRevision = ++documentRevisionRef.current;
+    pendingDocumentSnapshotRef.current = { flowSnapshot, nodeSnapshot, edgeSnapshot, editRevision };
+    setMessage(t.autoSaving);
+    documentTimerRef.current = setTimeout(() => {
+      documentTimerRef.current = null;
+      persistDocumentSnapshot(flowSnapshot, nodeSnapshot, edgeSnapshot).then(() => {
+        if (documentRevisionRef.current === editRevision) setMessage(t.autoSaved);
+      }).catch((error) => {
+        if (documentRevisionRef.current === editRevision) setMessage(String(error));
+      });
+    }, 650);
+  }, [persistDocumentSnapshot, t.autoSaved, t.autoSaving, t.topologyApplyFirst]);
+  const rememberGraph = (0, import_react2.useCallback)(() => {
+    const snapshot2 = graphSnapshot(nodesRef.current, edgesRef.current);
+    const history = historyRef.current;
+    const previous = history.past.at(-1);
+    if (!previous || JSON.stringify(previous) !== JSON.stringify(snapshot2)) {
+      history.past.push(snapshot2);
+      if (history.past.length > 60) history.past.shift();
+    }
+    history.future = [];
+  }, []);
+  const restoreGraph = (0, import_react2.useCallback)((snapshot2) => {
+    markCanvasTopologyEdit();
+    const latest = pendingDocumentSnapshotRef.current;
+    const documents = latest ? mergeDocumentEdits(persistedFlowRef.current, latest.flowSnapshot, latest.nodeSnapshot) : persistedFlowRef.current;
+    nodesRef.current = refreshCanvasDocuments(snapshot2.nodes, documents);
+    setNodes(nodesRef.current);
+    setEdges(snapshot2.edges);
+    edgesRef.current = snapshot2.edges;
+    if (selected && !snapshot2.nodes.some((node) => node.id === selected)) {
+      setSelected(null);
+      setActiveDoc("workflow");
+    }
+    if (selectedEdge && !snapshot2.edges.some((edge) => edge.id === selectedEdge)) setSelectedEdge(null);
+    ++documentRevisionRef.current;
+    setDirty(true);
+  }, [markCanvasTopologyEdit, selected, selectedEdge, setEdges, setNodes]);
+  const undoGraph = (0, import_react2.useCallback)(() => {
+    const history = historyRef.current;
+    const previous = history.past.pop();
+    if (!previous) return;
+    history.future.push(graphSnapshot(nodesRef.current, edgesRef.current));
+    restoreGraph(previous);
+  }, [restoreGraph]);
+  const redoGraph = (0, import_react2.useCallback)(() => {
+    const history = historyRef.current;
+    const next = history.future.pop();
+    if (!next) return;
+    history.past.push(graphSnapshot(nodesRef.current, edgesRef.current));
+    restoreGraph(next);
+  }, [restoreGraph]);
+  const showConnectionWarning = (0, import_react2.useCallback)((problem) => {
+    const warning = typeof problem === "string" ? problem : connectionProblemMessage(problem, t);
+    setMessage(warning || t.invalidConnection);
+    setConnectionWarning(warning || t.invalidConnection);
+  }, [t]);
+  const commitConnection = (0, import_react2.useCallback)((conn, requestedBranch = null) => {
+    const problem = connectionProblem(nodesRef.current, edgesRef.current, conn, requestedBranch);
+    if (!problem.valid) {
+      showConnectionWarning(problem);
+      return false;
+    }
+    const sourceNode = nodesRef.current.find((node) => node.id === conn.source);
+    const condition = sourceNode?.data?.kind === "condition";
+    const branch = condition ? problem.branch : null;
+    const edge = {
+      ...conn,
+      id: `e-${Math.random().toString(36).slice(2, 9)}`,
+      type: "workflow",
+      ...conn.feedback === void 0 ? {} : { feedback: conn.feedback },
+      ...condition && conn.feedback === void 0 ? {
+        sourceHandle: branch,
+        label: branchDisplayLabel(branch, t),
+        autoLogicLabel: true
+      } : {}
+    };
+    rememberGraph();
+    markCanvasTopologyEdit();
+    const nextEdges = [...edgesRef.current, edge];
+    edgesRef.current = nextEdges;
+    setEdges(nextEdges);
+    ++documentRevisionRef.current;
+    setDirty(true);
+    return true;
+  }, [markCanvasTopologyEdit, rememberGraph, setEdges, showConnectionWarning, t]);
+  const onConnect = (0, import_react2.useCallback)((conn) => {
+    const feedback = feedbackConnectionMode || conn.source === conn.target;
+    const feedbackConnection = feedback ? { ...conn, feedback: { maxIterations: 3, exitCondition: "" } } : conn;
+    const problem = connectionProblem(nodesRef.current, edgesRef.current, feedbackConnection);
+    if (feedback) {
+      if (!problem.valid) {
+        showConnectionWarning(problem);
+        return;
+      }
+      commitConnection(feedbackConnection);
+      setSelected(null);
+      setSelectedEdge(edgesRef.current.at(-1)?.id ?? null);
+      setActiveDoc("edge");
+      setFeedbackConnectionMode(false);
+      setMessage(t.feedbackConfigureRequired);
+      return;
+    }
+    if (!problem.valid) {
+      showConnectionWarning(problem);
+      return;
+    }
+    const sourceNode = nodesRef.current.find((node) => node.id === conn.source);
+    if (sourceNode?.data?.kind !== "condition") {
+      commitConnection(conn);
+      return;
+    }
+    const gateType = conditionGateType(sourceNode, edgesRef.current.filter((edge) => edge.source === conn.source && !isFeedbackEdge(edge)));
+    if (gateType === "ifElse") {
+      setPendingConnection({ connection: conn, available: problem.available ?? [] });
+      return;
+    }
+    commitConnection(conn, gateType);
+  }, [commitConnection, feedbackConnectionMode, showConnectionWarning, t.feedbackConfigureRequired]);
+  const onConnectionRejected = (0, import_react2.useCallback)((conn) => {
+    const feedback = feedbackConnectionMode || conn.source === conn.target;
+    const candidate = feedback ? { ...conn, feedback: { maxIterations: 3, exitCondition: "" } } : conn;
+    showConnectionWarning(connectionProblem(nodesRef.current, edgesRef.current, candidate));
+  }, [feedbackConnectionMode, showConnectionWarning]);
+  const onReconnect = (0, import_react2.useCallback)((oldEdge, connectionParams) => {
+    rememberGraph();
+    markCanvasTopologyEdit();
+    setEdges((items) => reconnectFlowEdge(oldEdge, connectionParams, items).map((edge) => edge.id === oldEdge.id ? {
+      ...edge,
+      label: branchDisplayLabel(gateBranchForEdge(connectionParams), t),
+      autoLogicLabel: true
+    } : edge));
+    ++documentRevisionRef.current;
+    setDirty(true);
+  }, [markCanvasTopologyEdit, rememberGraph, setEdges, t]);
+  const isValidConnection = (0, import_react2.useCallback)((connectionParams) => {
+    const feedback = feedbackConnectionMode || connectionParams.source === connectionParams.target;
+    const candidate = feedback ? { ...connectionParams, feedback: { maxIterations: 3, exitCondition: "" } } : connectionParams;
+    return connectionProblem(nodesRef.current, edgesRef.current, candidate).valid;
+  }, [feedbackConnectionMode]);
+  const moveNode = (0, import_react2.useCallback)((id, position) => {
+    setNodes((items) => items.map((node) => node.id === id ? { ...node, position } : node));
+    try {
+      const key = `deepseek-flow:positions:${currentIdRef.current}`;
+      const stored = JSON.parse(localStorage.getItem(key) ?? "{}");
+      stored[id] = position;
+      localStorage.setItem(key, JSON.stringify(stored));
+    } catch {
+    }
+  }, []);
+  const createNode = (kind, gateType = null) => {
+    rememberGraph();
+    markCanvasTopologyEdit();
+    const id = `${kind}-${Math.random().toString(36).slice(2, 7)}`;
+    const center = flowInstance?.screenCenter?.() ?? { x: 160, y: 120 };
+    const cascade = nodes.length % 4;
+    const label = text("en").nodeKind[kind] ?? kind;
+    const node = {
+      id,
+      type: "flow",
+      position: { x: center.x + cascade * 26, y: center.y + cascade * 26 },
+      data: {
+        kind,
+        label,
+        ...kind === "condition" ? { gateType: normalizeGateType(gateType) } : {},
+        ...kind === "agent" || kind === "mapAgent" ? { prompt: stepPrompt(label, kind) } : { instructions: stepPrompt(label, kind) }
+      }
+    };
+    const nextNodes = [...nodesRef.current, node];
+    nodesRef.current = nextNodes;
+    setNodes(nextNodes);
+    setSelected(id);
+    setSelectedEdge(null);
+    setActiveDoc(id);
+    openEditor();
+    ++documentRevisionRef.current;
+    setDirty(true);
+  };
+  const addNode = (kind) => {
+    if (kind === "condition") {
+      setGatePickerOpen(true);
+      return;
+    }
+    createNode(kind);
+  };
+  const patchSelected = (patch) => {
+    const topologyKeys = ["label", "gateType", "predicate", "inputPredicates", "order"];
+    const changesTopology = Object.keys(patch).some((key) => topologyKeys.includes(key));
+    if (changesTopology) markCanvasTopologyEdit();
+    const nextNodes = nodes.map((node) => node.id === selected ? { ...node, data: { ...node.data, ...patch } } : node);
+    setNodes(nextNodes);
+    nodesRef.current = nextNodes;
+    setDirty(true);
+    if (changesTopology) {
+      ++documentRevisionRef.current;
+    } else {
+      scheduleDocumentSave(currentFlow, nextNodes, edges);
+    }
+  };
+  const patchGateType = (gateType) => {
+    if (!selectedNode || selectedNode.data.kind !== "condition") return;
+    if (edgesRef.current.some((edge) => edge.source === selectedNode.id && edge.feedback === void 0)) {
+      showConnectionWarning(t.gateChangeBlocked);
+      return;
+    }
+    patchSelected({ gateType: normalizeGateType(gateType) });
+  };
+  const patchDoc = (rel) => {
+    if (!currentFlow || !selected) return;
+    const docs = { ...currentFlow.docs ?? {} };
+    if (rel && rel.trim()) docs[selected] = rel.trim();
+    else delete docs[selected];
+    const nextFlow = { ...currentFlow, docs };
+    setFlows((items) => items.map((flow) => flow.id === currentId ? nextFlow : flow));
+    setNodes((items) => items.map((node) => node.id === selected ? { ...node, data: { ...node.data, docPath: docs[selected] ?? "" } } : node));
+    setDirty(true);
+    scheduleDocumentSave(nextFlow, nodes.map((node) => node.id === selected ? { ...node, data: { ...node.data, docPath: docs[selected] ?? "" } } : node), edges);
+  };
+  const patchWorkflowContent = (value) => {
+    if (!currentFlow) return;
+    const nextFlow = { ...currentFlow, workflowContent: value };
+    setFlows((items) => items.map((flow) => flow.id === currentId ? nextFlow : flow));
+    setDirty(true);
+    scheduleDocumentSave(nextFlow, nodes, edges);
+  };
+  const removeSelected = () => {
+    if (selected === null) return;
+    rememberGraph();
+    markCanvasTopologyEdit();
+    setNodes((nds) => nds.filter((n) => n.id !== selected));
+    setEdges((eds) => eds.filter((e) => e.source !== selected && e.target !== selected));
+    setFlows((items) => items.map((flow) => {
+      if (flow.id !== currentId) return flow;
+      const docs = { ...flow.docs ?? {} };
+      delete docs[selected];
+      return { ...flow, docs };
+    }));
+    setSelected(null);
+    setActiveDoc("workflow");
+    ++documentRevisionRef.current;
+    setDirty(true);
+  };
+  const removeSelectedEdge = (0, import_react2.useCallback)(() => {
+    if (!selectedEdge) return;
+    rememberGraph();
+    markCanvasTopologyEdit();
+    setEdges((items) => items.filter((edge) => edge.id !== selectedEdge));
+    setSelectedEdge(null);
+    ++documentRevisionRef.current;
+    setDirty(true);
+  }, [markCanvasTopologyEdit, rememberGraph, selectedEdge, setEdges]);
+  const patchSelectedEdgeFeedback = (0, import_react2.useCallback)((patch) => {
+    if (!selectedEdge) return;
+    rememberGraph();
+    markCanvasTopologyEdit();
+    const nextEdges = edgesRef.current.map((edge) => {
+      if (edge.id !== selectedEdge) return edge;
+      const { sourceHandle, targetHandle, label, autoLogicLabel, ...feedbackEdge } = edge;
+      return {
+        ...feedbackEdge,
+        feedback: {
+          ...edge.feedback ?? { maxIterations: 3, exitCondition: "" },
+          ...patch
+        }
+      };
+    });
+    edgesRef.current = nextEdges;
+    setEdges(nextEdges);
+    ++documentRevisionRef.current;
+    setDirty(true);
+  }, [markCanvasTopologyEdit, rememberGraph, selectedEdge, setEdges]);
+  const clearSelectedEdgeFeedback = (0, import_react2.useCallback)(() => {
+    if (!selectedEdge) return;
+    rememberGraph();
+    markCanvasTopologyEdit();
+    const nextEdges = edgesRef.current.map((edge) => {
+      if (edge.id !== selectedEdge) return edge;
+      const { feedback, ...ordinary } = edge;
+      return ordinary;
+    });
+    edgesRef.current = nextEdges;
+    setEdges(nextEdges);
+    ++documentRevisionRef.current;
+    setDirty(true);
+  }, [markCanvasTopologyEdit, rememberGraph, selectedEdge, setEdges]);
+  const tidyGraph = (0, import_react2.useCallback)(() => {
+    if (nodesRef.current.length === 0) return;
+    rememberGraph();
+    const next = layoutNodes(nodesRef.current, edgesRef.current);
+    setNodes(next);
+    nodesRef.current = next;
+    ++documentRevisionRef.current;
+    setDirty(true);
+    setTimeout(() => flowInstance?.fitView?.({ padding: 0.2, duration: 250 }), 0);
+  }, [flowInstance, rememberGraph, setNodes]);
+  const save = async () => {
+    if (currentId === null) return false;
+    if (topologyDirty || !persistedFlowRef.current) {
+      setTopologyApplyConfirm(true);
+      setMessage(t.topologyPending);
+      return false;
+    }
+    if (documentTimerRef.current) clearTimeout(documentTimerRef.current);
+    documentTimerRef.current = null;
+    ++documentRevisionRef.current;
+    setMessage(t.saving);
+    try {
+      await persistDocumentSnapshot(currentFlow, nodes, edges);
+      setDirty(false);
+      setMessage(t.saved);
+      return true;
+    } catch (error) {
+      setMessage(String(error));
+      return false;
+    }
+  };
+  const onImportFile = async (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    try {
+      const incoming = portableFlow(JSON.parse(await file.text()));
+      const existing = flows.find((candidate) => candidate.id === incoming.id) ?? null;
+      const flow = { ...existing, ...incoming };
+      const importedNodes = flowToCanvasNodes(flow);
+      const importedEdges = flowToCanvasEdges(flow.edges, t);
+      markCanvasTopologyEdit();
+      currentIdRef.current = flow.id;
+      setCurrentId(flow.id);
+      setFlows((fs) => [flow, ...fs.filter((f) => f.id !== flow.id)]);
+      persistedFlowRef.current = existing;
+      if (existing) persistedRevisionRef.current.set(flow.id, Number(existing.revision) || 0);
+      else persistedRevisionRef.current.delete(flow.id);
+      setPersistedTopologySignature(topologySignature(existing ?? {
+        ...flow,
+        nodes: [],
+        edges: [],
+        inputs: [],
+        outputs: []
+      }));
+      setNodes(importedNodes);
+      setEdges(importedEdges);
+      setSelected(null);
+      setSelectedEdge(null);
+      setActiveDoc("workflow");
+      setDirty(true);
+      setTopologyApplyConfirm(false);
+      setMessage(t.importOk + flow.name);
+    } catch (error) {
+      setMessage(t.invalidJson + String(error));
+    }
+    event.target.value = "";
+  };
+  const exportJson = () => {
+    if (currentId === null || currentFlow === null) return;
+    const flow = portableFlow(serializeFlow(currentFlow, nodes, edges));
+    download(JSON.stringify(flow, null, 2), `${flow.id}.json`, "application/json");
+    setMessage(t.exportOk);
+  };
+  const deleteCurrentFlow = async () => {
+    if (!currentFlow || deleteFlowBusy) return;
+    setDeleteFlowBusy(true);
+    try {
+      await remoteCall(connection, "dflow/delete", {
+        sessionId,
+        id: currentFlow.id,
+        ...currentFlow.sessionId ? {} : { shared: true }
+      });
+      if (documentTimerRef.current) {
+        clearTimeout(documentTimerRef.current);
+        documentTimerRef.current = null;
+      }
+      pendingDocumentSnapshotRef.current = null;
+      draftSavedRef.current = false;
+      remoteCall(connection, "dflow/draftClear", { sessionId, flowId: currentFlow.id }).catch(() => {
+      });
+      ++documentRevisionRef.current;
+      setMessage(t.deleteFlowDone + String(currentFlow.name));
+      setDeleteFlowConfirm(false);
+      await loadFlows();
+      remoteCall(connection, "dflow/activate", { request: { sessionId, flowId: null } }).catch(() => {
+      });
+    } catch (error) {
+      setMessage(t.deleteFlowFailed + String(error));
+    } finally {
+      setDeleteFlowBusy(false);
+    }
+  };
+  const assistantTarget = activeDoc === "workflow" ? "workflow" : activeDoc;
+  const assistantDocLabel = assistantTarget === "workflow" ? currentFlow?.workflowDoc ?? "WORKFLOW.md" : currentFlow?.docs?.[assistantTarget] ?? `${assistantTarget}/STEP.md`;
+  const selectedReview = reviewKey(currentId, assistantTarget);
+  const assistantTargetRef = import_react2.default.useRef(assistantTarget);
+  (0, import_react2.useEffect)(() => {
+    assistantTargetRef.current = assistantTarget;
+  }, [assistantTarget]);
+  (0, import_react2.useEffect)(() => {
+    setDocPathDraft(null);
+  }, [selected, currentId]);
+  (0, import_react2.useEffect)(() => {
+    flushDocumentsRef.current = () => {
+      const pending = pendingDocumentSnapshotRef.current;
+      if (pending) persistDocumentSnapshot(pending.flowSnapshot, pending.nodeSnapshot, pending.edgeSnapshot).catch(() => {
+      });
+    };
+  }, [persistDocumentSnapshot]);
+  (0, import_react2.useEffect)(() => {
+    setValidationResult(currentId ? validationStoreRef.current.get(currentId) ?? null : null);
+    setFindingFilter(null);
+  }, [currentId]);
+  (0, import_react2.useEffect)(() => {
+    if (!currentId || !dirty && !topologyDirty || topologyApplyBusy) return void 0;
+    if (draftTimerRef.current) clearTimeout(draftTimerRef.current);
+    const flowId = currentId;
+    const savedAtBase = persistedRevisionRef.current.get(flowId);
+    draftTimerRef.current = setTimeout(() => {
+      draftTimerRef.current = null;
+      const draft = {
+        nodes: nodesRef.current,
+        edges: edgesRef.current,
+        activeDoc,
+        canvasEdited: canvasTopologyEditedRef.current,
+        baseRevision: savedAtBase
+      };
+      const payload = JSON.stringify(draft);
+      if (payload === lastDraftPayloadRef.current) return;
+      lastDraftPayloadRef.current = payload;
+      draftSavedRef.current = true;
+      remoteCall(connection, "dflow/draftSave", { sessionId, flowId, draft }).catch(() => {
+      });
+    }, 800);
+    return () => {
+      if (draftTimerRef.current) clearTimeout(draftTimerRef.current);
+    };
+  }, [activeDoc, connection, currentId, dirty, nodes, edges, sessionId, topologyApplyBusy, topologyDirty]);
+  (0, import_react2.useEffect)(() => {
+    if (!currentId || dirty || topologyDirty || topologyApplyBusy || !draftSavedRef.current) return;
+    draftSavedRef.current = false;
+    lastDraftPayloadRef.current = null;
+    remoteCall(connection, "dflow/draftClear", { sessionId, flowId: currentId }).catch(() => {
+    });
+  }, [connection, currentId, dirty, sessionId, topologyApplyBusy, topologyDirty]);
+  (0, import_react2.useEffect)(() => {
+    const proposal = proposalStoreRef.current.get(selectedReview);
+    if (proposal && typeof proposal.suggestedContent === "string") {
+      setOptimizationProposal(proposal);
+      setAssistantDraft(proposal.suggestedContent);
+    } else {
+      setOptimizationProposal(null);
+      setAssistantDraft("");
+    }
+  }, [selectedReview]);
+  const contentForDocument = (target) => {
+    if (target === "workflow") return String(currentFlow?.workflowContent ?? "");
+    const node = nodes.find((candidate) => candidate.id === target);
+    return String(node?.data?.prompt ?? node?.data?.instructions ?? "");
+  };
+  const pollAssist = (agentRequestId, onDone) => {
+    const startedAt = Date.now();
+    let failures = 0;
+    const timer = setInterval(async () => {
+      const expired = Date.now() - startedAt > 20 * 6e4;
+      try {
+        const entries = await remoteCall(connection, "dflow/assistHistory", {
+          sessionId,
+          key: `${sessionId}:${agentRequestId}`
+        });
+        const entry = Array.isArray(entries) ? entries[0] : null;
+        if (!entry || entry.status === "running") {
+          if (expired) {
+            clearInterval(timer);
+            onDone({ status: "error", error: "result polling timed out" });
+          }
+          return;
+        }
+        clearInterval(timer);
+        onDone(entry);
+      } catch {
+        if (++failures >= 10 || expired) {
+          clearInterval(timer);
+          onDone({ status: "error", error: "result polling failed repeatedly" });
+        }
+      }
+    }, 3e3);
+    return () => clearInterval(timer);
+  };
+  const trackPoll = (requestId, onDone) => {
+    const token = { cancel: null };
+    token.cancel = pollAssist(requestId, (entry) => {
+      pollsRef.current.delete(token.cancel);
+      onDone(entry);
+    });
+    pollsRef.current.add(token.cancel);
+  };
+  const applyTopologyChanges = async () => {
+    if (!currentFlow || !currentDraftFlow || topologyApplyBusy) return;
+    setTopologyApplyConfirm(false);
+    setTopologyApplyBusy(true);
+    setMessage(t.topologyApplying);
+    const requestId = newRequestId();
+    try {
+      const latestItems = await remoteCall(connection, "dflow/list", { sessionId });
+      const latestFlow = (Array.isArray(latestItems) ? latestItems : []).find((item) => item.id === currentFlow.id);
+      const localBase = persistedFlowRef.current;
+      let editBase = currentFlow;
+      if (latestFlow && localBase && (Number(latestFlow.revision) || 0) > (persistedRevisionRef.current.get(currentFlow.id) ?? 0)) {
+        const liveDraft = serializeFlow(localBase, nodesRef.current, edgesRef.current);
+        const decision = topologySyncDecision(localBase, liveDraft, latestFlow);
+        if (pendingDocumentSnapshotRef.current) throw new Error(t.documentSessionConflict);
+        if (decision === "conflict") throw new Error(t.topologySessionConflict);
+        setFlows(latestItems);
+        if (decision === "already-persisted" || decision === "remote-advanced-clean") {
+          showFlow(latestFlow, { resetDocument: false });
+          setTopologyApplyBusy(false);
+          setDirty(false);
+          setMessage(decision === "already-persisted" ? t.topologyAlreadyPersisted : t.topologySessionSynced);
+          return;
+        }
+        editBase = latestFlow;
+        nodesRef.current = refreshCanvasDocuments(nodesRef.current, latestFlow);
+        setNodes(nodesRef.current);
+        persistedFlowRef.current = latestFlow;
+        persistedRevisionRef.current.set(latestFlow.id, Number(latestFlow.revision) || 0);
+        setPersistedTopologySignature(topologySignature(latestFlow));
+      }
+      if (documentTimerRef.current) clearTimeout(documentTimerRef.current);
+      documentTimerRef.current = null;
+      if (persistedFlowRef.current) {
+        await persistDocumentSnapshot(editBase, nodesRef.current, edgesRef.current);
+      } else {
+        await documentWriteChainRef.current.catch(() => {
+        });
+      }
+      const draftFlow = serializeFlow(editBase, nodesRef.current, edgesRef.current);
+      const submittedSignature = topologySignature(draftFlow);
+      const baseFlow = persistedFlowRef.current ?? {
+        ...draftFlow,
+        nodes: [],
+        edges: [],
+        inputs: [],
+        outputs: []
+      };
+      const accepted = await remoteCall(connection, "dflow/topologyApply", {
+        request: {
+          sessionId,
+          requestId,
+          draftFlow,
+          baseTopology: topologyProjection(baseFlow),
+          ...assistModel ? { model: assistModel, ...assistProvider ? { provider: assistProvider } : {} } : {},
+          ...assistEffort ? { reasoningEffort: assistEffort } : {}
+        }
+      });
+      if (!accepted?.accepted) {
+        setTopologyApplyBusy(false);
+        if (accepted?.flow) {
+          const saved = accepted.flow;
+          setFlows((items) => items.some((item) => item.id === saved.id) ? items.map((item) => item.id === saved.id ? { ...item, ...saved } : item) : [saved, ...items]);
+          showFlow(saved, { resetDocument: false });
+          remoteCall(connection, "dflow/activate", { request: { sessionId, flowId: saved.id } }).catch(() => {
+          });
+        }
+        setDirty(false);
+        setMessage(accepted?.alreadyPersisted ? t.topologyAlreadyPersisted : t.topologyNoChanges);
+        return;
+      }
+      if (topologyPollRef.current) pollsRef.current.delete(topologyPollRef.current);
+      topologyPollRef.current?.();
+      topologyPollRef.current = pollAssist(requestId, (entry) => {
+        pollsRef.current.delete(topologyPollRef.current);
+        topologyPollRef.current = null;
+        setTopologyApplyBusy(false);
+        if (entry.status !== "done" || !entry.result?.flow) {
+          setMessage(t.topologyApplyFailed + String(entry.error ?? ""));
+          return;
+        }
+        const saved = entry.result.flow;
+        persistedFlowRef.current = saved;
+        persistedRevisionRef.current.set(saved.id, Number(saved.revision) || 0);
+        setPersistedTopologySignature(topologySignature(saved));
+        setFlows((items) => items.map((item) => item.id === saved.id ? { ...item, ...saved } : item));
+        remoteCall(connection, "dflow/activate", { request: { sessionId, flowId: saved.id } }).catch(() => {
+        });
+        const liveFlow = serializeFlow(
+          currentIdRef.current === saved.id ? flows.find((item) => item.id === saved.id) ?? saved : saved,
+          nodesRef.current,
+          edgesRef.current
+        );
+        if (currentIdRef.current === saved.id && topologySignature(liveFlow) === submittedSignature) {
+          showFlow(saved, { resetDocument: false });
+          setDirty(false);
+          setMessage(entry.result.summary ? `${t.topologyApplied}\uFF1A${entry.result.summary}` : t.topologyApplied);
+        } else if (currentIdRef.current === saved.id) {
+          setDirty(true);
+          setMessage(t.topologyAppliedWithNewDraft);
+        }
+      });
+      pollsRef.current.add(topologyPollRef.current);
+    } catch (error) {
+      setTopologyApplyBusy(false);
+      setMessage(t.topologyApplyFailed + String(error));
+    }
+  };
+  const runLogicValidation = async () => {
+    if (!currentFlow) return;
+    const requestId = newRequestId();
+    const flow = serializeFlow(currentFlow, nodes, edges);
+    const flowId = flow.id;
+    activeAssistRef.current = { requestId, mode: "logic", cancelled: false };
+    setAssistantOpen(true);
+    setAssistantBusy("logic");
+    try {
+      const accepted = await remoteCall(connection, "dflow/assist", {
+        request: { sessionId, requestId, flow, mode: "logic", ...assistModel ? { model: assistModel, ...assistProvider ? { provider: assistProvider } : {} } : {}, ...assistEffort ? { reasoningEffort: assistEffort } : {} }
+      });
+      if (!accepted?.accepted) throw new Error("assist not accepted");
+      trackPoll(requestId, (result) => finishValidation(flowId, requestId, result));
+    } catch (error) {
+      if (activeAssistRef.current?.requestId === requestId) {
+        activeAssistRef.current = null;
+        setAssistantBusy(null);
+        setMessage(t.assistantFailed + String(error));
+      }
+    }
+  };
+  function finishValidation(flowId, requestId, entry) {
+    const visible = flowId === currentIdRef.current;
+    if (entry.status === "done" && entry.result) {
+      validationStoreRef.current.set(flowId, entry.result);
+      if (visible) {
+        setValidationResult(entry.result);
+        setFindingFilter(null);
+        setMessage(t.validationComplete);
+      }
+    } else if (visible) {
+      setMessage(entry.status === "cancelled" ? t.assistantCancelled : t.assistantFailed + String(entry.error ?? ""));
+    }
+    if (activeAssistRef.current?.requestId === requestId) {
+      activeAssistRef.current = null;
+      setAssistantBusy(null);
+    }
+  }
+  function decided(key, requestId) {
+    try {
+      return window.localStorage.getItem(`deepseek-flow:decision:${sessionId}:${key}`) === requestId;
+    } catch {
+      return false;
+    }
+  }
+  function beginReview(key, requestId) {
+    pendingReviews.current.set(key, requestId);
+    setRunningDocs(new Map(pendingReviews.current));
+  }
+  function finishReview(flowId, target, requestId, entry) {
+    const key = reviewKey(flowId, target);
+    if (pendingReviews.current.get(key) !== requestId) return;
+    pendingReviews.current.delete(key);
+    setRunningDocs(new Map(pendingReviews.current));
+    const visible = currentIdRef.current === flowId && assistantTargetRef.current === target;
+    if (entry.status === "done" && entry.result) {
+      const proposal = { ...entry.result, target, flowId, requestId };
+      proposalStoreRef.current.set(key, proposal);
+      if (visible) {
+        setOptimizationProposal(proposal);
+        setAssistantDraft(proposal.suggestedContent);
+      }
+    } else if (visible) {
+      setMessage(entry.status === "cancelled" ? t.assistantCancelled : t.assistantFailed + String(entry.error ?? ""));
+    }
+  }
+  const runDocumentOptimization = async () => {
+    if (!currentFlow) return;
+    const requestId = newRequestId();
+    const target = assistantTarget;
+    const flow = serializeFlow(currentFlow, nodes, edges);
+    const flowId = flow.id;
+    beginReview(selectedReview, requestId);
+    setAssistantOpen(true);
+    try {
+      const accepted = await remoteCall(connection, "dflow/assist", {
+        request: { sessionId, requestId, flow, mode: "optimize", target, instruction: assistantInstruction, ...assistModel ? { model: assistModel, ...assistProvider ? { provider: assistProvider } : {} } : {}, ...assistEffort ? { reasoningEffort: assistEffort } : {} }
+      });
+      if (!accepted?.accepted) throw new Error("assist not accepted");
+      trackPoll(requestId, (entry) => finishReview(flowId, target, requestId, entry));
+    } catch (error) {
+      finishReview(flowId, target, requestId, { status: "error", error });
+    }
+  };
+  const cancelOptimizeFor = async (target) => {
+    const flowId = currentId;
+    const requestId = runningDocs.get(reviewKey(flowId, target));
+    if (!requestId) return;
+    await remoteCall(connection, "dflow/assistCancel", { request: { sessionId, requestId } }).catch(() => {
+    });
+    finishReview(flowId, target, requestId, { status: "cancelled" });
+  };
+  const cancelAssistant = async () => {
+    const active = activeAssistRef.current;
+    if (!active) return;
+    active.cancelled = true;
+    setAssistantBusy("cancelling");
+    setMessage(t.assistantCancelled);
+    try {
+      await remoteCall(connection, "dflow/assistCancel", {
+        request: { sessionId, requestId: active.requestId }
+      });
+    } catch (error) {
+      if (activeAssistRef.current?.requestId === active.requestId) setMessage(t.assistantFailed + String(error));
+    }
+  };
+  const closeProposal = () => {
+    if (optimizationProposal?.requestId) keepLayout(`deepseek-flow:decision:${sessionId}:${selectedReview}`, optimizationProposal.requestId);
+    proposalStoreRef.current.delete(selectedReview);
+    setOptimizationProposal(null);
+    setAssistantDraft("");
+  };
+  const discardOptimization = () => {
+    closeProposal();
+    setMessage(t.discardedSuggestion);
+  };
+  const acceptOptimization = () => {
+    const target = optimizationProposal?.target;
+    if (!target || !assistantDraft || !currentFlow || optimizationProposal.flowId !== currentId || target !== assistantTarget) return;
+    if (contentForDocument(target) !== String(optimizationProposal.originalContent ?? "")) {
+      setMessage(t.staleSuggestion);
+      return;
+    }
+    if (target === "workflow") {
+      patchWorkflowContent(assistantDraft);
+    } else {
+      const targetNode = nodes.find((node) => node.id === target);
+      if (!targetNode) return;
+      const key = targetNode.data.kind === "agent" || targetNode.data.kind === "mapAgent" ? "prompt" : "instructions";
+      const nextNodes = nodes.map((node) => node.id === target ? { ...node, data: { ...node.data, [key]: assistantDraft } } : node);
+      setNodes(nextNodes);
+      setDirty(true);
+      scheduleDocumentSave(currentFlow, nextNodes, edges);
+    }
+    closeProposal();
+    setMessage(t.acceptedSuggestion);
+  };
+  const focusFinding = (finding) => {
+    openEditor();
+    const documentId = finding.documentId ?? finding.nodeId ?? "workflow";
+    if (documentId === "workflow") setActiveDoc("workflow");
+    else if (nodes.some((node) => node.id === documentId)) setActiveDoc(documentId);
+    if (finding.nodeId && nodes.some((node) => node.id === finding.nodeId)) {
+      setSelected(finding.nodeId);
+      setSelectedEdge(null);
+      flowInstance?.focusNode?.(finding.nodeId, { duration: 720 });
+    } else if (finding.edgeId && edges.some((edge) => edge.id === finding.edgeId)) {
+      setSelected(null);
+      setSelectedEdge(finding.edgeId);
+    }
+  };
+  (0, import_react2.useEffect)(() => {
+    const onKeyDown = (event) => {
+      if (event.target?.closest?.("dialog")) return;
+      const tag = event.target?.tagName?.toLowerCase();
+      const editingText = tag === "input" || tag === "textarea" || tag === "select" || event.target?.isContentEditable;
+      const command = event.metaKey || event.ctrlKey;
+      if (command && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        save();
+        return;
+      }
+      if (!editingText && command && event.key.toLowerCase() === "z") {
+        event.preventDefault();
+        if (event.shiftKey) redoGraph();
+        else undoGraph();
+        return;
+      }
+      if (!editingText && (event.key === "Delete" || event.key === "Backspace")) {
+        if (selectedEdge) {
+          event.preventDefault();
+          removeSelectedEdge();
+        } else if (selected) {
+          event.preventDefault();
+          removeSelected();
+        }
+        return;
+      }
+      if (!editingText && event.key === "Escape") {
+        if (assistMenuOpen) {
+          setAssistMenuOpen(false);
+          return;
+        }
+        if (connectionWarning) {
+          setConnectionWarning(null);
+          return;
+        }
+        if (pendingConnection) {
+          setPendingConnection(null);
+          return;
+        }
+        if (gatePickerOpen) {
+          setGatePickerOpen(false);
+          return;
+        }
+        if (cancelConfirm) {
+          setCancelConfirm(null);
+          return;
+        }
+        if (deleteFlowConfirm && !deleteFlowBusy) {
+          setDeleteFlowConfirm(false);
+          return;
+        }
+        if (switchFlowTarget) {
+          setSwitchFlowTarget(null);
+          return;
+        }
+        if (topologyApplyConfirm && !topologyApplyBusy) {
+          setTopologyApplyConfirm(false);
+          return;
+        }
+        setSelected(null);
+        setSelectedEdge(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [assistMenuOpen, cancelConfirm, connectionWarning, deleteFlowBusy, deleteFlowConfirm, gatePickerOpen, pendingConnection, redoGraph, removeSelectedEdge, save, selected, selectedEdge, switchFlowTarget, topologyApplyBusy, topologyApplyConfirm, undoGraph]);
+  const addBar = import_react2.default.createElement(
+    "div",
+    { className: "df-addbar" },
+    import_react2.default.createElement("span", { className: "df-node__kind", style: { alignSelf: "center", color: "var(--df-ink-2)" } }, t.addNode),
+    import_react2.default.createElement("button", {
+      className: `df-btn${feedbackConnectionMode ? " is-primary" : ""}`,
+      title: t.feedbackConnect,
+      "aria-pressed": feedbackConnectionMode,
+      onClick: () => setFeedbackConnectionMode((value) => !value)
+    }, t.feedbackConnect),
+    ["input", "agent", "mapAgent", "condition", "merge", "output"].map(
+      (kind) => import_react2.default.createElement("button", { key: kind, className: "df-btn", onClick: () => addNode(kind) }, t.nodeKind[kind])
+    ),
+    import_react2.default.createElement("span", { className: "df-connect-hint" }, t.connectHint)
+  );
+  const flowGroups = (0, import_react2.useMemo)(() => {
+    const groups = /* @__PURE__ */ new Map();
+    const keyOf = (entry) => entry.ownerSessionId === null ? "__shared__" : entry.ownerSessionId === sessionId ? "__current__" : entry.ownerSessionId;
+    const order = [];
+    const catalog = currentFlow && !allFlows.some((entry) => entry.id === currentId) ? [{ id: currentId, ownerSessionId: sessionId, name: currentFlow.name ?? currentId }, ...allFlows] : allFlows;
+    for (const entry of catalog) {
+      const key = keyOf(entry);
+      if (!groups.has(key)) {
+        groups.set(key, []);
+        order.push(key);
+      }
+      groups.get(key).push(entry);
+    }
+    order.sort((a, b) => {
+      const rank = (key) => key === "__current__" ? 0 : key === "__shared__" ? 2 : 1;
+      return rank(a) - rank(b);
+    });
+    return order.map((key) => ({ key, entries: groups.get(key) }));
+  }, [allFlows, sessionId, currentId, currentFlow]);
+  const applyResidentChoice = async (enabled) => {
+    if (residentBusy) return;
+    setResidentBusy(true);
+    try {
+      const response = await remoteCall(connection, "dflow/setResident", { request: { enabled } });
+      const next = typeof response?.enabled === "boolean" ? response.enabled : enabled;
+      setResident(next);
+      setResidentPromptOpen(false);
+      setMessage(next ? t.residentEnabledMessage : t.residentDisabledMessage);
+    } catch (error) {
+      setMessage(`${t.residentToggleLabel}: ${String(error?.message ?? error)}`);
+    } finally {
+      setResidentBusy(false);
+    }
+  };
+  const openEditor = () => {
+    if (studioWidth < 900) {
+      setCompactDocs(false);
+      setCompactInspector(true);
+    }
+  };
+  const toolbar = import_react2.default.createElement(
+    "div",
+    { className: "df-toolbar" },
+    import_react2.default.createElement(
+      "details",
+      {
+        className: "df-file-menu",
+        onBlur: (event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+        },
+        onKeyDown: (event) => {
+          if (event.key !== "Escape") return;
+          event.currentTarget.open = false;
+          event.currentTarget.querySelector("summary")?.focus();
+          event.stopPropagation();
+        }
+      },
+      import_react2.default.createElement("summary", { className: "df-btn", "data-df-action": "file-menu" }, t.fileMenu),
+      import_react2.default.createElement(
+        "div",
+        {
+          className: "df-file-actions",
+          onClick: (event) => {
+            if (event.target.closest("button")) event.currentTarget.parentElement.open = false;
+          }
+        },
+        import_react2.default.createElement("button", { className: "df-btn is-ghost", "data-df-action": "import-json", onClick: () => fileRef.current?.click() }, t.importLabel),
+        import_react2.default.createElement("input", { ref: fileRef, type: "file", accept: ".json,application/json", className: "df-import-hidden", onChange: onImportFile }),
+        import_react2.default.createElement("button", { className: "df-btn is-ghost", "data-df-action": "export-json", onClick: exportJson, disabled: currentId === null }, t.exportLabel),
+        import_react2.default.createElement("button", {
+          className: "df-btn is-ghost",
+          "data-df-action": "delete-flow",
+          title: t.deleteFlowLabel,
+          "aria-label": t.deleteFlowLabel,
+          style: { color: "var(--df-err)" },
+          disabled: !persistedFlowRef.current || topologyApplyBusy,
+          onClick: () => setDeleteFlowConfirm(true)
+        }, t.deleteFlowLabel)
+      )
+    ),
+    import_react2.default.createElement(
+      "label",
+      null,
+      import_react2.default.createElement(
+        "select",
+        {
+          "aria-label": t.flow,
+          value: currentId ?? "",
+          onChange: (e) => selectFlow(e.target.value),
+          "data-df-role": "flow-switcher",
+          title: t.flowSwitcherTitle
+        },
+        import_react2.default.createElement(
+          "option",
+          { value: "", disabled: true },
+          allFlows.length === 0 ? t.flowSwitcherEmpty : t.flowSwitcherPlaceholder
+        ),
+        flowGroups.map((group) => import_react2.default.createElement(
+          "optgroup",
+          {
+            key: group.key,
+            label: group.key === "__current__" ? t.flowGroupCurrent : group.key === "__shared__" ? t.flowGroupShared : t.flowGroupHistory
+          },
+          group.entries.map((entry) => {
+            const owned = entry.ownerSessionId === sessionId;
+            const shared = entry.ownerSessionId === null && !owned;
+            return import_react2.default.createElement(
+              "option",
+              { key: entry.id, value: entry.id },
+              `${entry.skillDisplayName ?? entry.name}${owned || shared ? "" : ` (${t.shared})`}`
+            );
+          })
+        ))
+      )
+    ),
+    import_react2.default.createElement(
+      "button",
+      {
+        type: "button",
+        role: "switch",
+        "aria-checked": resident === true,
+        "aria-label": t.residentToggleLabel,
+        "data-df-action": "resident-toggle",
+        className: `df-btn df-resident-toggle${resident === true ? " is-on" : ""}`,
+        title: t.residentToggleTitle,
+        disabled: residentBusy || resident === void 0,
+        onClick: () => {
+          if (resident === null) setResidentPromptOpen(true);
+          else applyResidentChoice(resident !== true);
+        }
+      },
+      import_react2.default.createElement("span", { className: "df-resident-toggle__dot", "aria-hidden": "true" }),
+      import_react2.default.createElement(
+        "span",
+        null,
+        studioWidth < 900 ? t.residentShort : `${t.residentToggleLabel} \xB7 ${resident === true ? t.residentOn : resident === false ? t.residentOff : t.residentUndecided}`
+      )
+    ),
+    studioWidth < 980 && import_react2.default.createElement("button", {
+      className: "df-btn",
+      "aria-pressed": documentsOpen,
+      onClick: () => {
+        if (studioWidth < 900) setCompactInspector(false);
+        setDocumentsOpen((value) => !value);
+      }
+    }, t.documentsShort),
+    studioWidth < 900 && import_react2.default.createElement("button", {
+      className: "df-btn",
+      "aria-pressed": inspectorOpen,
+      onClick: () => {
+        setCompactDocs(false);
+        setInspectorOpen((value) => !value);
+      }
+    }, t.editorPanel),
+    import_react2.default.createElement("span", { className: "df-toolbar__spacer" }),
+    import_react2.default.createElement("button", { className: "df-btn df-iconbtn is-ghost", title: `${t.undo} \xB7 Ctrl/Cmd+Z`, "aria-label": t.undo, onClick: undoGraph }, "\u21B6"),
+    import_react2.default.createElement("button", { className: "df-btn df-iconbtn is-ghost", title: `${t.redo} \xB7 Ctrl/Cmd+Shift+Z`, "aria-label": t.redo, onClick: redoGraph }, "\u21B7"),
+    import_react2.default.createElement("button", { className: "df-btn is-ghost", title: t.tidy, onClick: tidyGraph, disabled: nodes.length === 0 }, t.tidy),
+    import_react2.default.createElement("button", {
+      type: "button",
+      className: "df-btn is-ghost",
+      "data-df-action": "show-versions",
+      disabled: !currentFlow?.sessionId || dirty || topologyDirty || topologyApplyBusy,
+      onClick: () => setHistoryBase(currentFlow)
+    }, currentFlow ? `${t.versions} \xB7 r${currentFlow.revision ?? 0}` : t.versions),
+    import_react2.default.createElement("button", { className: "df-btn is-primary", "data-df-action": "save-flow", onClick: save, disabled: currentId === null || !dirty }, t.save)
+  );
+  const chooseDocument = (id) => {
+    openEditor();
+    setActiveDoc(id);
+    setSelected(id === "workflow" ? null : id);
+    setSelectedEdge(null);
+    if (id === "workflow") flowInstance?.fitView?.({ padding: 0.18, duration: 680 });
+    else flowInstance?.focusNode?.(id, { duration: 720 });
+  };
+  const documentRail = import_react2.default.createElement(
+    "aside",
+    { className: `df-docrail${documentsOpen ? "" : " is-collapsed"}` },
+    import_react2.default.createElement(
+      "div",
+      { className: "df-docrail__head" },
+      import_react2.default.createElement("div", { className: "df-docrail__title" }, t.documents),
+      import_react2.default.createElement("div", { className: "df-docrail__note" }, t.documentFirstNote)
+    ),
+    documentsOpen && import_react2.default.createElement(
+      "div",
+      { className: "df-docrail__list" },
+      import_react2.default.createElement("div", { className: "df-docgroup" }, t.workflowDoc),
+      import_react2.default.createElement(
+        "button",
+        {
+          className: `df-docitem${activeDoc === "workflow" ? " is-active" : ""}`,
+          onClick: () => chooseDocument("workflow")
+        },
+        import_react2.default.createElement("span", { className: "df-docitem__icon" }, "MD"),
+        import_react2.default.createElement(
+          "span",
+          null,
+          import_react2.default.createElement("span", { className: "df-docitem__label" }, currentFlow?.workflowDoc ?? "WORKFLOW.md"),
+          import_react2.default.createElement("span", { className: "df-docitem__path", title: currentFlow?.docRoot }, currentFlow?.skillName ? `/${currentFlow.skillName}` : t.documentFirst)
+        )
+      ),
+      import_react2.default.createElement("div", { className: "df-docgroup" }, t.stepDocs),
+      nodes.map((node, index) => import_react2.default.createElement(
+        "button",
+        {
+          key: node.id,
+          className: `df-docitem${activeDoc === node.id ? " is-active" : ""}${liveStepStatus(node.id) === "running" ? " is-run-running" : ""}`,
+          "data-run-status": liveStepStatus(node.id) ?? void 0,
+          onClick: () => chooseDocument(node.id)
+        },
+        import_react2.default.createElement("span", { className: "df-docitem__icon" }, String(index + 1).padStart(2, "0")),
+        import_react2.default.createElement(
+          "span",
+          null,
+          import_react2.default.createElement("span", { className: "df-docitem__label" }, String(node.data.label ?? node.id)),
+          import_react2.default.createElement("span", { className: "df-docitem__path" }, currentFlow?.docs?.[node.id] ?? t.filePath)
+        )
+      ))
+    )
+  );
+  const inspector = import_react2.default.createElement(
+    "aside",
+    { className: `df-inspector${inspectorOpen ? "" : " is-collapsed"}` },
+    import_react2.default.createElement(
+      "div",
+      { className: "df-inspector__scroll" },
+      activeDoc === "workflow" && currentFlow ? [
+        import_react2.default.createElement("h3", { key: "title" }, currentFlow.workflowDoc ?? "WORKFLOW.md"),
+        import_react2.default.createElement(
+          "details",
+          { key: "root", className: "df-path-details" },
+          import_react2.default.createElement("summary", null, t.docRoot),
+          import_react2.default.createElement("span", { className: "df-pathbox__value" }, currentFlow.docRoot ?? t.none)
+        ),
+        import_react2.default.createElement(
+          "label",
+          { key: "content", className: "df-master-editor" },
+          t.markdownContent,
+          import_react2.default.createElement("textarea", {
+            className: "df-markdown-editor",
+            value: String(currentFlow.workflowContent ?? ""),
+            onChange: (event) => patchWorkflowContent(event.target.value),
+            spellCheck: false
+          })
+        )
+      ] : selectedFlowEdge ? [
+        import_react2.default.createElement("h3", { key: "title" }, t.edgeProperties),
+        import_react2.default.createElement(
+          "div",
+          { key: "path", className: "df-pathbox" },
+          import_react2.default.createElement("span", { className: "df-pathbox__label" }, t.edgeRoute),
+          import_react2.default.createElement("span", { className: "df-pathbox__value" }, `${selectedFlowEdge.source} -> ${selectedFlowEdge.target}`)
+        ),
+        selectedFlowEdge.feedback ? import_react2.default.createElement(
+          "div",
+          { key: "feedback", className: "df-advanced__content" },
+          import_react2.default.createElement("strong", null, t.feedbackLoop),
+          import_react2.default.createElement("span", { style: { color: "var(--df-ink-2)", fontSize: 12 } }, t.feedbackLoopNote),
+          import_react2.default.createElement(
+            "label",
+            null,
+            t.feedbackIterations,
+            import_react2.default.createElement("input", {
+              type: "number",
+              min: 1,
+              max: 1e3,
+              step: 1,
+              value: String(selectedFlowEdge.feedback.maxIterations ?? 3),
+              onChange: (event) => patchSelectedEdgeFeedback({ maxIterations: Number(event.target.value) })
+            })
+          ),
+          import_react2.default.createElement(
+            "label",
+            null,
+            t.feedbackExitCondition,
+            import_react2.default.createElement("textarea", {
+              value: String(selectedFlowEdge.feedback.exitCondition ?? ""),
+              onChange: (event) => patchSelectedEdgeFeedback({ exitCondition: event.target.value }),
+              spellCheck: false
+            })
+          ),
+          selectedFlowEdge.source !== selectedFlowEdge.target && import_react2.default.createElement("button", {
+            className: "df-btn is-ghost",
+            onClick: clearSelectedEdgeFeedback
+          }, t.feedbackMakeOrdinary)
+        ) : import_react2.default.createElement(
+          "div",
+          { key: "ordinary", className: "df-advanced__content" },
+          import_react2.default.createElement("span", { style: { color: "var(--df-ink-2)", fontSize: 12 } }, t.feedbackLoopNote),
+          import_react2.default.createElement("button", {
+            className: "df-btn",
+            onClick: () => patchSelectedEdgeFeedback({ maxIterations: 3, exitCondition: "" })
+          }, t.feedbackMake)
+        ),
+        import_react2.default.createElement("button", { key: "del", className: "df-btn", style: { color: "var(--df-err)" }, onClick: removeSelectedEdge }, t.deleteEdge)
+      ] : selectedNode ? [
+        import_react2.default.createElement("h3", { key: "title" }, String(selectedNode.data.label ?? selectedNode.id)),
+        import_react2.default.createElement(
+          "div",
+          { key: "path", className: "df-pathbox" },
+          import_react2.default.createElement("span", { className: "df-pathbox__label" }, t.filePath),
+          import_react2.default.createElement("span", { className: "df-pathbox__value" }, currentFlow?.docs?.[selected] ?? t.none)
+        ),
+        import_react2.default.createElement(
+          "label",
+          { key: "markdown" },
+          t.markdownContent,
+          import_react2.default.createElement("textarea", {
+            className: "df-markdown-editor",
+            value: String(selectedNode.data.prompt ?? selectedNode.data.instructions ?? ""),
+            onChange: (event) => patchSelected(selectedNode.data.kind === "agent" || selectedNode.data.kind === "mapAgent" ? { prompt: event.target.value } : { instructions: event.target.value }),
+            spellCheck: false
+          })
+        ),
+        import_react2.default.createElement("h3", { key: "properties", style: { marginTop: 4 } }, t.properties),
+        import_react2.default.createElement(
+          "label",
+          { key: "kind" },
+          "kind",
+          import_react2.default.createElement("span", { style: { color: "var(--df-ink-2)", fontSize: 12 } }, t.nodeKind[selectedNode.data.kind] ?? selectedNode.data.kind)
+        ),
+        import_react2.default.createElement(
+          "label",
+          { key: "label" },
+          "label",
+          import_react2.default.createElement("input", { value: String(selectedNode.data.label ?? ""), onChange: (e) => patchSelected({ label: e.target.value }) })
+        ),
+        import_react2.default.createElement(
+          "label",
+          { key: "doc" },
+          t.docFile,
+          import_react2.default.createElement("input", {
+            value: docPathDraft ?? String(currentFlow?.docs?.[selected] ?? ""),
+            placeholder: "01-step/STEP.md",
+            onChange: (event) => setDocPathDraft(event.target.value),
+            onBlur: () => {
+              if (docPathDraft === null) return;
+              const next = docPathDraft;
+              setDocPathDraft(null);
+              if (next !== String(currentFlow?.docs?.[selected] ?? "")) patchDoc(next);
+            },
+            onKeyDown: (event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                event.target.blur();
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                setDocPathDraft(null);
+                event.target.blur();
+              }
+            }
+          })
+        ),
+        selectedNode.data.kind === "condition" && import_react2.default.createElement(
+          "label",
+          { key: "gateType" },
+          t.gateTypeLabel,
+          import_react2.default.createElement("select", {
+            value: normalizeGateType(selectedNode.data.gateType),
+            onChange: (event) => patchGateType(event.target.value)
+          }, CONDITION_GATE_TYPES.map((gateType) => import_react2.default.createElement("option", { key: gateType, value: gateType }, t.gateType[gateType])))
+        ),
+        selectedNode.data.kind === "condition" && import_react2.default.createElement(
+          "label",
+          { key: "predicate" },
+          t.predicate,
+          import_react2.default.createElement(
+            "select",
+            { value: selectedNode.data.predicate ?? "truthy", onChange: (e) => patchSelected({ predicate: e.target.value }) },
+            LOGIC_PREDICATES.map((p) => import_react2.default.createElement("option", { key: p, value: p }, p))
+          )
+        ),
+        selectedNode.data.kind === "condition" && import_react2.default.createElement(
+          "div",
+          { key: "logicInputs", className: "df-advanced__content" },
+          import_react2.default.createElement("strong", null, t.logicInputs),
+          import_react2.default.createElement("span", {
+            style: { color: selectedGateArityValid ? "var(--df-ink-2)" : "var(--df-err)", fontSize: 12 }
+          }, `${t.logicInputCount}: ${selectedConditionInputs.length} \xB7 ${selectedGateRule.maxInputs === 1 ? t.logicInputUnary : t.logicInputAggregate}`),
+          selectedConditionInputs.length === 0 ? import_react2.default.createElement("span", { style: { color: "var(--df-ink-2)", fontSize: 12 } }, t.logicInputsEmpty) : selectedConditionInputs.map((input) => import_react2.default.createElement(
+            "label",
+            { key: input.edgeId },
+            `${input.label} \xB7 ${input.sourceId}`,
+            import_react2.default.createElement("select", {
+              value: selectedNode.data.inputPredicates?.[input.sourceId] ?? selectedNode.data.predicate ?? "truthy",
+              onChange: (event) => patchSelected({
+                inputPredicates: {
+                  ...selectedNode.data.inputPredicates ?? {},
+                  [input.sourceId]: event.target.value
+                }
+              })
+            }, LOGIC_PREDICATES.map((predicate) => import_react2.default.createElement("option", { key: predicate, value: predicate }, predicate)))
+          ))
+        ),
+        (selectedNode.data.kind === "agent" || selectedNode.data.kind === "mapAgent") && import_react2.default.createElement(
+          "details",
+          { key: "advanced", className: "df-advanced" },
+          import_react2.default.createElement("summary", null, t.advancedHints),
+          import_react2.default.createElement(
+            "div",
+            { className: "df-advanced__content" },
+            import_react2.default.createElement(
+              "label",
+              null,
+              t.stage,
+              import_react2.default.createElement("input", { value: String(selectedNode.data.stage ?? ""), onChange: (e) => patchSelected({ stage: e.target.value }) })
+            ),
+            import_react2.default.createElement(
+              "label",
+              null,
+              t.provider,
+              import_react2.default.createElement("input", { value: String(selectedNode.data.provider ?? ""), onChange: (e) => patchSelected({ provider: e.target.value }) })
+            ),
+            import_react2.default.createElement(
+              "label",
+              null,
+              t.model,
+              import_react2.default.createElement("input", { value: String(selectedNode.data.model ?? ""), onChange: (e) => patchSelected({ model: e.target.value }) })
+            ),
+            import_react2.default.createElement(
+              "label",
+              null,
+              t.outputSchema,
+              import_react2.default.createElement("textarea", { value: selectedNode.data.outputSchema ? JSON.stringify(selectedNode.data.outputSchema) : "", onChange: (e) => {
+                const raw = e.target.value.trim();
+                try {
+                  patchSelected({ outputSchema: raw ? JSON.parse(raw) : void 0 });
+                } catch {
+                }
+              } })
+            )
+          )
+        ),
+        import_react2.default.createElement("button", { key: "del", className: "df-btn", style: { color: "var(--df-err)" }, onClick: removeSelected }, t.deleteNode)
+      ] : [
+        import_react2.default.createElement("h3", { key: "title" }, t.properties),
+        import_react2.default.createElement("div", { key: "empty", className: "df-empty" }, t.openDocument)
+      ]
+    )
+  );
+  const findings = validationResult?.findings ?? [];
+  const visibleFindings = findingFilter ? findings.filter((finding) => finding.level === findingFilter) : findings;
+  const counts = validationResult?.summary?.counts ?? { error: 0, warning: 0 };
+  const optimizationStale = Boolean(optimizationProposal && (optimizationProposal.flowId !== currentId || optimizationProposal.target !== assistantTarget || contentForDocument(optimizationProposal.target) !== String(optimizationProposal.originalContent ?? "")));
+  const findingDocumentLabel = (finding) => {
+    const documentId = finding.documentId ?? finding.nodeId ?? "workflow";
+    return documentId === "workflow" ? currentFlow?.workflowDoc ?? "WORKFLOW.md" : currentFlow?.docs?.[documentId] ?? `${documentId}/STEP.md`;
+  };
+  const assistantPanel = import_react2.default.createElement(
+    "section",
+    {
+      className: `df-assistant${assistantOpen ? " is-open" : ""}`,
+      style: { height: assistantOpen ? `${assistantHeight}px` : "44px" }
+    },
+    import_react2.default.createElement(
+      "div",
+      { className: "df-assistant__head" },
+      import_react2.default.createElement("span", { className: "df-assistant__spark", "aria-hidden": true }, "\u2726"),
+      import_react2.default.createElement("span", { className: "df-assistant__title" }, t.assistant),
+      import_react2.default.createElement(
+        "div",
+        { className: "df-assist-menu-wrap", ref: assistMenuRef },
+        import_react2.default.createElement(
+          "button",
+          {
+            type: "button",
+            className: "df-assist-menu-btn",
+            title: t.assistModelLabel + " / " + t.assistEffortLabel,
+            "data-df-action": "assistant-settings",
+            onClick: () => {
+              setAssistMenuOpen((open) => !open);
+              setAssistMenuPage(null);
+            }
+          },
+          assistModel || t.assistModelFollow,
+          assistEffort && import_react2.default.createElement(
+            "span",
+            null,
+            " \xB7 ",
+            assistEffort === "off" ? t.assistEffortOff : assistEffort === "high" ? t.assistEffortHigh : t.assistEffortMax
+          ),
+          import_react2.default.createElement("span", { className: "df-assist-menu-caret", "aria-hidden": true }, "\u25BC")
+        ),
+        assistMenuOpen && import_react2.default.createElement(
+          "div",
+          { className: "df-assist-menu" },
+          assistMenuPage === null ? [
+            import_react2.default.createElement("button", { key: "m", type: "button", className: "df-assist-menu-item", onClick: () => setAssistMenuPage("model") }, t.assistModelLabel, "\uFF1A", assistModel || t.assistModelFollow),
+            import_react2.default.createElement("button", { key: "e", type: "button", className: "df-assist-menu-item", onClick: () => setAssistMenuPage("effort") }, t.assistEffortLabel, "\uFF1A", assistEffort === "off" ? t.assistEffortOff : assistEffort === "high" ? t.assistEffortHigh : assistEffort === "max" ? t.assistEffortMax : t.assistEffortFollow)
+          ] : assistMenuPage === "model" ? [
+            import_react2.default.createElement("button", { key: "back", type: "button", className: "df-assist-menu-back", onClick: () => setAssistMenuPage(null) }, "\u2039 ", t.assistModelLabel),
+            import_react2.default.createElement("button", { key: "follow", type: "button", className: "df-assist-menu-item", onClick: () => {
+              setAssistModel("");
+              setAssistProvider(null);
+              setAssistMenuOpen(false);
+            } }, t.assistModelFollow),
+            ...(assistModelOptions ?? []).map(
+              (option) => import_react2.default.createElement("button", {
+                key: `${option.provider}/${option.model}`,
+                type: "button",
+                className: "df-assist-menu-item",
+                onClick: () => {
+                  setAssistModel(option.model);
+                  setAssistProvider(option.provider ?? null);
+                  setAssistMenuOpen(false);
+                }
+              }, option.model)
+            )
+          ] : [
+            import_react2.default.createElement("button", { key: "back", type: "button", className: "df-assist-menu-back", onClick: () => setAssistMenuPage(null) }, "\u2039 ", t.assistEffortLabel),
+            [["", t.assistEffortFollow], ["off", t.assistEffortOff], ["high", t.assistEffortHigh], ["max", t.assistEffortMax]].map(
+              ([value, label]) => import_react2.default.createElement("button", {
+                key: value,
+                type: "button",
+                className: "df-assist-menu-item",
+                onClick: () => {
+                  setAssistEffort(value);
+                  setAssistMenuOpen(false);
+                }
+              }, label)
+            )
+          ]
+        )
+      ),
+      import_react2.default.createElement("span", { className: "df-assistant__target", title: `${t.assistantTarget}: ${assistantDocLabel}` }, assistantDocLabel),
+      import_react2.default.createElement(
+        "div",
+        { className: "df-assistant__actions" },
+        import_react2.default.createElement("button", {
+          className: `df-btn is-primary${topologyDirty && assistantBusy !== "logic" ? " is-disabled" : ""}`,
+          "data-df-action": "logic-validation",
+          "aria-disabled": topologyDirty && assistantBusy !== "logic" ? "true" : void 0,
+          disabled: assistantBusy === "cancelling" && activeAssistRef.current?.mode === "logic",
+          onClick: () => {
+            if (assistantBusy === "logic") {
+              setCancelConfirm({ mode: "logic" });
+              return;
+            }
+            if (topologyDirty) {
+              setMessage(t.topologyPending);
+              return;
+            }
+            runLogicValidation();
+          }
+        }, assistantBusy === "logic" ? t.cancelValidation : assistantBusy === "cancelling" && activeAssistRef.current?.mode === "logic" ? "\u2026" : t.logicValidation),
+        import_react2.default.createElement("button", {
+          className: "df-btn",
+          "data-df-action": "optimize-document",
+          disabled: !currentFlow,
+          onClick: () => {
+            if (runningDocs.get(selectedReview) !== void 0) {
+              setCancelConfirm({ mode: "document" });
+              return;
+            }
+            runDocumentOptimization();
+          }
+        }, runningDocs.get(selectedReview) !== void 0 ? t.cancelDocOptimize : t.aiOptimize),
+        import_react2.default.createElement("button", {
+          className: "df-btn df-assistant__toggle",
+          title: assistantOpen ? t.collapseAssistant : t.expandAssistant,
+          "aria-label": assistantOpen ? t.collapseAssistant : t.expandAssistant,
+          onClick: () => setAssistantOpen((open) => !open)
+        }, assistantOpen ? "\u2304" : "\u2303")
+      )
+    ),
+    assistantOpen && import_react2.default.createElement(
+      "div",
+      { className: "df-assistant__body" },
+      import_react2.default.createElement(
+        "div",
+        { className: "df-assistant__control" },
+        import_react2.default.createElement(
+          "label",
+          null,
+          t.assistantInstruction,
+          import_react2.default.createElement("input", {
+            value: assistantInstruction,
+            placeholder: t.assistantInstructionHint,
+            onChange: (event) => setAssistantInstruction(event.target.value)
+          })
+        ),
+        import_react2.default.createElement(
+          "div",
+          { className: "df-assistant__summary" },
+          validationResult ? [
+            import_react2.default.createElement("span", { key: "total" }, `${validationResult.summary?.total ?? findings.length} ${t.issues}`),
+            import_react2.default.createElement("button", {
+              key: "error",
+              type: "button",
+              className: `df-count is-error${findingFilter === "error" ? " is-active" : ""}`,
+              "data-df-filter": "error",
+              "aria-pressed": findingFilter === "error",
+              onClick: () => setFindingFilter((value) => value === "error" ? null : "error")
+            }, `Error ${counts.error ?? 0}`),
+            import_react2.default.createElement("button", {
+              key: "warning",
+              type: "button",
+              className: `df-count is-warning${findingFilter === "warning" ? " is-active" : ""}`,
+              "data-df-filter": "warning",
+              "aria-pressed": findingFilter === "warning",
+              onClick: () => setFindingFilter((value) => value === "warning" ? null : "warning")
+            }, `Warn ${counts.warning ?? 0}`)
+          ] : import_react2.default.createElement("span", null, t.validationIdle)
+        ),
+        import_react2.default.createElement(
+          "div",
+          { className: "df-findings" },
+          validationResult && findings.length === 0 ? import_react2.default.createElement("div", { className: "df-empty" }, t.noFindings) : visibleFindings.map((finding, index) => import_react2.default.createElement(
+            "button",
+            {
+              key: `${finding.code}-${finding.nodeId ?? finding.edgeId ?? index}`,
+              className: `df-finding is-${finding.level}`,
+              "data-df-finding-level": finding.level,
+              onClick: () => focusFinding(finding)
+            },
+            import_react2.default.createElement("span", { className: "df-finding__dot" }),
+            import_react2.default.createElement(
+              "span",
+              null,
+              import_react2.default.createElement("span", { className: "df-finding__doc" }, findingDocumentLabel(finding)),
+              import_react2.default.createElement("span", { className: "df-finding__message" }, finding.message),
+              finding.suggestion && import_react2.default.createElement("span", { className: "df-finding__suggestion" }, finding.suggestion)
+            )
+          ))
+        )
+      ),
+      import_react2.default.createElement(
+        "div",
+        { className: "df-assistant__preview" },
+        import_react2.default.createElement(
+          "div",
+          { className: "df-assistant__preview-head" },
+          import_react2.default.createElement("span", { className: "df-assistant__preview-title" }, optimizationProposal ? `${t.proposalDecision} \xB7 ${assistantDocLabel} \xB7 ${optimizationStale ? t.staleSuggestion : t.suggestionPreview}` : `${t.proposalDecision} \xB7 ${t.proposalPending}`),
+          optimizationProposal && import_react2.default.createElement(
+            "span",
+            null,
+            import_react2.default.createElement("button", { className: "df-btn is-ghost", "data-df-action": "discard-optimization", onClick: discardOptimization }, t.discardSuggestion),
+            import_react2.default.createElement("button", { className: "df-btn is-primary", "data-df-action": "accept-optimization", onClick: acceptOptimization, disabled: !assistantDraft || optimizationStale }, t.acceptSuggestion)
+          )
+        ),
+        optimizationProposal ? import_react2.default.createElement("textarea", { value: assistantDraft, onChange: (event) => setAssistantDraft(event.target.value), spellCheck: false }) : import_react2.default.createElement(
+          "div",
+          { className: "df-assistant__pending" },
+          import_react2.default.createElement("span", null, `${t.proposalPending} \xB7 ${t.proposalIdle}`)
+        )
+      )
+    )
+  );
+  const cancelConfirmDialog = cancelConfirm && import_react2.default.createElement(
+    "div",
+    {
+      className: "df-confirm-backdrop",
+      role: "presentation",
+      onPointerDown: (event) => {
+        if (event.target === event.currentTarget) setCancelConfirm(null);
+      }
+    },
+    import_react2.default.createElement(
+      "div",
+      { className: "df-confirm", role: "alertdialog", "aria-modal": "true", "aria-labelledby": "df-cancel-confirm-title" },
+      import_react2.default.createElement(
+        "h3",
+        { id: "df-cancel-confirm-title" },
+        cancelConfirm.mode === "logic" ? t.cancelConfirmLogic : t.cancelConfirmDoc
+      ),
+      import_react2.default.createElement(
+        "div",
+        { className: "df-confirm__actions" },
+        import_react2.default.createElement("button", { className: "df-btn", "data-df-action": "wait-cancel", autoFocus: true, onClick: () => setCancelConfirm(null) }, t.waitMore),
+        import_react2.default.createElement("button", {
+          className: "df-btn is-primary",
+          "data-df-action": "confirm-cancel-agent",
+          onClick: () => {
+            const mode = cancelConfirm.mode;
+            setCancelConfirm(null);
+            if (mode === "document") cancelOptimizeFor(assistantTarget);
+            else cancelAssistant();
+          }
+        }, t.confirmCancel)
+      )
+    )
+  );
+  const topologyConfirmDialog = topologyApplyConfirm && import_react2.default.createElement(
+    "div",
+    {
+      className: "df-confirm-backdrop",
+      role: "presentation",
+      onPointerDown: (event) => {
+        if (event.target === event.currentTarget && !topologyApplyBusy) setTopologyApplyConfirm(false);
+      }
+    },
+    import_react2.default.createElement(
+      "div",
+      { className: "df-confirm", role: "alertdialog", "aria-modal": "true", "aria-labelledby": "df-topology-apply-title" },
+      import_react2.default.createElement("h3", { id: "df-topology-apply-title" }, t.topologyApplyTitle),
+      import_react2.default.createElement("p", null, t.topologyApplyWarning),
+      topologyDelta && import_react2.default.createElement(
+        "div",
+        { className: "df-topology-summary" },
+        import_react2.default.createElement("span", null, `${t.topologyNodes}: +${topologyDelta.nodes.added.length} / \u2212${topologyDelta.nodes.removed.length} / ~${topologyDelta.nodes.changed.length}`),
+        import_react2.default.createElement("span", null, `${t.topologyEdges}: +${topologyDelta.edges.added.length} / \u2212${topologyDelta.edges.removed.length} / ~${topologyDelta.edges.changed.length}`)
+      ),
+      import_react2.default.createElement(
+        "div",
+        { className: "df-confirm__actions" },
+        import_react2.default.createElement("button", { className: "df-btn", disabled: topologyApplyBusy, onClick: () => setTopologyApplyConfirm(false) }, t.cancel),
+        import_react2.default.createElement("button", {
+          className: "df-btn is-primary",
+          "data-df-action": "confirm-apply-topology",
+          disabled: topologyApplyBusy,
+          autoFocus: true,
+          onClick: applyTopologyChanges
+        }, topologyApplyBusy ? t.topologyApplying : t.topologyApplyConfirm)
+      )
+    )
+  );
+  const gatePickerDialog = gatePickerOpen && import_react2.default.createElement(
+    "div",
+    {
+      className: "df-confirm-backdrop",
+      role: "presentation",
+      onPointerDown: (event) => {
+        if (event.target === event.currentTarget) setGatePickerOpen(false);
+      }
+    },
+    import_react2.default.createElement(
+      "div",
+      { className: "df-confirm", role: "dialog", "aria-modal": "true", "aria-labelledby": "df-gate-picker-title" },
+      import_react2.default.createElement("h3", { id: "df-gate-picker-title" }, t.chooseGateTitle),
+      import_react2.default.createElement("p", null, t.chooseGateIntro),
+      import_react2.default.createElement(
+        "div",
+        { className: "df-gate-grid" },
+        CONDITION_GATE_TYPES.map((gateType) => import_react2.default.createElement(
+          "button",
+          {
+            key: gateType,
+            type: "button",
+            className: "df-gate-choice",
+            "data-df-gate-type": gateType,
+            onClick: () => {
+              setGatePickerOpen(false);
+              createNode("condition", gateType);
+            }
+          },
+          import_react2.default.createElement("strong", null, t.gateType[gateType]),
+          import_react2.default.createElement("span", null, t.gateDescription[gateType])
+        ))
+      ),
+      import_react2.default.createElement(
+        "div",
+        { className: "df-confirm__actions" },
+        import_react2.default.createElement("button", { className: "df-btn", onClick: () => setGatePickerOpen(false) }, t.cancel)
+      )
+    )
+  );
+  const branchPickerDialog = pendingConnection && import_react2.default.createElement(
+    "div",
+    {
+      className: "df-confirm-backdrop",
+      role: "presentation",
+      onPointerDown: (event) => {
+        if (event.target === event.currentTarget) setPendingConnection(null);
+      }
+    },
+    import_react2.default.createElement(
+      "div",
+      { className: "df-confirm", role: "dialog", "aria-modal": "true", "aria-labelledby": "df-branch-picker-title" },
+      import_react2.default.createElement("h3", { id: "df-branch-picker-title" }, t.chooseBranchTitle),
+      import_react2.default.createElement("p", null, t.chooseBranchIntro),
+      import_react2.default.createElement(
+        "div",
+        { className: "df-branch-options" },
+        ["true", "false"].map((branch) => import_react2.default.createElement("button", {
+          key: branch,
+          type: "button",
+          className: "df-branch-option",
+          "data-df-branch": branch,
+          disabled: !pendingConnection.available.includes(branch),
+          onClick: () => {
+            const conn = pendingConnection.connection;
+            setPendingConnection(null);
+            commitConnection(conn, branch);
+          }
+        }, t.branchLabel[branch]))
+      ),
+      import_react2.default.createElement(
+        "div",
+        { className: "df-confirm__actions" },
+        import_react2.default.createElement("button", { className: "df-btn", onClick: () => setPendingConnection(null) }, t.cancel)
+      )
+    )
+  );
+  const connectionWarningDialog = connectionWarning && import_react2.default.createElement(
+    "div",
+    {
+      className: "df-confirm-backdrop",
+      role: "presentation",
+      onPointerDown: (event) => {
+        if (event.target === event.currentTarget) setConnectionWarning(null);
+      }
+    },
+    import_react2.default.createElement(
+      "div",
+      { className: "df-confirm", role: "alertdialog", "aria-modal": "true", "aria-labelledby": "df-connection-warning-title" },
+      import_react2.default.createElement("h3", { id: "df-connection-warning-title" }, t.connectionWarningTitle),
+      import_react2.default.createElement("p", null, connectionWarning),
+      import_react2.default.createElement(
+        "div",
+        { className: "df-confirm__actions" },
+        import_react2.default.createElement("button", { className: "df-btn is-primary", autoFocus: true, onClick: () => setConnectionWarning(null) }, t.dismiss)
+      )
+    )
+  );
+  const deleteFlowConfirmDialog = deleteFlowConfirm && currentFlow && import_react2.default.createElement(
+    "div",
+    {
+      className: "df-confirm-backdrop",
+      role: "presentation",
+      onPointerDown: (event) => {
+        if (event.target === event.currentTarget && !deleteFlowBusy) setDeleteFlowConfirm(false);
+      }
+    },
+    import_react2.default.createElement(
+      "div",
+      { className: "df-confirm", role: "alertdialog", "aria-modal": "true", "aria-labelledby": "df-delete-flow-title" },
+      import_react2.default.createElement("h3", { id: "df-delete-flow-title" }, t.deleteFlowTitle + String(currentFlow.name ?? currentFlow.id)),
+      import_react2.default.createElement("p", null, currentFlow.sessionId ? t.deleteFlowWarningOwned : t.deleteFlowWarningShared),
+      import_react2.default.createElement(
+        "div",
+        { className: "df-confirm__actions" },
+        import_react2.default.createElement("button", { className: "df-btn", autoFocus: true, disabled: deleteFlowBusy, onClick: () => setDeleteFlowConfirm(false) }, t.cancel),
+        import_react2.default.createElement("button", {
+          className: "df-btn is-primary",
+          "data-df-action": "confirm-delete-flow",
+          style: { background: "var(--df-err)", borderColor: "var(--df-err)" },
+          disabled: deleteFlowBusy,
+          onClick: deleteCurrentFlow
+        }, deleteFlowBusy ? t.deleteFlowBusyLabel : t.deleteFlowConfirm)
+      )
+    )
+  );
+  const switchFlowConfirmDialog = switchFlowTarget && import_react2.default.createElement(
+    "div",
+    {
+      className: "df-confirm-backdrop",
+      role: "presentation",
+      onPointerDown: (event) => {
+        if (event.target === event.currentTarget) setSwitchFlowTarget(null);
+      }
+    },
+    import_react2.default.createElement(
+      "div",
+      { className: "df-confirm", role: "alertdialog", "aria-modal": "true", "aria-labelledby": "df-switch-flow-title" },
+      import_react2.default.createElement("h3", { id: "df-switch-flow-title" }, t.switchFlowTitle),
+      import_react2.default.createElement("p", null, t.switchFlowWarning),
+      import_react2.default.createElement(
+        "div",
+        { className: "df-confirm__actions" },
+        import_react2.default.createElement("button", { className: "df-btn", autoFocus: true, onClick: () => setSwitchFlowTarget(null) }, t.cancel),
+        import_react2.default.createElement("button", {
+          className: "df-btn is-primary",
+          "data-df-action": "confirm-switch-flow",
+          onClick: discardAndSwitchFlow
+        }, t.switchFlowConfirm)
+      )
+    )
+  );
+  const residentPromptDialog = residentPromptOpen && import_react2.default.createElement(
+    "div",
+    {
+      className: "df-resident-backdrop",
+      role: "presentation",
+      onPointerDown: (event) => {
+        if (event.target === event.currentTarget && !residentBusy) setResidentPromptOpen(false);
+      }
+    },
+    import_react2.default.createElement(
+      "div",
+      { className: "df-confirm df-resident-dialog", role: "dialog", "aria-modal": "true", "aria-labelledby": "df-resident-title" },
+      import_react2.default.createElement("h3", { id: "df-resident-title" }, t.residentTitle),
+      import_react2.default.createElement("p", null, t.residentDescription),
+      import_react2.default.createElement(
+        "div",
+        { className: "df-confirm__actions" },
+        import_react2.default.createElement("button", {
+          className: "df-btn",
+          "data-df-action": "resident-decline",
+          disabled: residentBusy,
+          onClick: () => applyResidentChoice(false)
+        }, t.residentDisable),
+        import_react2.default.createElement("button", {
+          className: "df-btn is-primary",
+          "data-df-action": "resident-enable",
+          autoFocus: true,
+          disabled: residentBusy,
+          onClick: () => applyResidentChoice(true)
+        }, t.residentEnable)
+      )
+    )
+  );
+  const topologyApplyButton = topologyDirty && import_react2.default.createElement(
+    "div",
+    { className: "df-topology-apply" },
+    import_react2.default.createElement(
+      "button",
+      {
+        type: "button",
+        className: "df-btn is-primary",
+        "data-df-action": "apply-topology",
+        disabled: topologyApplyBusy,
+        onClick: () => setTopologyApplyConfirm(true)
+      },
+      import_react2.default.createElement("span", { className: "df-topology-apply__icon", "aria-hidden": true }, topologyApplyBusy ? "\u25CC" : "\u2713"),
+      import_react2.default.createElement("span", null, topologyApplyBusy ? t.topologyApplying : t.topologyApply),
+      topologyDelta?.count > 0 && import_react2.default.createElement("span", { className: "df-topology-apply__count" }, topologyDelta.count)
+    )
+  );
+  const hiddenAgentFinalizeButton = import_react2.default.createElement("button", {
+    ref: agentFinalizeButtonRef,
+    type: "button",
+    hidden: true,
+    tabIndex: -1,
+    "aria-hidden": "true",
+    "data-df-action": "agent-finalize-topology",
+    onClick: finalizeTopologyDirectly
+  });
+  const panelBudget = studioWidth <= 620 ? 0 : Math.max(0, studioWidth - 340 - 18);
+  let effectiveDocumentWidth = documentsOpen ? Math.min(documentWidth, studioWidth * 0.42) : 0;
+  let effectiveInspectorWidth = inspectorOpen ? Math.min(inspectorWidth, studioWidth * 0.46) : 0;
+  const desiredTotal = effectiveDocumentWidth + effectiveInspectorWidth;
+  if (desiredTotal > panelBudget && desiredTotal > 0) {
+    const factor = panelBudget / desiredTotal;
+    effectiveDocumentWidth *= factor;
+    effectiveInspectorWidth *= factor;
+  }
+  const studioStyle = {
+    gridTemplateColumns: `${Math.round(effectiveDocumentWidth)}px 9px minmax(0,1fr) 9px ${Math.round(effectiveInspectorWidth)}px`
+  };
+  const leftSplitter = import_react2.default.createElement("div", {
+    className: `df-splitter df-splitter--left${documentsOpen ? "" : " is-collapsed"}`,
+    role: "separator",
+    tabIndex: 0,
+    title: t.resizeDocs,
+    "aria-label": t.resizeDocs,
+    "aria-orientation": "vertical",
+    "aria-valuemin": 0,
+    "aria-valuenow": Math.round(effectiveDocumentWidth),
+    onPointerDown: (event) => beginPanelResize("left", event),
+    onDoubleClick: () => setDocumentsOpen((open) => !open),
+    onKeyDown: (event) => panelKeyDown("left", event)
+  });
+  const rightSplitter = import_react2.default.createElement("div", {
+    className: `df-splitter df-splitter--right${inspectorOpen ? "" : " is-collapsed"}`,
+    role: "separator",
+    tabIndex: 0,
+    title: t.resizeEditor,
+    "aria-label": t.resizeEditor,
+    "aria-orientation": "vertical",
+    "aria-valuemin": 0,
+    "aria-valuenow": Math.round(effectiveInspectorWidth),
+    onPointerDown: (event) => beginPanelResize("right", event),
+    onDoubleClick: () => setInspectorOpen((open) => !open),
+    onKeyDown: (event) => panelKeyDown("right", event)
+  });
+  const assistantSplitter = import_react2.default.createElement("div", {
+    className: `df-assistant-splitter${assistantOpen ? "" : " is-collapsed"}`,
+    role: "separator",
+    tabIndex: 0,
+    title: t.resizeAssistant,
+    "aria-label": t.resizeAssistant,
+    "aria-orientation": "horizontal",
+    "aria-valuemin": 44,
+    "aria-valuenow": assistantOpen ? Math.round(assistantHeight) : 44,
+    onPointerDown: beginAssistantResize,
+    onDoubleClick: () => setAssistantOpen((open) => !open),
+    onKeyDown: (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        setAssistantOpen((open) => !open);
+      } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+        event.preventDefault();
+        setAssistantOpen(true);
+        setAssistantHeight((height) => Math.max(ASSISTANT_COLLAPSE_THRESHOLD, height + (event.key === "ArrowUp" ? 16 : -16)));
+      }
+    }
+  });
+  const scoreDialog = scores?.latest && import_react2.default.createElement(
+    "dialog",
+    {
+      key: currentId,
+      ref: scoresRef,
+      className: "df-confirm df-scores",
+      "aria-label": t.evaluations,
+      onKeyDown: dismissDialog
+    },
+    import_react2.default.createElement("h3", null, t.evaluations),
+    import_react2.default.createElement("p", null, scores.benchmark),
+    import_react2.default.createElement("p", null, `${scores.loss} \u2264 ${scores.target} \xB7 ${t.streak} ${scores.streak}/${scores.window}`),
+    import_react2.default.createElement("ol", null, scores.recent.slice().reverse().map((item, i) => import_react2.default.createElement(
+      "li",
+      { key: i },
+      import_react2.default.createElement(
+        "strong",
+        null,
+        `r${item.revision} \xB7 ${item.source === "user_feedback" ? t.userFeedback : item.passed && item.loss <= scores.target ? t.passed : t.failedScore} \xB7 loss ${item.loss}`
+      ),
+      import_react2.default.createElement("time", null, new Date(item.at).toLocaleString()),
+      import_react2.default.createElement("p", null, item.feedback ?? item.note)
+    ))),
+    import_react2.default.createElement(
+      "form",
+      { method: "dialog", className: "df-confirm__actions" },
+      import_react2.default.createElement("button", { className: "df-btn", type: "submit" }, t.closeScores)
+    )
+  );
+  const liveBar = currentId && import_react2.default.createElement(
+    "div",
+    {
+      className: `df-livebar${liveRun ? ` is-${liveRun.status}` : ""}`,
+      "data-df-live": liveRun ? liveRun.status : "idle",
+      role: "status",
+      "aria-live": "polite"
+    },
+    import_react2.default.createElement("span", { className: "df-livebar__dot" }),
+    import_react2.default.createElement("span", { className: "df-livebar__label" }, t.liveRun),
+    liveRun ? import_react2.default.createElement(
+      "span",
+      { className: "df-livebar__step", title: liveStepLabel ?? "" },
+      `${t.liveRunStatus?.[liveRun.status] ?? liveRun.status}${liveStepLabel ? ` \xB7 ${liveStepLabel}` : ""}`
+    ) : import_react2.default.createElement("span", { className: "df-livebar__note", title: "flow_progress(step_id, status=running)" }, t.liveRunHint),
+    liveRun && import_react2.default.createElement(
+      "span",
+      { className: "df-livebar__meter", title: progress.detail },
+      import_react2.default.createElement("progress", {
+        value: progress.resolved,
+        max: progress.total || 1,
+        "aria-label": t.liveCount,
+        "aria-valuetext": progress.detail
+      }),
+      `${progress.resolved}/${progress.total}`
+    ),
+    liveRun && import_react2.default.createElement("span", { className: "df-livebar__note", title: liveNote }, liveNote),
+    scores?.latest && import_react2.default.createElement("button", {
+      type: "button",
+      className: "df-livebar__btn",
+      "data-df-action": "show-scores",
+      title: t.evaluations,
+      "aria-haspopup": "dialog",
+      onClick: () => scoresRef.current?.showModal()
+    }, `RSI \xB7 ${scores.latest.revision !== scores.revision ? t.previousScore : scores.stable ? t.stable : scores.streak ? t.confirmScore : t.iterate}`),
+    liveRun?.currentStepId && import_react2.default.createElement("button", {
+      type: "button",
+      className: "df-livebar__btn",
+      onClick: () => {
+        const stepId = liveRun.currentStepId;
+        setSelected(stepId);
+        setSelectedEdge(null);
+        setActiveDoc(stepId);
+        flowInstance?.focusNode?.(stepId, { duration: 520 });
+        setMessage(`${t.liveRunCurrent}: ${liveStepLabel ?? stepId}`);
+      }
+    }, t.liveRunFocus)
+  );
+  return import_react2.default.createElement(
+    "div",
+    { className: "df-studio", ref: studioRef, style: studioStyle },
+    toolbar,
+    import_react2.default.createElement("div", { className: "df-run-strip" }, liveBar),
+    documentRail,
+    leftSplitter,
+    import_react2.default.createElement(
+      "div",
+      { className: "df-canvas-shell", ref: canvasShellRef },
+      hiddenAgentFinalizeButton,
+      switchFlowConfirmDialog,
+      deleteFlowConfirmDialog,
+      cancelConfirmDialog,
+      topologyConfirmDialog,
+      gatePickerDialog,
+      branchPickerDialog,
+      connectionWarningDialog,
+      scoreDialog,
+      import_react2.default.createElement(
+        "div",
+        { className: "df-canvas-stage" },
+        import_react2.default.createElement(GraphCanvas, {
+          nodes,
+          edges,
+          copy: t,
+          run: liveRun,
+          selectedNode: selected,
+          selectedEdge,
+          onInit: setFlowInstance,
+          onNodeDragStart: rememberGraph,
+          onNodeMove: moveNode,
+          onNodeSelect: (id) => {
+            openEditor();
+            setSelected(id);
+            setSelectedEdge(null);
+            setActiveDoc(id);
+          },
+          onEdgeSelect: (id) => {
+            openEditor();
+            setSelected(null);
+            setSelectedEdge(id);
+            setActiveDoc("edge");
+            setMessage(t.edgeSelected);
+          },
+          onPaneClick: () => {
+            setSelected(null);
+            setSelectedEdge(null);
+          },
+          onConnect,
+          onConnectionRejected,
+          onReconnect,
+          isValidConnection,
+          fitLabel: t.fitAll,
+          zoomInLabel: t.zoomIn,
+          zoomOutLabel: t.zoomOut
+        }),
+        flows.length === 0 && import_react2.default.createElement(
+          "div",
+          { className: "df-empty-flow", "aria-live": "polite" },
+          import_react2.default.createElement(
+            "div",
+            { className: "df-empty-flow__card" },
+            import_react2.default.createElement("strong", null, allFlows.length > 0 ? t.noFlowWithHistory : t.noFlow),
+            import_react2.default.createElement("span", null, allFlows.length > 0 ? t.emptyFlowHintWithHistory : t.emptyFlowHint)
+          )
+        ),
+        topologyApplyButton
+      ),
+      addBar,
+      assistantSplitter,
+      assistantPanel
+    ),
+    residentPromptDialog,
+    rightSplitter,
+    inspector,
+    import_react2.default.createElement(
+      "footer",
+      { className: "df-footer" },
+      import_react2.default.createElement("span", { className: "df-status", title: message, role: "status" }, message),
+      import_react2.default.createElement("span", { className: "df-titlebar__rev" }, `DeepSeek Flow \xB7 ${CLIENT_REV}`)
+    ),
+    historyBase && import_react2.default.createElement(VersionHistory, {
+      connection,
+      sessionId,
+      current: historyBase,
+      t,
+      onClose: () => setHistoryBase(null),
+      onRestore: (saved) => {
+        if (currentIdRef.current !== saved.id) return;
+        setFlows((items) => items.map((item) => item.id === saved.id ? saved : item));
+        showFlow(saved);
+        setDirty(false);
+        setMessage(t.saved);
+        refreshRef.current?.();
+      }
+    })
+  );
+}
+function DeepSeekFlowView({ connection, sessionId, language: initialLanguage, locale }) {
+  const [language, setLanguage] = (0, import_react2.useState)(initialLanguage);
+  (0, import_react2.useEffect)(() => {
+    if (!locale || typeof locale.subscribe !== "function") return void 0;
+    const update = () => setLanguage(localeLanguage(locale));
+    update();
+    return locale.subscribe(update);
+  }, [locale]);
+  const rootRef = import_react2.default.useRef(null);
+  (0, import_react2.useLayoutEffect)(() => {
+    const scrollBody = rootRef.current?.closest?.("[data-conversation-scroll]");
+    if (!scrollBody) return void 0;
+    const previousImmersive = scrollBody.getAttribute("data-deepseek-flow-immersive");
+    const composerSeat = scrollBody.querySelector(":scope > [data-composer-seat]");
+    const previousAriaHidden = composerSeat?.getAttribute("aria-hidden") ?? null;
+    const previousInert = composerSeat?.inert ?? false;
+    scrollBody.setAttribute("data-deepseek-flow-immersive", "true");
+    if (composerSeat) {
+      composerSeat.setAttribute("aria-hidden", "true");
+      composerSeat.inert = true;
+    }
+    return () => {
+      if (previousImmersive === null) scrollBody.removeAttribute("data-deepseek-flow-immersive");
+      else scrollBody.setAttribute("data-deepseek-flow-immersive", previousImmersive);
+      if (composerSeat) {
+        if (previousAriaHidden === null) composerSeat.removeAttribute("aria-hidden");
+        else composerSeat.setAttribute("aria-hidden", previousAriaHidden);
+        composerSeat.inert = previousInert;
+      }
+    };
+  }, [sessionId]);
+  return import_react2.default.createElement(
+    "div",
+    { className: "deepseek-flow-root", ref: rootRef, "data-df-immersive-view": "true" },
+    import_react2.default.createElement(
+      "main",
+      { className: "df-main" },
+      import_react2.default.createElement(Studio, { key: sessionId, connection, sessionId, language })
+    )
+  );
+}
+function apply(ctx) {
+  ctx.inject?.(["inputTriggers", "sessions", "remote", "remote.skills"], (scope) => {
+    scope.effect(() => scope.inputTriggers.registerSource(flowSkillSource(scope)), "deepseek-flow: live skills");
+  });
+  ctx.effect(() => {
+    const tag = document.createElement("style");
+    tag.dataset.plugin = "deepseek-flow";
+    tag.textContent = styles;
+    document.head.append(tag);
+    return () => {
+      tag.remove();
+    };
+  }, "deepseek-flow: styles");
+  ctx.slots.inject("conversation.view", () => ctx.slots.register({
+    name: "conversation.view",
+    id: "deepseek-flow",
+    order: 20,
+    label: () => text(localeLanguage(ctx.locale)).view,
+    inject: (sessionId) => ({
+      connection: ctx.connection,
+      sessionId: String(sessionId),
+      language: localeLanguage(ctx.locale),
+      locale: ctx.locale
+    })
+  }, DeepSeekFlowView));
+}
+
+return module.exports; } });

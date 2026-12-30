@@ -50,3 +50,5 @@ worktrees/
 clash-verge-内核-*/
 .local/
 directory-tree.txt
+!extensions/deepseek-flow/lib/
+!extensions/deepseek-flow/lib/**

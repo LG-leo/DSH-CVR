@@ -7,6 +7,7 @@ packages:
   - native/landlock-run/packages/*
   # Product assemblies over the package tier; apps/cli owns the `dsh` bin.
   - apps/*
+  - extensions/deepseek-flow
   # Dependency-only deploy root for the packaged Electron Host. Its nested
   # location keeps it outside application build and release-family scans.
   - apps/desktop/runtime
