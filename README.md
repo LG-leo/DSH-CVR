@@ -1,5 +1,18 @@
 # DeepSeek Harness - CVR
 
+BUG-UNKNOWN-005
+Category: Geomancy / Infrastructure
+Location: GitHub Storage Region, Southeast Corner
+Root Cause: Poor drainage; insufficient water proximity
+Impact:
+- Intermittent build failures
+- Spontaneous bug disappearance
+- Unexplained successful packaging runs
+Mitigation:
+- Relocate repository to northwest corner
+- Improve water circulation
+Status: Pending geomantic validation，总之，这个repo风水不好
+
 ## 来源：
 
 - GNU General Public License v3.0:`clash verge rev/clash verge rev` <see license.md>
@@ -197,6 +210,154 @@ A. --with-kernel 的下载链
 B. Windows 并行准备
 
 前面已经确认 Windows 会并行运行 pack() 和 prepareRuntime()。现在又确认 prepare-dsh.ts 会重置自己的 DSH 输出和 pnpm 构建状态。还需要核实这两个任务是否读写同一目录，不能仅凭 Promise.allSettled 就判定存在竞态。
+
+---
+
+Node 22 确实进入 Desktop 打包 job
+不是只有前置 job 使用 Node 22。
+
+release-desktop.yml 中同一个 job 先执行：
+- name: Setup Node.js 22
+  uses: actions/setup-node@v4
+  with:
+    node-version: '22'
+    cache: 'pnpm'
+
+
+后面安装依赖、下载内核、执行 pnpm ... exec tsx scripts/package-target.ts 都在这个 job 中。
+
+而仓库根 package.json 声明：
+"engines": {
+  "node": "^24.22.3 || >=26.13.1"
+}
+
+
+本地是 Node 24.24.0。因此：
+- 本地：满足仓库声明。
+- GitHub Desktop release job：Node 22，不满足仓库声明。
+这是已确认的配置冲突，不是推测。 但它是否就是某个具体打包错误的根因，还要看脚本和依赖是否实际使用了 Node 22 的行为，以及安装阶段有没有 engine 检查。
+2. pnpm store 还有一个值得分开的地方
+当前 workflow 没有搜索到 DSH_DESKTOP_PACKAGE_CACHE_DIR 的显式配置。因此 Desktop 自己的 pnpmStore 会走 BUILD_ROOT 默认路径。
+
+同时，setup-node 的 cache: pnpm 是另一套缓存配置。不能直接认为它缓存的就是 prepare-dsh.ts 使用的那个 store。
+
+也就是说，CI 可能同时存在两套 pnpm store：
+- 普通 pnpm install 使用的 pnpm store；
+- prepare-dsh.ts 显式指定的 Desktop package store。
+这可能影响缓存命中和构建耗时，但目前没有证据表明它造成了错误产物。
+
+Node 22 不只是前置检查使用的版本，而是实际执行 Desktop matrix 打包的版本。Node 版本冲突是一个明确的 CI 配置缺陷，值得修正；但它还不能解释 macOS 本地打包失败，也不能单独解释 Windows 的 STL1011
+
+1. prepare-dsh.ts 不继承 package-target.ts 传给子进程的 targetEnv / downloadEnv 作为自己的环境配置。 它启动时通过 resolveDesktopTargetBuildPaths() 读取当前进程环境。
+2. 它明确过滤所有 DSH_DESKTOP_* 变量，再通过 pnpm 参数显式指定 store 路径。因此，外部 DSH_DESKTOP_PACKAGE_CACHE_DIR 是否能影响它，关键在于：启动 prepare-dsh.ts 的那个子进程是否拿到了该变量。
+3. STORE_ROOT 不清理，只创建目录；但 pnpm 开启了 verify-store-integrity，导入方式为 copy。所以共享 store 是一个待验证的环境差异点，不是已经证实的污染源。
+4. Node 22 与仓库 Node 24 的契约冲突仍然成立，但这组输出没有提供新的证据把它和某次具体失败关联起来。
+
+package-target.ts
+  environment
+    ↓
+  buildEnv
+    ↓
+  targetEnv
+    ↓
+  downloadEnv
+    ↓
+  execute(['run', 'prepare:dsh'], downloadEnv)
+    ↓
+  runPnpm(args, downloadEnv)
+    ↓
+  spawn(pnpm, ..., { env: downloadEnv })
+    ↓
+  prepare-dsh.ts
+    ↓
+  resolveDesktopTargetBuildPaths()  // 默认读取 process.env
+
+  所以，假如 downloadEnv 中保留了 DSH_DESKTOP_PACKAGE_CACHE_DIR，prepare-dsh 就会读取它；如果没有，才会退回默认 apps/desktop/.desktop-build。
+
+这里还发现一个容易忽略的地方：
+- desktopTargetBuildPaths() 的 root 始终是 .desktop-build/targets/<target>。
+- 但 downloads 和 pnpmStore 由 DSH_DESKTOP_PACKAGE_CACHE_DIR 决定。
+- 因此即使 cache root 被改到外部目录，target 输出仍然在仓库内部；这不是完整的构建目录迁移。
+目前还不能说路径分裂已经发生，因为我们尚未看到 downloadEnv 中变量的实际值，也没有确认 loadDesktopPackageEnvironment() 是否会过滤或改写它。
+
+次可以把之前那个假设明确排除了。
+已确认：环境变量没有在这些转换环节丢失
+证据链：
+1. localUnsignedPackageEnvironment() 和 loadDesktopPackageEnvironment() 都保留了不属于 AMBIENT_RELEASE_SETTING 的环境变量。
+2. DSH_DESKTOP_PACKAGE_CACHE_DIR 不匹配 AMBIENT_RELEASE_SETTING，因此会被保留。
+3. targetEnv 通过 ...buildEnv 继承它。
+4. downloadEnv 基于 targetEnv 构造。
+5. runPnpm() 使用 { env } 启动子进程，没有重新过滤环境变量。
+6. prepare:dsh 使用 downloadEnv，所以 prepare-dsh.ts 的 process.env 能读取这个变量。
+因此，如果调用 package-target.ts 时设置了 DSH_DESKTOP_PACKAGE_CACHE_DIR，prepare-dsh 会使用同一个 cache root。 之前怀疑的环境传递断裂，目前没有证据支持。
+
+还有一个值得注意的区别：
+- prepare:dsh 自己的 pnpm store 使用 STORE_ROOT，并开启完整性验证。
+- prepare:runtime 的 primary-runtime 下载缓存则使用 paths.downloads。
+- 两者共用 cache root，但不是同一个缓存目录。
+现在我建议停止沿着环境传递继续挖。下一步应该查实际失败记录，否则我们只是在不断证明代码设计，而不是定位哪一步出错。
+
+更准确地说：我们原本想找的是某个具体 Bug，结果一路追踪，逐渐发现问题可能不只是某个 Bug，而是整个构建系统的复杂度和可维护性已经高到令人难以接受。
+
+看看目前已经确认的东西：
+- 仓库要求 Node ^24.22.3 || >=26.13.1，官方 Desktop release workflow 却使用 Node 22。
+- 同一套打包流程横跨系统 Node、Electron Runtime Node、Primary Runtime 自带 pnpm。
+- 构建输出、共享下载缓存、pnpm store 分属不同路径体系。
+- 环境变量经过多层转换，构建入口还区分 signed、unsigned、prepare-only。
+- Windows 与 macOS/Linux 的执行顺序不同。
+- Proxy、Runtime、Provider 等组件还有各自的生命周期和状态问题。
+- 单元测试全部通过，仍然不能保证实际打包成功。
+当然，这些事实不能证明每一段代码都很差，也不能证明每次失败都是上游架构导致的。
+
+但它们已经足以支持一个相当严肃的评价：
+
+这套工程的维护成本、隐式约束和跨层耦合，可能已经超过了它应有的合理水平。
+
+最讽刺的是，我们原本想找出「到底哪个文件写错了」，结果发现，可能连「哪个文件负责保证整个系统正确」都不是一个容易回答的问题。
+
+---
+
+……这次终于抓到真正的东西了。
+
+而且情况比「一个 Bug 导致整个打包失败」更糟糕：9 次构建记录里，出现了好几类彼此独立的失败原因。它们分布在不同阶段，不能用一个缓存问题或一个 Node 版本问题解释。
+目前从日志确认的情况
+时间	失败阶段	实际错误
+12/27 07:06	build	pnpm 的二进制文件被 Node 当作 JavaScript 模块解析，触发 SyntaxError。22(2).txt
+12/27 07:12	prepare:packages	@deepseek-ai/dsh 依赖 deepseek-flow，但 package closure 找不到对应的 unpacked package。22(2).txt
+12/27 07:39	prepare:dsh	Runtime smoke test 引用了不存在的 tests/fixtures/runtime-payload-smoke.mjs。22(2).txt
+12/28 02:35	build	TypeScript project reference / rootDir 边界错误，大量文件被错误地纳入 cvr-proxy 项目编译。22(2).txt
+12/28 02:38	build	又出现同类 TS6059、TS6307，以及其他类型错误。22(2).txt
+12/29 01:27	build	Host bundle、Desktop bundle、client compiler 已通过，但随后进程被 SIGKILL。22(2).txt
+还有一个很重要的对照：
+- 12/27 08:08：macOS packaging 成功。
+- 12/28 03:56：macOS packaging 也成功。
+也就是说，它不是完全无法构建，而是在不同运行中，构建链会在不同位置暴露不同问题。22(2).txt
+
+这里有三个特别值得注意的发现
+1. Runtime smoke test 引用了不存在的测试文件。
+
+这不是复杂的依赖冲突，而是一个非常直接的契约问题：
+- 构建流程认为 fixture 存在；
+- 实际执行时文件不存在；
+- Electron Runtime 因 MODULE_NOT_FOUND 退出。
+如果测试文件被清理、移动或没有进入当前 checkout，那么调用它的代码就必须同步调整。这是构建脚本与仓库内容之间的完整性问题。
+
+2. cvr-proxy 的 TypeScript 项目边界发生了严重泄漏。
+
+日志显示，编译 cvr-proxy 时，TypeScript 把以下内容也纳入了项目：
+- packages/boot/app-boot
+- packages/util/native-command
+- vendor/loader
+但 cvr-proxy/tsconfig.json 的 rootDir 仍然指向自己的 src。
+
+这不是单纯一个类型写错，而是项目边界、源码导入关系和 TypeScript project reference 之间没有正确对齐。
+
+3. 12 月 29 日的 SIGKILL 还不能定性。
+
+它发生在 client bundle 和 client aggregate check 开始之后。
+
+目前只能确认进程被外部终止，不能直接说是内存 OOM。需要进一步检查 macOS 的系统日志，确认是否有内存压力或其他终止原因。
+
 ```
 
 4. 添加新功能
