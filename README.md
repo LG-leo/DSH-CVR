@@ -14,6 +14,8 @@
 
 - Other change:<see LICENSE>:MIT; 相关deepseek harness 少部分代码进行了修复和重构处理，并进行修改，硬连接/减少硬连接将会在明年1～2月删除。该repo永久不会随官方更新 [12月28日因action多轮出错后声明]
 
+--非常棒的repo，让我的大脑无法触发OOM（连逻辑树都没有，怎么可能出现OOM）
+
 ---
 
 # Bug Report
@@ -163,6 +165,39 @@ TypeScript 锁定版本及实际执行版本是否一致	待核对
 > - 官方构建脚本试图用兼容宏处理旧接口，却仍然失败。
 > 
 > 这已经是一个需要认真处理的工具链兼容性问题，而不是简单补一行宏就能解决的问题。
+
+```bash
+Termianl输出里已经出现一个比「本地旧缓存」更具体的风险点：CI 的 Node 版本与仓库声明不一致，而且 macOS/Linux 与 Windows 的 pnpm store 策略也不完全相同。
+
+已经能确认的差异：
+
+| 项目 | 仓库/本地 | GitHub_workflow |
+|---|---|---|
+| Node | 要求 ^24.22.3 || >=26.13.1；本地 24.24.0 | release-desktop.yml 明确使用 Node 22 |
+| pnpm store | Desktop target cache 下的 pnpm-store | workflow 另有持久化 store 配置 |
+| Runtime store | prepare-dsh.ts 使用 BUILD_PATHS.pnpmStore | 具体传入的 cache 根目录还要核实 |
+
+目前比较可疑的候选是持久 pnpm store 的环境差异，而不是已经被重建的 Runtime 目录
+
+pnpm store 的清理机制
+prepare-dsh.ts 的 runtime:reset 会：
+- 删除 DSH_OUTPUT_ROOT；
+- 删除 PNPM_BUILD_STATE；
+- 创建 STORE_ROOT，但没有删除 pnpm store。
+这意味着 pnpm store 是有意保留的缓存，不是每次打包都从空 store 开始。它本身不等于错误：pnpm store 正常应能安全复用内容寻址的包；真正需要检查的是安装阶段是否正确校验包、lockfile 和构建产物是否一致。
+
+另外，desktop-build-paths.mjs 中的 pnpmStore 位于 cacheRoot/pnpm-store，而不是 target 的 root 下。因此多个 target 可能共享这个 store。共享 store 本身可以成立，但要确认并发写入和缓存隔离策略。
+3. 还有两个未闭合的问题
+A. --with-kernel 的下载链
+
+当前搜索能找到 fetch-target-kernel.mjs 的实现，以及 Electron Builder 对内核目录的检查；但输出里没有找到明确的调用点。
+
+这不代表一定没有调用（可能由 workflow、外部脚本或人工预先下载），但需要确认：--with-kernel 是谁负责准备内核目录的？如果本地目录残留了上次下载的内核，而 CI 没有准备它，就可能出现本地成功、CI 失败的差异。
+
+B. Windows 并行准备
+
+前面已经确认 Windows 会并行运行 pack() 和 prepareRuntime()。现在又确认 prepare-dsh.ts 会重置自己的 DSH 输出和 pnpm 构建状态。还需要核实这两个任务是否读写同一目录，不能仅凭 Promise.allSettled 就判定存在竞态。
+```
 
 4. 添加新功能
 
