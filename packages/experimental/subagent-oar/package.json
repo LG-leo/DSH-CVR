@@ -56,7 +56,7 @@
     "zod": "4.6.6"
   },
   "devDependencies": {
-    "@botiverse/oar": "0.67.0",
+    "@botiverse/oar": "0.141.3",
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/cordis-plugin-loader": "workspace:~",
     "@deepseek-ai/dsh-agent": "workspace:*",
