@@ -1,0 +1,74 @@
+仓库检查判断记录（第 10 轮最终闭环：2026-12-30）
+维护规则：每次收到新的本地命令输出后重写本文件；已证实错误或过时的结论直接删除，仅保留当前有证据支撑的判断。
+
+========================================
+一、目标方向
+========================================
+- 保留当前 0.1.1-rc.2 方向，不回退/重建回 0.4.0-alpha.1（旧仓库档案见 src/old-repo-audit-notes.txt）。
+
+========================================
+二、最终闭环结论（数字完全对齐，0 猜测）
+========================================
+1. 全仓所有 245 个 0.4.0-alpha.1 目录 = 100% 来自 c645fc58^ 的残留（无一被 0.1.1-rc.2 锁文件依赖）
+   - 数量精确对齐：242（packages/*/*）+ 3（apps/）= 245。
+   - 位于 apps/ 的 3 个：
+     - apps/plugin-market-generator
+     - apps/desktop-host
+     - apps/desktop-publisher
+   - pnpm-lock.yaml 对此前怀疑的 6 个包全部指向 0.1.1-rc.2 正式目录（hooks/、skill/、session-query/、terminal/），对 packages/experimental/* 的 0.4.0-alpha.1 副本引用数为 0。
+   - 仓库存在 7 组 pnpm workspace 同名撞包（全部是 packages/experimental/* 的 0.4.0-alpha.1 残留与 0.1.1-rc.2 正式目录冲突）：
+     1. @deepseek-ai/dsh-hook-protocol: experimental/hook-protocol vs hooks/hook-protocol
+     2. @deepseek-ai/dsh-hooks-claude-code: experimental/hooks-claude-code vs hooks/hooks-claude-code
+     3. @deepseek-ai/dsh-hooks-codex: experimental/hooks-codex vs hooks/hooks-codex
+     4. @deepseek-ai/dsh-session-title-all-prompts-llm: experimental/session-title-all-prompts-llm vs session/session-title-all-prompts-llm
+     5. @deepseek-ai/dsh-skill-badge: experimental/skill-badge vs skill/skill-badge
+     6. @deepseek-ai/dsh-tool-session-query: experimental/tool-session-query vs session-query/tool-session-query
+     7. @deepseek-ai/dsh-tool-terminal: experimental/tool-terminal vs terminal/tool-terminal
+   - 注：此前“cvr-proxy 与 6 个 experimental 包需单独核实”的保留意见已完全闭环并删除；只要你不打算保留某个 0.4.0-alpha.1 独立功能（例如 cvr-proxy、ui-settings-cvr-proxy、desktop-host 等），这 245 个目录全部属于可清除的旧树残留。
+
+2. cvr-proxy 链路现状
+   - apps/desktop/src/cvr-proxy-bridge.ts：0 调用方（no callers）。
+   - apps/desktop/src/main.ts：0 proxy / cvr 引用。
+   - packages/util/cvr-proxy、packages/client/ui-settings-cvr-proxy（0.4.0-alpha.1）：0 lockfile/tsconfig/apps/bundle 引用。
+   - DSH_CVR_KERNEL_PATH 未设置。
+
+3. deepseek-flow 现状（唯一不可盲删项）
+   - extensions/deepseek-flow/src/ 仅有 6 个前端文件（src/client/*.js），无 Host 源码、无 lib/。
+   - package of dsh-workflow(需要内置)/lib/ 保存着全部 23 个预编译 Host+Client 文件（index.js 为 DeepSeekFlow Host，client.rev = 5ee98ce1dc2a，时间戳 1985-10-26），是仓库内唯一 Host 副本，确认不再需要前不可删除。
+   - extensions/deepseek-flow 未接入 pnpm-workspace.yaml 与 pnpm-lock.yaml；engines.dsh 为 ">=0.3.0-rc.2"（根 0.1.1-rc.2）。
+   - 根 .gitignore 全局忽略 lib/（仅放行 ff-llm-wiki-plugin/application/apps/web/src/lib/）。
+   - packages/util/official-bundles（0.4.0-alpha.1 残留）硬编码引用 'deepseek-flow'，清除 0.4.0-alpha.1 残留后该悬空引用自动消失。
+
+4. git 误追踪的构建产物（共 34 个 .map 文件）
+   - packages/boot/hmr（10）
+   - packages/util/official-bundles（8）
+   - packages/util/values（6）
+   - packages/util/package-manifest（6）
+   - packages/util/error（2）
+   - packages/boot/config-editor（2）
+   - 另有 .build/.buildSystem_debug 与 .build/CACHEDIR.TAG（由 5c899611 误提交）。
+
+5. 旧仓库历史问题在当前 0.1.1-rc.2 树中的真实对照
+   - Node 版本：desktop-release.yml 与 ci.yml 的 PRIMARY_NODE_VERSION 均为 '24'；desktop-windows-preview.yml 为 '24'（旧 Node 22 冲突已消失）。
+   - apps/desktop/scripts/package-target.ts 与 apps/desktop/tests/fixtures/runtime-payload-smoke.mjs：均不存在。
+   - System.Text.Json：CuaAnimator.csproj 与 cua-windows 为 11.0.1（cua-windows/native/entry/packages.lock.json:68 有一处传递引用 10.0.5，非旧 11.0.0；且这些目录本身若随 0.4.0-alpha.1 清理将一并处理）。
+   - packages/computer-use/app-cast/native/build.mjs：已使用 /std:c++20（非旧 /std:c++17）。
+
+6. Git 现场、.gitignore、CI 与旧脚本残留
+   - main HEAD = b515c83b；存在 backup/before-studio (02c05c12) 与 stash@{0} (migrate/studio-base，含大量 notes 删除，勿盲目 pop)。
+   - clash-verge-内核- MAC OS/ 下 3 个二进制仍被 git 追踪（工作区已删未提交）；完整 .gitignore 缺少 clash-verge-内核-*、.local/、directory-tree.txt 忽略规则。
+   - 7 个 .DS_Store 未被 git 追踪（已被 .gitignore 正常忽略）。
+   - .github/workflows/ 对 cvr / mihomo / clash-verge / deepseek-flow 引用数为 0；release-desktop.yml 与 fetch-mihomo-kernels.yml 不存在。
+   - package.json.patch、MANIFEST.md 针对旧上游基线 d916a73f4d，与当前仓库不匹配。
+   - analysis-mode/ 下 3 个包 cordis.patch.yml 均为 []（权威声明已迁至 ~/.dsh/cordis.patch.yml）。
+   - 本机已安装 node v24.24.0、pnpm 11.7.0（匹配根 package.json）；无 .local/ 和 .envrc，env.sh 已失效。
+
+========================================
+三、建议清理顺序（按风险从低到高，执行前先备份）
+========================================
+1. 补齐 .gitignore（加入 clash-verge-内核-*/、.local/、directory-tree.txt），提交已删除的 3 个 clash-verge 二进制，删掉 directory-tree.txt 与 .build/。
+2. 清理确认失效的旧文件：env.sh、package.json.patch、MANIFEST.md、apply-dsh-cvr-fixes.sh（以及你确认不要的 cvr-proxy-bridge.ts）。
+3. 删除 245 个 0.4.0-alpha.1 残留目录（如要保留 cvr-proxy / ui-settings-cvr-proxy / desktop-host 等，先单独移出备份），即可一次性消除 7 组同名撞包与 official-bundles 悬空引用。
+4. 清理残留 src/ 中的 34 个误追踪 .map 产物（优先看清理 0.4.0-alpha.1 后还剩哪些）。
+5. 单独决定 deepseek-flow（保留并补齐 Host 源码/lib，或整体移除）和 analysis-mode/（是否还被 ~/.dsh/cordis.patch.yml 引用）。
+6. 清理完成后执行 pnpm install --frozen-lockfile && pnpm run typecheck 做基线验真。
