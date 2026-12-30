@@ -1,32 +1,23 @@
 /**
- * Coordinates the Session's Lexical editor, submit state and draft persistence. The input hub owns
- * construction and scoped event wiring.
- * @see [Shell and standard props](../../../README.md#shell-and-standard-props)
+ * SessionInput shell over the pure input machine: the sole machine caller
+ * and effect executor. Owns the InputState store (machine state + the queue
+ * overlay), the notice channel, and the submit transaction plumbing
+ * (adjudicate via the session's InputTriggerController; claim.submit; default
+ * sink). Package-private; the hub alone constructs it and wires the scoped
+ * event listeners onto it.
  */
-import type { Context } from '@deepseek-ai/cordis'
-import type { InboxState } from '@deepseek-ai/dsh-agent/types'
-import type { SessionEventLikeEntry, SessionEventSource, SessionSnapshot } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { SessionSeq } from '@deepseek-ai/dsh-session/types'
-import {
-  createSnapshotStore, type ObservableSnapshot, type SnapshotStore,
-} from '@deepseek-ai/dsh-client-store'
-import type { LexicalEditor } from 'lexical'
-import type { QuoteSummary } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { ClientContext, ObservableSnapshot, SnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
+import { createSnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
 import type {
-  CommandClaim, ConsumeTokenRequest, DraftAttachmentId, DraftInitializationOptions, DraftInitializationResult,
-  InputActions, InputEffect, InputNotice, InputState, InputTriggerController, PickOutcome,
-  SessionInput, SubmitAttempt, SubmitAttachment, SubmitOutcome,
-} from '../contract/input.ts'
+  ArbitrateKey, ArbitrateOutcome, CommandClaim, ConsumeTokenRequest, PickOutcome,
+  ReferenceInsert, InputTriggerController, SubmitImageAttachment, SubmitOutcome, TokenSpan,
+} from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import type {
-  ArbitrateKey, ArbitrateOutcome, ComposerKeyboard, DraftInput, DraftSnapshot, ReferenceInsert, TokenSpan,
-} from '../contract/draft-editor.ts'
-import type { InputSubmitMode, MessageSubmission, MessageSubmissionState } from '../contract/composer-submission.ts'
-import type { ComposerBlock } from '../contract/composer-blocks.ts'
-import { serializeDraftPrompt } from './prompt.ts'
-import { SubmitMachine } from './machine.ts'
-import { resolveDraftInput, snapshotDraft } from '../draft.ts'
-import { DraftEditorRuntime } from './editor/runtime.ts'
-import type { EditorProjection } from './editor/projection.ts'
+  DraftAttachmentId, EditRange, EditSelection, InputActions, InputEffect, InputNotice, InputState,
+  PasteComponent, QueuedMessage, SessionInput, SubmitAttempt,
+} from './contract.ts'
+import type { InputSubmitMode } from '../contract/composer-submission.ts'
+import { InputMachine, projectClipboard } from './machine.ts'
 
 /** Popup face the shell needs (dismissal only; typed structurally to avoid a value import). */
 export interface PopupDismissFace {
@@ -34,56 +25,39 @@ export interface PopupDismissFace {
 }
 
 /**
- * Construction dependencies of one input model. Trigger and popup callbacks
- * resolve the currently available Session-scoped services on demand. InputHub
- * owns the lexicon subscription through the Session scope's inject lifecycle.
+ * Construction dependencies of one facade. The slash/popup faces are THUNKS: the
+ * shell is created inside the sessions provide materialization (before the
+ * scope record is queryable), where `slash.sessionOf`/`command.popupFor`
+ * cannot resolve yet — resolution defers to first interactive use.
  */
 export interface SessionInputDeps {
   /** Session-scope ctx handed to claim.submit transactions. */
-  actx: Context
-  /** Snapshot the Session facts before asynchronous command arbitration. */
-  submissionState?: () => MessageSubmissionState
-  /** Notify one ordinary message attempt before reference serialization. */
-  messageSubmitted?: (submission: MessageSubmission) => void
+  actx: ClientContext
   /** Enter adjudication face resolver; absent/undefined answer = every '/' line falls to the default sink. */
   inputTriggers?: (() => InputTriggerController | undefined) | undefined
   /** PopupSelect shell face resolver (dismissal on submit lock / escape). */
   popup?: (() => PopupDismissFace | undefined) | undefined
-  /** Agent Inbox projection; its next-turn list is overlaid onto InputState.queue. */
-  inbox?: ObservableSnapshot<InboxState | undefined> | undefined
-  /** Loaded Session event window whose human prompts the arrow keys recall; absent = no recall. */
-  events?: SessionEventSource | undefined
+  /** Queue read face; overlaid onto InputState.queue (absent = empty). */
+  queue?: ObservableSnapshot<readonly QueuedMessage[]> | undefined
   /**
    * Steer every still-pending queued message into the running turn, in FIFO
    * order (the empty-draft accelerated-Enter gesture); absent = unsupported.
    */
   steerQueue?: (() => void) | undefined
-  /**
-   * The plain-message sink (send choreography / materialize fork — the hub owns it).
-   * `accept` settles the message as accepted at once; the sink calls it when
-   * the Host's acceptance is known before the returned outcome, so the editor
-   * shrinks before the message's echo renders.
-   */
+  /** The plain-message sink (send choreography / materialize fork — the hub owns it). */
   defaultSink(
     text: string,
-    attachmentIds: readonly DraftAttachmentId[],
+    imageIds: readonly DraftAttachmentId[],
     mode: InputSubmitMode,
     signal: AbortSignal,
-    accept: () => void,
   ): Promise<SubmitOutcome>
-  /** Read the Session facts whose removal and subagent mode gate quote and reference insertion; absent permits both. */
-  session?: (() => Pick<SessionSnapshot, 'removed' | 'subagent'>) | undefined
-  /** Read the Session's current composer block; absent means never blocked. */
-  composerBlock?: (() => ComposerBlock | undefined) | undefined
-  /** Current localized quote removal copy. */
-  quoteRemoveLabel?: () => string
-  /** Command-plane attachment plumbing (the hub owns the conversation face and the copy). */
-  commandAttachments: {
+  /** Command-plane image plumbing (the hub owns the conversation face and the copy). */
+  commandImages: {
     /** Resolve ordered draft ids to wire payloads without sending them; rejects when an id no longer resolves. */
-    serialize(ids: readonly DraftAttachmentId[]): Promise<readonly SubmitAttachment[]>
-    /** Free consumed draft attachments after a successful command submit. */
+    serialize(ids: readonly DraftAttachmentId[]): Promise<readonly SubmitImageAttachment[]>
+    /** Free consumed draft images after a successful command submit. */
     release(ids: readonly DraftAttachmentId[]): void
-    /** Localized composer notice for a claimed command that does not accept attachments. */
+    /** Localized composer notice for a claimed command that does not accept images. */
     unsupportedNotice(token: string): string
   }
 }
@@ -93,407 +67,187 @@ function guardOf(phase: InputState['phase']): 'plain' | 'claimed' | 'frozen' {
   switch (phase) {
     case 'plain': return 'plain'
     case 'claimed': return 'claimed'
-    default: return 'frozen' // adjudicating / submitting / sending
+    default: return 'frozen' // adjudicating / submitting
   }
 }
 
-/** Whether an attempt owns the draft: the editor and attachments are read-only until it settles. */
-function frozen(phase: InputState['phase']): boolean {
-  return phase === 'adjudicating' || phase === 'submitting' || phase === 'sending'
-}
+const EMPTY_QUEUE: readonly QueuedMessage[] = []
 
-/** Whether two projections differ in content (selection and caret excluded). */
-function sameSummary(left: QuoteSummary | undefined, right: QuoteSummary | undefined): boolean {
-  return left === right || (left !== undefined && right !== undefined && left.label === right.label
-    && left.title === right.title && left.detail === right.detail && left.body === right.body)
-}
-
-function projectionContentChanged(prev: EditorProjection, next: EditorProjection): boolean {
-  if (prev.clipboardText !== next.clipboardText || prev.detectText !== next.detectText) return true
-  if (prev.command !== next.command) return true
-  if (prev.quotes.length !== next.quotes.length || prev.quotes.some((quote, i) => {
-    const old = next.quotes[i]
-    return old?.text !== quote.text || old.offset !== quote.offset || !sameSummary(old.summary, quote.summary)
-  })) return true
-  if (prev.occurrences.length !== next.occurrences.length) return true
-  return next.occurrences.some((occ, i) => {
-    const old = prev.occurrences[i]
-    return old === undefined || old.occurrenceId !== occ.occurrenceId || old.invalid !== occ.invalid
-  })
-}
-
-/** Message of a failure surfaced as a composer notice. */
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
-
-const EMPTY_QUEUE: InboxState['next-turn'] = []
-
-/** One recallable prompt; a run of consecutive identical prompts folds into one, spanning `oldest`..`newest`. */
-interface LoadedPrompt {
-  readonly text: string
-  readonly newest: SessionSeq
-  oldest: SessionSeq
-}
-
-/**
- * The recallable human prompts of a loaded event window, newest first:
- * their joined text blocks, skipping prompts without text and folding
- * consecutive repeats.
- * @param entries - the loaded window, oldest first.
- * @returns prompts newest first.
- */
-function loadedPrompts(entries: readonly SessionEventLikeEntry[]): readonly LoadedPrompt[] {
-  const prompts: LoadedPrompt[] = []
-  for (let index = entries.length - 1; index >= 0; index -= 1) {
-    const entry = entries[index]
-    if (entry?.type !== 'event' || entry.event.type !== 'user/message' || entry.event.data.source.kind !== 'user') continue
-    const text = entry.event.data.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('')
-    if (text.trim() === '') continue
-    const last = prompts.at(-1)
-    if (last?.text === text) last.oldest = entry.event.seq
-    else prompts.push({ text, newest: entry.event.seq, oldest: entry.event.seq })
-  }
-  return prompts
-}
-
-/** Unavailable catalogs contain no named text references. */
+/** No-pipeline lexicon: zero text-ref decorations. */
 const EMPTY_LEXICON: ReadonlyMap<'/' | '@', readonly string[]> = new Map()
 
 /**
  * The per-session input facade: scoped-event application verbs +
- * setDraft/submit + the published InputState store, over a shell-owned
- * Lexical editor.
+ * setDraft/submit + the published InputState store.
  */
 export class SessionInputShell implements SessionInput {
-  /** Published editor projection + submit-plane state + queue overlay (the InputZone currency source). */
+  /** Published machine state + queue overlay (the InputZone currency source). */
   readonly state: SnapshotStore<InputState>
   /** Latest surfaced notice (null after clear); the bar renders errors as banners and information inline. */
   readonly notices: SnapshotStore<InputNotice | null> = createSnapshotStore<InputNotice | null>(null)
-  /** The shell-owned editor (text + chip truth); the composer binds its contenteditable to it. */
-  get editor(): LexicalEditor {
-    return this.draftEditor.editor
-  }
   /** The public provide-channel action face (one stable identity per session). */
   readonly actions: InputActions = {
-    insertQuote: (text, summary) => this.insertQuote(text, summary),
-    captureInsertion: () => ({ ...this.caretSpan(), draftRev: this.rev }),
-    insertText: (text, span) => {
-      if (frozen(this.snapshot.phase) || this.disposed) return false
-      if (span.draftRev !== this.rev) return false
-      return this.draftEditor.insertAsyncText(span, text)
-    },
     setDraft: (text) => { this.setDraft(text) },
-    persistDraft: () => { this.persistCurrentDraft() },
-    addAttachments: ids => this.addAttachments(ids),
-    removeAttachment: (id) => { this.removeAttachment(id) },
-    pruneAttachments: (ids) => { this.pruneAttachments(ids) },
+    addImages: ids => this.addImages(ids),
+    removeImage: (id) => { this.removeImage(id) },
+    pruneImages: (ids) => { this.pruneImages(ids) },
     submit: () => { this.submit('queue') },
   }
 
-  private readonly core = new SubmitMachine()
-  private readonly draftEditor: DraftEditorRuntime
-  private get projection(): EditorProjection {
-    return this.draftEditor.projection
-  }
-  private rev = 0
-  private readonly unregister: () => void
+  // Real wall clock: the typing-run merge window must actually expire in
+  // production (the machine's no-clock default is a constant for pure tests).
+  private readonly core = new InputMachine({ now: () => Date.now() })
   private noticeSeq = 0
-  private lastPublishedDraft: DraftSnapshot | undefined
-  private draftSnapshotCache: { revision: number; value: DraftSnapshot } | undefined
-  private attachmentIds: readonly DraftAttachmentId[] = []
+  private lastMirroredDraft = ''
+  private imageIds: readonly DraftAttachmentId[] = []
+  /** One image-only send at a time: Enter during the Host round-trip is a no-op. */
+  private imageSendInFlight = false
   private disposed = false
-  /** Conversation store writer for the current semantic document. */
-  private persistDraft: ((draft: DraftSnapshot) => void) | undefined
-  /** A restored draft's command token waiting for the trigger pipeline, with the revision its restore produced. */
-  private pendingCommand: { readonly token: string; readonly rev: number } | undefined
-  /** The in-flight claim resolution for a restored command chip. */
-  private commandRestore: AbortController | undefined
-  /** The mounted composer's file-picker opener (scoped pick-files event target). */
-  private filePicker: Parameters<ComposerKeyboard['bindFilePicker']>[0] | undefined
-  private readonly unsubscribeInbox: (() => void) | undefined
-  /**
-   * The log seq of the recalled prompt the draft shows and the draft revision
-   * that showed it. Neighbours are looked up by seq in the current window on
-   * every arrow, so prompts appended or loaded while browsing do not shift
-   * the position. Any later content change, including an undo, leaves the
-   * revisions unequal and ends browsing.
-   */
-  private recallPosition: { readonly seq: SessionSeq; readonly rev: number } | undefined
+  /** Draft persistence mirror (chat store write; receives the clipboard projection, never display-only ranges). */
+  private mirrorFn: ((text: string) => void) | undefined
 
   constructor(private readonly deps: SessionInputDeps) {
-    this.draftEditor = new DraftEditorRuntime({
-      onUpdate: () => { this.onEditorUpdate() },
-      quoteLabels: () => ({ remove: this.deps.quoteRemoveLabel?.() ?? '' }),
-      openReference: (source, reference) =>
-        this.deps.inputTriggers?.()?.openReference(source, reference) ?? false,
-      lexicon: () => this.lexicon.getSnapshot(),
-      resolveLexicon: () => this.deps.inputTriggers?.()?.lexicon,
-    })
-    this.unregister = this.draftEditor.register()
     this.state = createSnapshotStore<InputState>(this.compose())
-    this.unsubscribeInbox = deps.inbox?.subscribe(() => { this.publish() })
-  }
-
-  // ---- editor plumbing ----
-
-  /** Re-project, sync the claim with the leading command chip, publish, and feed trigger tracking after every editor commit. */
-  private onEditorUpdate(): void {
-    const prev = this.draftEditor.refreshProjection()
-    // Selection-only commits advance neither the revision nor the published
-    // state: menus still track the caret below, while draftRev moves only
-    // with content so a snapshot-built span (apply.ts) stays CAS-valid across
-    // caret motion and subscribers do not re-render per caret move.
-    if (projectionContentChanged(prev, this.projection)) {
-      this.rev += 1
-      this.dispatchRun(({ type: 'draft-changed', command: this.projection.command }))
-    }
-    const caret = this.projection.caret
-    if (caret !== null) {
-      this.deps.inputTriggers?.()?.track(
-        this.projection.detectText, caret, { tier: guardOf(this.core.state.phase) }, this.rev,
-      )
-    }
+    deps.queue?.subscribe(() => { this.publish() })
   }
 
   // ---- SessionInput face ----
 
   /**
-   * Replace the whole draft (persisted-draft seed and programmatic writes).
-   * Placeholder-sanitized; newlines split paragraphs; the caret lands at the
-   * end. Merged into history so a seed is not an undoable step of its own.
-   * @param text - plain text or the complete semantic document.
+   * Single draft write path (all mutation rides machine events).
+   * @param text - the full next draft.
+   * @param editRange - the DOM-observed edit shape, when the caller knows it
+   * (narrows the machine's occurrence math; absent → diff scan).
    */
-  setDraft(text: DraftInput): void {
-    const draft = resolveDraftInput(text)
-    this.recallPosition = undefined
-    this.cancelCommandRestore()
-    if (draft.references.length === 0 && (draft.quotes?.length ?? 0) === 0) this.draftEditor.setDraft(draft.text)
-    else this.draftEditor.restoreDraft(draft.text, draft.references, draft.quotes, { remove: this.deps.quoteRemoveLabel?.() ?? '' })
-    if (draft.command === undefined) return
-    this.pendingCommand = { token: draft.command.token, rev: this.rev }
-    this.restoreCommand()
+  setDraft(text: string, editRange?: EditRange): void {
+    this.run(this.core.dispatch({ type: 'draft-changed', draft: text, ...(editRange !== undefined ? { editRange } : {}) }))
   }
 
-  /**
-   * @param text - selected transcript text.
-   * @param summary - readable composer display of the quote.
-   * @returns whether the editable draft accepted the quote.
-   */
-  insertQuote(text: string, summary?: QuoteSummary): boolean {
-    if (this.disposed || this.snapshot.phase !== 'plain' || !this.sessionAcceptsInsertion() || text.trim() === '') return false
-    const inserted = this.draftEditor.insertQuote(text.replace(/\r\n?/gu, '\n'), { remove: this.deps.quoteRemoveLabel?.() ?? '' }, summary)
-    if (inserted) this.focus()
-    return inserted
-  }
-
-  /**
-   * Reconnect optional catalog notifications and resume a pending command
-   * chip restore without waiting for another edit.
-   */
-  refreshLexiconSubscription(): void {
-    if (this.disposed) return
-    this.draftEditor.refreshLexiconSubscription()
-    this.restoreCommand()
-  }
-
-  /**
-   * Rebuild the command chip a restored draft carried once the trigger
-   * pipeline can resolve its claim. The rebuild applies only at the revision
-   * the restore produced: an edit made while the claim resolves keeps the
-   * literal token, which Enter still adjudicates as the command.
-   */
-  private restoreCommand(): void {
-    const pending = this.pendingCommand
-    const inputTriggers = this.deps.inputTriggers?.()
-    if (pending === undefined || inputTriggers === undefined || this.disposed) return
-    this.pendingCommand = undefined
-    const restore = new AbortController()
-    this.commandRestore = restore
-    const spelling = pending.token.trimEnd()
-    inputTriggers.resolveClaim(spelling, restore.signal).then((claim) => {
-      if (restore.signal.aborted) return
-      this.commandRestore = undefined
-      if (claim !== undefined) this.applyClaim(claim, { start: 0, end: spelling.length, draftRev: pending.rev }, true)
-    }, (_error: unknown) => {
-      // A catalog warmup failure or an abort leaves the literal token, which Enter still adjudicates.
-      if (this.commandRestore === restore) this.commandRestore = undefined
-    })
-  }
-
-  /** Drop a pending or in-flight command chip restore. */
-  private cancelCommandRestore(): void {
-    this.pendingCommand = undefined
-    this.commandRestore?.abort()
-    this.commandRestore = undefined
-  }
-
-  /** Current semantic document, stable until its content revision changes. */
-  get draftSnapshot(): DraftSnapshot {
-    if (this.draftSnapshotCache?.revision === this.rev) return this.draftSnapshotCache.value
-    const value = snapshotDraft(
-      this.projection.clipboardText, this.projection.occurrences, this.projection.command?.token, this.projection.quotes,
-    )
-    this.draftSnapshotCache = { revision: this.rev, value }
-    return value
-  }
-
-  /** Persist the latest document without changing the editor or binding a writer. */
-  persistCurrentDraft(): void {
-    this.persistDraft?.(this.draftSnapshot)
-  }
-
-  /**
-   * Apply one new-task request to this already-initialized input model.
-   * @param options - content to adopt and the handling of an existing draft.
-   * @returns applied when the requested text is adopted, even if unchanged;
-   * preserved when the current draft is kept; blocked after disposal or during a pending submission.
-   */
-  requestDraftInitialization(options: DraftInitializationOptions): DraftInitializationResult {
-    if (this.draftInitializationBlocked()) return 'blocked'
-    const whenDraftExists = options.whenDraftExists ?? (options.clearPreviousDraft === true ? 'replace' : 'keep')
-    if (whenDraftExists === 'replace') {
-      this.setDraft(options.prompt ?? '')
-      return 'applied'
-    }
-    if (options.prompt === undefined) return 'preserved'
-    if (this.snapshot.draft === '' && this.attachmentIds.length === 0) {
-      this.setDraft(options.prompt)
-      return 'applied'
-    }
-    if (whenDraftExists === 'keep') return 'preserved'
-    this.draftEditor.appendDraft(options.prompt)
-    return 'applied'
-  }
-
-  private draftInitializationBlocked(): boolean {
-    return this.disposed || frozen(this.core.state.phase)
-  }
-
-  /** Whether the Session lets features outside the composer insert quotes or references. */
-  private sessionAcceptsInsertion(): boolean {
-    const session = this.deps.session?.()
-    if (session !== undefined && (session.removed
-      || (session.subagent !== null && session.subagent.address.mode !== 'continuable'))) return false
-    return this.deps.composerBlock?.() === undefined
-  }
-
-  /** Append ordered attachment ids unless an admission transaction is locked. */
-  addAttachments(ids: readonly DraftAttachmentId[]): boolean {
-    if (frozen(this.snapshot.phase)) return false
+  /** Append ordered image ids unless an admission transaction is locked. */
+  addImages(ids: readonly DraftAttachmentId[]): boolean {
+    if (this.snapshot.phase === 'adjudicating' || this.snapshot.phase === 'submitting') return false
     if (ids.length === 0) return true
-    this.attachmentIds = [...this.attachmentIds, ...ids]
+    this.imageIds = [...this.imageIds, ...ids]
     this.publish()
     return true
   }
 
   /**
-   * Add validated file references and attachment ids while admission is editable.
-   * Drop and paste use this wiring-layer method; other packages use {@link addReferences}.
-   * @param references - reference chips in source order.
-   * @param ids - newly allocated attachment ids.
-   * @returns false after disposal, when admission is locked, or when the editor refuses insertion.
+   * Remove one image id from this draft. Busy admission phases refuse, like
+   * {@link addImages}: a removal landing while a command submit serializes
+   * would otherwise vanish from the rail yet still ride the in-flight send.
    */
-  addFiles(references: readonly ReferenceInsert[], ids: readonly DraftAttachmentId[]): boolean {
-    if (this.disposed || frozen(this.snapshot.phase)) return false
-    if (!this.draftEditor.insertFileReferences(references)) return false
-    this.attachmentIds = [...this.attachmentIds, ...ids]
+  removeImage(id: DraftAttachmentId): void {
+    if (this.snapshot.phase === 'adjudicating' || this.snapshot.phase === 'submitting') return
+    const next = this.imageIds.filter(candidate => candidate !== id)
+    if (next.length === this.imageIds.length) return
+    this.imageIds = next
     this.publish()
-    return true
   }
 
   /**
-   * @param references - validated reference chips in source order.
-   * @returns whether the draft accepted the references.
-   */
-  addReferences(references: readonly ReferenceInsert[]): boolean {
-    if (!this.canInsertReferences()) return false
-    return this.addFiles(references, [])
-  }
-
-  /** @inheritdoc */
-  canInsertReferences(): boolean {
-    return !this.disposed && !frozen(this.snapshot.phase) && this.sessionAcceptsInsertion()
-  }
-
-  /**
-   * Remove one attachment id from this draft. Busy admission phases refuse, like
-   * {@link addAttachments}: a removal landing while a send serializes would
-   * otherwise vanish from the rail yet still ride the in-flight send.
-   */
-  removeAttachment(id: DraftAttachmentId): boolean {
-    if (frozen(this.snapshot.phase)) return false
-    const next = this.attachmentIds.filter(candidate => candidate !== id)
-    if (next.length === this.attachmentIds.length) return false
-    this.attachmentIds = next
-    this.publish()
-    return true
-  }
-
-  /**
-   * Keep only ids that still resolve in the browser attachment registry.
+   * Keep only image ids that still resolve in the browser attachment registry.
    * @param available - live registry ids.
    */
-  pruneAttachments(available: readonly DraftAttachmentId[]): void {
+  pruneImages(available: readonly DraftAttachmentId[]): void {
     const keep = new Set(available)
-    const next = this.attachmentIds.filter(id => keep.has(id))
-    if (next.length === this.attachmentIds.length) return
-    this.attachmentIds = next
+    const next = this.imageIds.filter(id => keep.has(id))
+    if (next.length === this.imageIds.length) return
+    this.imageIds = next
     this.publish()
   }
 
   /**
-   * Insert pasted plain text over the current editor selection
-   * (placeholder-sanitized). The paste event's own default is suppressed by
-   * the caller; PASTE_TAG makes the paste its own history boundary, so one
-   * undo never removes both the paste and typing inside the merge window.
-   * @param text - pasted plain text.
+   * Clear the draft as a successful-send commit: no undo unit is recorded and
+   * the undo history is cut, so Ctrl/Cmd-Z cannot resurrect sent content
+   * (the command path gets the same discipline from submit-settled success).
+   * @param imageIds - admitted image ids to remove from this draft.
    */
-  paste(text: string): void {
-    this.draftEditor.paste(text)
+  commitSend(imageIds: readonly DraftAttachmentId[]): void {
+    const submitted = new Set(imageIds)
+    this.imageIds = this.imageIds.filter(id => !submitted.has(id))
+    this.run(this.core.dispatch({ type: 'send-committed' }))
+  }
+
+  /** Undo the latest transaction (InputBar intercepts the platform chord). */
+  undo(): void {
+    this.run(this.core.dispatch({ type: 'undo' }))
+  }
+
+  /** Redo the latest undone transaction. */
+  redo(): void {
+    this.run(this.core.dispatch({ type: 'redo' }))
   }
 
   /**
-   * Enter adjudication + submit transaction + default sink with the draft, its
-   * reference chips, and its attachments as the user sent them. Effects fan
-   * out from the machine; this method only feeds the event. Lock entry
-   * (adjudicating/submitting/sending) force-closes the transient layers: the
-   * popup dismisses and the menu tracks frozen.
-   * @param allowEmpty - explicitly admit empty continuation input through the default sink.
+   * Paste text over the selection in one transaction, with any hot-snapshot
+   * sync matches componentized inside it.
+   * @param text - pasted plain text.
+   * @param selection - replaced selection in draft coordinates.
+   * @param components - sync-matched reference components (disjoint, inside `text`).
+   * @param generation - projection generation for late async-upgrade guards.
    */
-  submit(mode: InputSubmitMode = 'queue', source?: 'click' | 'enter', allowEmpty = false): void {
-    if (this.disposed) return
-    const timestamp = Date.now()
-    let state: MessageSubmissionState | undefined
-    if (this.snapshot.phase === 'plain' && (this.snapshot.draft.trim() !== '' || this.attachmentIds.length > 0)) {
-      try { state = this.deps.submissionState?.() } catch (_error) { /* Optional Session observations cannot interrupt submission. */ }
+  pasteBegin(text: string, selection: EditSelection, components?: readonly PasteComponent[], generation?: number): void {
+    this.run(this.core.dispatch({
+      type: 'paste-begin', text, selection,
+      ...(components !== undefined ? { components } : {}),
+      ...(generation !== undefined ? { generation } : {}),
+    }))
+  }
+
+  /** End the live paste-match attempt (caret/selection ops and Slash updates the machine cannot see). */
+  invalidatePaste(): void {
+    this.run(this.core.dispatch({ type: 'invalidate-paste' }))
+  }
+
+  /**
+   * Enter adjudication + submit transaction + default sink. Effects fan out
+   * from the machine; this method only feeds the event. Lock entry
+   * (adjudicating/submitting) force-closes the transient layers: the popup
+   * dismisses and the menu tracks frozen.
+   */
+  submit(mode: InputSubmitMode = 'queue'): void {
+    if (this.snapshot.draft.trim() === '' && this.imageIds.length > 0) {
+      if (this.snapshot.phase === 'plain' && !this.imageSendInFlight) {
+        const imageIds = [...this.imageIds]
+        this.imageSendInFlight = true
+        void this.deps.defaultSink('', imageIds, mode, new AbortController().signal).then((outcome) => {
+          this.imageSendInFlight = false
+          if (this.disposed) return
+          if (outcome.kind === 'success') this.commitSend(imageIds)
+          else if (outcome.text !== undefined) this.notify('error', outcome.text)
+        }, (error: unknown) => {
+          this.imageSendInFlight = false
+          if (!this.disposed) this.notify('error', error instanceof Error ? error.message : String(error))
+        })
+      }
+      return
     }
-    const submission: MessageSubmission = Object.freeze({
-      timestamp, mode, ...source === undefined ? {} : { source }, ...state === undefined ? {} : { state },
-    })
-    // Claimed pre-gate: a claim that does not declare attachment acceptance never
-    // submits while attachments are present — one notice, everything retained.
+    // Claimed pre-gate: a claim that does not declare image acceptance never
+    // submits while images are attached — one notice, everything retained.
     // Enter-time adjudication applies the same policy for unclaimed lines
     // inside the command source itself.
     const before = this.snapshot
-    if (before.phase === 'claimed' && this.attachmentIds.length > 0 && before.claim?.attachments !== true) {
-      this.notify('error', this.deps.commandAttachments.unsupportedNotice(before.claim?.token ?? before.draft))
+    if (before.phase === 'claimed' && this.imageIds.length > 0 && before.claim?.images !== true) {
+      this.notify('error', this.deps.commandImages.unsupportedNotice(before.claim?.token ?? before.draft))
       return
     }
-    this.dispatchRun({
-      type: 'enter',
-      ...allowEmpty ? { allowEmpty: true } : {},
-      mode,
-      draft: this.projection.clipboardText,
-      occurrences: [...this.projection.occurrences],
-      quotes: [...this.projection.quotes],
-      attachmentIds: [...this.attachmentIds],
-      submission,
-    })
-    if (frozen(this.snapshot.phase)) {
+    this.run(this.core.dispatch({ type: 'enter', mode }))
+    const phase = this.snapshot.phase
+    if (phase === 'adjudicating' || phase === 'submitting') {
       this.deps.popup?.()?.dismiss()
-      this.deps.inputTriggers?.()?.track(this.projection.detectText, 0, { tier: 'frozen' }, this.rev)
+      this.deps.inputTriggers?.()?.track(this.snapshot.draft, 0, { tier: 'frozen' }, this.snapshot.draftRev)
     }
+  }
+
+  /**
+   * Feed a draft/caret change through trigger detection (guard derived from
+   * the machine phase).
+   * @param draft - live draft text.
+   * @param caret - caret position in draft coordinates.
+   */
+  track(draft: string, caret: number): void {
+    this.deps.inputTriggers?.()?.track(draft, caret, { tier: guardOf(this.snapshot.phase) }, this.snapshot.draftRev)
   }
 
   /**
@@ -523,39 +277,15 @@ export class SessionInputShell implements SessionInput {
   space(): boolean {
     const inputTriggers = this.deps.inputTriggers?.()
     if (inputTriggers === undefined) return false
-    return inputTriggers.onSpace()
-    // No re-track here: applying the claim/insert mutates the editor, and the
-    // update listener re-tracks at the settled caret on its own.
-  }
-
-  /**
-   * Step through the human prompts in the loaded Session history as plain
-   * text. Browsing starts from an empty draft and continues only while the
-   * draft is the unedited prompt it last showed. Inside an editor update (a
-   * key command), the replacement runs in a microtask after that update.
-   * @param direction - history direction.
-   * @returns whether an adjacent prompt exists and the replacement is scheduled.
-   */
-  recallHistory(direction: 'older' | 'newer'): boolean {
-    const phase = this.core.state.phase
-    if (this.disposed || (phase !== 'plain' && phase !== 'claimed')) return false
-    const prompts = loadedPrompts(this.deps.events?.getSnapshot().entries ?? [])
-    // -1 is the empty draft before the newest prompt.
-    let index = -1
-    const position = this.recallPosition?.rev === this.rev ? this.recallPosition : undefined
-    if (position !== undefined) index = prompts.findIndex(prompt => prompt.oldest <= position.seq && position.seq <= prompt.newest)
-    else if (this.projection.clipboardText !== '') return false
-    if (position !== undefined && index < 0) return false
-    index += direction === 'older' ? 1 : -1
-    if (index < -1 || index >= prompts.length) return false
-    const target = index < 0 ? undefined : prompts[index]
-    this.draftEditor.afterUpdate(() => {
-      // An undoable edit: undo returns to the draft shown before the step.
-      this.cancelCommandRestore()
-      this.draftEditor.setDraft(target?.text ?? '', true)
-      this.recallPosition = target === undefined ? undefined : { seq: target.newest, rev: this.rev }
-    })
-    return true
+    const consumed = inputTriggers.onSpace()
+    // Machine-driven draft replacement never passes through onChange, so
+    // re-track: the caret lands after the token, where detection sees
+    // whitespace and closes the menu.
+    if (consumed) {
+      const next = this.snapshot
+      inputTriggers.track(next.draft, next.draft.length, { tier: guardOf(next.phase) }, next.draftRev)
+    }
+    return consumed
   }
 
   /** Dismiss the popupSelect shell (any interaction outside the box). */
@@ -564,17 +294,9 @@ export class SessionInputShell implements SessionInput {
   }
 
   /**
-   * The live selection as a detect-coordinate span (menu-launcher synthetic
-   * hits replace it on pick); an absent selection answers a collapsed span at
-   * the document end.
-   * @returns the ordered [start, end) span in detect coordinates.
-   */
-  caretSpan(): { start: number; end: number } {
-    return this.draftEditor.caretSpan()
-  }
-
-  /**
-   * Hot plain-text reference lexicon source for the decoration scan:
+   * Hot plain-text reference lexicon source for the decoration scan
+   * (the plain-text-reference decision;
+   * see .agents/notes/implemented/architecture/2026-07-25-web-input-machine-and-slash-pipeline.md):
    * delegates to the controller's aggregated store. Stable
    * identity per shell; without a pipeline the snapshot is the empty Map and
    * subscribers never fire.
@@ -584,53 +306,28 @@ export class SessionInputShell implements SessionInput {
     subscribe: fn => this.deps.inputTriggers?.()?.lexicon.subscribe(fn) ?? (() => {}),
   }
 
-  // ---- scoped-event application verbs ----
-
   /**
-   * Apply one command claim (scoped begin-command event listener body): the
-   * editor replaces [0, span.end) with the command chip and its separator,
-   * then the machine enters claimed.
+   * Apply one command claim (scoped begin-command event listener body).
    * @param claim - the command claim from the pick path.
-   * @param span - pick-time span snapshot (detect coordinates).
-   * @returns whether the edit applied (phase, span CAS, and leading guard passed).
+   * @param span - pick-time span snapshot.
+   * @returns whether the machine accepted (phase + span CAS passed and the draft mutated).
    */
   beginCommand(claim: CommandClaim, span: TokenSpan): boolean {
-    return this.applyClaim(claim, span, false)
+    const before = this.core.state.draftRev
+    this.run(this.core.dispatch({ type: 'begin-command', claim, span }))
+    return this.core.state.phase === 'claimed' && this.core.state.draftRev !== before
   }
 
   /**
-   * Replace [0, span.end) with the command chip and enter claimed.
-   * @param mergeHistory - merge the edit into the previous history entry.
-   * @returns whether the edit applied.
-   */
-  private applyClaim(claim: CommandClaim, span: TokenSpan, mergeHistory: boolean): boolean {
-    const phase = this.core.state.phase
-    if (phase !== 'plain' && phase !== 'claimed') return false
-    if (span.draftRev !== this.rev) return false
-    // Leading-trigger contract: only whitespace may precede the span; the
-    // whitespace prefix is dropped so the chip takes the leading seat.
-    if (this.projection.detectText.slice(0, span.start).trim() !== '') return false
-    const tail = this.projection.detectText.slice(span.end, span.end + 1)
-    const applied = this.draftEditor.insertCommand({ start: 0, end: span.end }, claim, tail, mergeHistory)
-    if (!applied) return false
-    this.dispatchRun(({ type: 'claim', claim }))
-    return true
-  }
-
-  /**
-   * Apply one reference insertion (scoped insert-reference event listener
-   * body): the editor replaces the span with one chip node, followed by a
-   * separating space unless one is already next.
+   * Apply one reference insertion (scoped insert-reference event listener body).
    * @param ref - the reference insertion from the pick path.
-   * @param span - pick-time span snapshot (detect coordinates).
-   * @returns whether the edit applied.
+   * @param span - pick-time span snapshot.
+   * @returns whether the machine accepted.
    */
   insertReference(ref: ReferenceInsert, span: TokenSpan): boolean {
-    const phase = this.core.state.phase
-    if (phase !== 'plain' && phase !== 'claimed') return false
-    if (span.draftRev !== this.rev) return false
-    const tail = this.projection.detectText.slice(span.end, span.end + 1)
-    return this.draftEditor.insertReference(span, ref, tail)
+    const before = this.core.state.draftRev
+    this.run(this.core.dispatch({ type: 'insert-ref', reference: ref, span }))
+    return this.core.state.draftRev !== before
   }
 
   /**
@@ -641,32 +338,43 @@ export class SessionInputShell implements SessionInput {
    * @returns whether the token was consumed.
    */
   consumeToken(guard: ConsumeTokenRequest['guard']): boolean {
+    const snapshot = this.core.state
     if (guard.kind === 'span') {
-      if (guard.span.draftRev !== this.rev || guard.span.start === guard.span.end) return false
-      return this.draftEditor.replaceText(guard.span, '')
+      if (guard.span.draftRev !== snapshot.draftRev) return false
+      const draft = snapshot.draft
+      this.setDraft(draft.slice(0, guard.span.start) + draft.slice(guard.span.end))
+      return true
     }
-    if (guard.token === '' || this.projection.clipboardText.trim() !== guard.token) return false
+    if (snapshot.draft.trim() !== guard.token) return false
     this.setDraft('')
     return true
   }
 
   /**
    * Insert plain reference text over the pick-time span (scoped insert-text
-   * event listener body; the plain-text reference path). The editor gains
-   * ordinary characters — no chip node; the chip look is a scan-derived
-   * decoration, never state.
+   * event listener body; plain-text-reference decision, web-input-machine
+   * note). Same CAS-then-splice shape as the
+   * consume-token span branch: the machine sees an ordinary draft-changed
+   * transaction (one undo step), no occurrence is minted — the chip look is
+   * a scan-derived decoration, never state.
    * @param text - the plain reference text to splice in (e.g. `/name `).
-   * @param span - pick-time span snapshot (detect coordinates).
-   * @param keepCompleting - contract passenger; completion re-opening is
-   * automatic here (the update listener re-tracks at the settled caret, so an
-   * open token — a directory pick's trailing slash — reopens the menu without
-   * an explicit re-track).
+   * @param span - pick-time span snapshot (draftRev CAS).
+   * @param keepCompleting - re-track at the caret after the splice so an open
+   * token (a directory pick's trailing slash) reopens the menu.
    * @returns whether the text was applied.
    */
   insertText(text: string, span: TokenSpan, keepCompleting = false): boolean {
-    void keepCompleting
-    if (span.draftRev !== this.rev) return false
-    return this.draftEditor.replaceText(span, text)
+    const snapshot = this.core.state
+    if (span.draftRev !== snapshot.draftRev) return false
+    const draft = snapshot.draft
+    this.setDraft(draft.slice(0, span.start) + text + draft.slice(span.end))
+    if (keepCompleting) {
+      // Machine-driven draft replacement never passes through onChange, so
+      // re-track at the caret inside the still-open token (see space()).
+      const next = this.snapshot
+      this.deps.inputTriggers?.()?.track(next.draft, span.start + text.length, { tier: guardOf(next.phase) }, next.draftRev)
+    }
+    return true
   }
 
   /**
@@ -679,86 +387,35 @@ export class SessionInputShell implements SessionInput {
     this.notices.set({ level, text, seq: this.noticeSeq })
   }
 
-  /**
-   * Return the keyboard to the composer with the caret its editor last held;
-   * a bare DOM focus on the contenteditable would land the caret at the start instead.
-   */
-  focus(): void {
-    this.draftEditor.focus()
-  }
-
   // ---- wiring-layer extras (not on the frozen SessionInput face) ----
 
-  /**
-   * Teardown the shell, abort the in-flight attempt, and return every
-   * browser-owned attachment the draft still holds, including those of a
-   * message the Host has not accepted yet.
-   * @returns attachment ids the scope disposer must release.
-   */
-  dispose(): readonly DraftAttachmentId[] {
-    if (this.disposed) return []
-    const retained = [...this.attachmentIds]
+  /** Teardown: abort any in-flight attempt and stop accepting async settlements. */
+  dispose(): void {
     this.disposed = true
-    this.cancelCommandRestore()
-    this.dispatchRun(({ type: 'release' }))
-    this.unsubscribeInbox?.()
-    this.unregister()
-    return retained
+    this.run(this.core.dispatch({ type: 'release' }))
   }
 
-  /** Read the live input state (guard derivation reads here). */
+  /** Read the live machine state (guard derivation reads here). */
   get snapshot(): InputState {
     return this.state.getSnapshot()
   }
 
   /**
-   * Bind the Conversation store writer without importing or saving content.
-   * @param write - semantic draft writer; persistCurrentDraft flushes the initial value.
+   * Bind the draft persistence mirror (chat store write). Adopt-on-bind: the
+   * store draft may hold a persisted value from a previous mount; the caller
+   * seeds it via setDraft BEFORE binding, and afterwards every machine-adopted
+   * draft mirrors out.
+   * @param write - store draft write.
    * @returns the unbind disposer.
    */
-  bindDraftPersistence(write: (draft: DraftSnapshot) => void): () => void {
-    this.persistDraft = write
+  bindMirror(write: (text: string) => void): () => void {
+    this.mirrorFn = write
     return () => {
-      if (this.persistDraft === write) this.persistDraft = undefined
+      if (this.mirrorFn === write) this.mirrorFn = undefined
     }
-  }
-
-  /**
-   * Bind the mounted composer's file action and live intake availability.
-   * @param picker - availability query and native file-dialog opener.
-   * @returns the unbind disposer.
-   */
-  bindFilePicker(picker: Parameters<ComposerKeyboard['bindFilePicker']>[0]): () => void {
-    this.filePicker = picker
-    return () => {
-      if (this.filePicker === picker) this.filePicker = undefined
-    }
-  }
-
-  /**
-   * Read the mounted composer's live file-intake availability.
-   * @returns false when no accepting composer is mounted.
-   */
-  canPickFiles(): boolean {
-    return this.filePicker?.available() === true
-  }
-
-  /**
-   * Open the native file dialog when the mounted composer accepts files.
-   * @returns whether the opener was called.
-   */
-  pickFiles(): boolean {
-    if (this.filePicker === undefined || !this.filePicker.available()) return false
-    this.filePicker.open()
-    return true
   }
 
   // ---- effect executor ----
-
-  /** Dispatch one machine event and execute its effects. */
-  private dispatchRun(ev: Parameters<SubmitMachine['dispatch']>[0]): void {
-    this.run(this.core.dispatch(ev))
-  }
 
   private run(effects: readonly InputEffect[]): void {
     for (const fx of effects) this.execute(fx)
@@ -784,100 +441,87 @@ export class SessionInputShell implements SessionInput {
         this.sinkSerialized(fx.attempt, fx.draft, fx.mode)
         return
       }
-      case 'commit-draft': {
-        this.commitDraft(fx.retainSuffixOf)
-        return
-      }
+      default:
+        return // machine-internal effects (mirror rides publish)
     }
   }
 
   /**
-   * Execute the commit-draft effect: clear the committed content (retaining
-   * a pure typed-during-flight suffix when the snapshot allows) and cut the
-   * undo history so sent content cannot resurrect.
+   * Prompt serialization before the sink: expand each
+   * inline reference range to its owner's model form via the session controller's
+   * codec routing. Owner missing / serialize failure / disposal blocks the
+   * send — notice + draft and chips retained, never a silent downgrade to
+   * the clipboard text. Chip-free drafts skip the async detour.
    */
-  private commitDraft(retainSuffixOf: string | null): void {
-    this.draftEditor.clearCommittedDraft((clip) => {
-      if (retainSuffixOf !== null && clip !== retainSuffixOf && clip.startsWith(retainSuffixOf)) {
-        return retainSuffixOf.length
-      }
-      return null
-    })
-    this.draftEditor.clearHistory()
-  }
-
-  /**
-   * Prompt serialization before the sink: expand each chip occurrence of the
-   * sent draft to its owner's model form via the session controller's codec
-   * routing and format each quote as Markdown, then send it with the
-   * attachments captured at Enter. Owner missing or serialization failure
-   * settles the send as failed, which keeps the draft. Chip-free drafts skip
-   * the async detour.
-   */
-  private sinkSerialized(
-    attempt: SubmitAttempt,
-    draft: string,
-    mode: InputSubmitMode,
-  ): void {
-    this.notifySubmission(attempt.submission)
-    const { occurrences, quotes, attachmentIds } = attempt
+  private sinkSerialized(attempt: SubmitAttempt, draft: string, mode: InputSubmitMode): void {
+    const imageIds = [...this.imageIds]
+    const occurrences = this.core.state.occurrences
+    if (occurrences.length === 0) {
+      this.settleSubmit(attempt, this.deps.defaultSink(draft.trim(), imageIds, mode, attempt.signal), imageIds)
+      return
+    }
     const inputTriggers = this.deps.inputTriggers?.()
-    const prompt = serializeDraftPrompt(snapshotDraft(draft, occurrences, undefined, quotes), async (source, ref) => {
-      if (inputTriggers === undefined) throw new Error(`no serializer for reference source "${source}"`)
-      return inputTriggers.serializeReference(source, ref, attempt.signal)
-    })
-    const send = (text: string): void => {
-      if (this.dead(attempt)) return
-      if (text === '' && draft !== '' && attachmentIds.length === 0) {
-        this.settleSink(attempt, Promise.resolve({ kind: 'success' }))
-        return
+    const controller = new AbortController()
+    void Promise.all(occurrences.map(async (o) => {
+      if (inputTriggers === undefined) throw new Error(`no serializer for reference source "${o.source}"`)
+      return {
+        offset: o.offset,
+        length: o.length,
+        text: await inputTriggers.serializeReference(o.source, o.ref, controller.signal),
       }
-      this.settleSink(attempt, this.deps.defaultSink(text, attachmentIds, mode, attempt.signal, () => { this.acceptSink(attempt) }))
-    }
-    if (!(prompt instanceof Promise)) { send(prompt); return }
-    void prompt.then(send, (error: unknown) => { this.failSink(attempt, error) })
-  }
-
-  private notifySubmission(submission: MessageSubmission | undefined): void {
-    if (submission === undefined) return
-    try { this.deps.messageSubmitted?.(submission) } catch (_error) { /* Notification consumers cannot interrupt submission. */ }
-  }
-
-  /**
-   * Settle the message being sent. Once the Host accepts it, its attachments
-   * leave the draft before the editor clears; ConversationController releases
-   * them when the message's echo retires. Any other outcome keeps the draft
-   * and its attachments for correction.
-   */
-  private settleSink(
-    attempt: SubmitAttempt,
-    pending: Promise<SubmitOutcome>,
-  ): void {
-    pending.then(
-      (outcome) => { if (!this.dead(attempt)) this.applySinkOutcome(attempt, outcome) },
-      (error: unknown) => { this.failSink(attempt, error) },
+    })).then(
+      (parts) => {
+        if (this.disposed) return
+        // Splice model forms over their display ranges (offsets are draft-time;
+        // parts arrive offset-sorted since the table is).
+        let out = ''
+        let cursor = 0
+        for (const part of parts) {
+          out += draft.slice(cursor, part.offset) + part.text
+          cursor = part.offset + part.length
+        }
+        out += draft.slice(cursor)
+        this.settleSubmit(attempt, this.deps.defaultSink(out.trim(), imageIds, mode, attempt.signal), imageIds)
+      },
+      (error: unknown) => {
+        controller.abort()
+        if (this.dead(attempt)) return
+        const message = error instanceof Error ? error.message : String(error)
+        this.run(this.core.dispatch({ type: 'submit-settled', attempt, ok: false, message }))
+      },
     )
   }
 
-  /** Settle the message being sent as accepted when the sink learns the Host's acceptance before its outcome. */
-  private acceptSink(attempt: SubmitAttempt): void {
-    if (this.dead(attempt) || this.core.sendingAttempt !== attempt) return
-    this.applySinkOutcome(attempt, { kind: 'success' })
-  }
-
-  private applySinkOutcome(attempt: SubmitAttempt, outcome: SubmitOutcome): void {
-    const accepted = outcome.kind === 'success'
-    if (accepted && attempt.attachmentIds.length > 0) {
-      const sent = new Set(attempt.attachmentIds)
-      this.attachmentIds = this.attachmentIds.filter(id => !sent.has(id))
-    }
-    this.dispatchRun(({ type: 'sink-settled', attempt, ok: accepted, outcome }))
-  }
-
-  /** Settle a send that ended without a Host outcome; the draft stays for correction. */
-  private failSink(attempt: SubmitAttempt, error: unknown): void {
-    if (this.dead(attempt)) return
-    this.dispatchRun(({ type: 'sink-settled', attempt, ok: false, message: errorText(error) }))
+  /** Settle one admission attempt; successful sends consume only their captured images. */
+  private settleSubmit(
+    attempt: SubmitAttempt,
+    pending: Promise<SubmitOutcome>,
+    imageIds: readonly DraftAttachmentId[] = [],
+  ): void {
+    pending.then(
+      (outcome) => {
+        if (this.dead(attempt)) return
+        if (outcome.kind === 'success' && imageIds.length > 0) {
+          const submitted = new Set(imageIds)
+          this.imageIds = this.imageIds.filter(id => !submitted.has(id))
+        }
+        this.run(this.core.dispatch({
+          type: 'submit-settled',
+          attempt,
+          ok: outcome.kind === 'success',
+          outcome,
+        }))
+      },
+      (error: unknown) => {
+        if (this.dead(attempt)) return
+        this.run(this.core.dispatch({
+          type: 'submit-settled',
+          attempt,
+          ok: false,
+          message: error instanceof Error ? error.message : String(error),
+        }))
+      },
+    )
   }
 
   /** Enter adjudication: poll the session controller; failure = notice + draft retained (never a silent downgrade). */
@@ -885,18 +529,18 @@ export class SessionInputShell implements SessionInput {
     const inputTriggers = this.deps.inputTriggers?.()
     if (inputTriggers === undefined) {
       // No pipeline mounted: the '/' line is an ordinary message.
-      this.dispatchRun(({ type: 'adjudicated', attempt, outcome: undefined }))
+      this.run(this.core.dispatch({ type: 'adjudicated', attempt, outcome: undefined }))
       return
     }
-    inputTriggers.adjudicate(draft.trim(), attempt.signal, { attachments: this.attachmentIds.length }).then(
+    inputTriggers.adjudicate(draft.trim(), attempt.signal, { images: this.imageIds.length }).then(
       (outcome: PickOutcome) => {
         if (this.dead(attempt)) return
-        this.dispatchRun(({ type: 'adjudicated', attempt, outcome }))
+        this.run(this.core.dispatch({ type: 'adjudicated', attempt, outcome }))
       },
       (error: unknown) => {
         if (this.dead(attempt)) return
         const message = error instanceof Error ? error.message : String(error)
-        this.dispatchRun(({ type: 'adjudication-failed', attempt, message }))
+        this.run(this.core.dispatch({ type: 'adjudication-failed', attempt, message }))
       },
     )
   }
@@ -904,41 +548,37 @@ export class SessionInputShell implements SessionInput {
   /**
    * The submit transaction: claim.submit against the session scope; ok maps
    * from the outcome kind. An accepting claim receives the serialized draft
-   * attachments, which are cleared and released only on a success outcome; a
-   * failure (serialize, transport, or handler error) keeps draft and attachments
+   * images, which are cleared and released only on a success outcome; a
+   * failure (serialize, transport, or handler error) keeps draft and images
    * for correction.
    */
   private beginSubmit(attempt: SubmitAttempt, claim: CommandClaim, args: string): void {
-    const attachmentIds = claim.attachments === true ? attempt.attachmentIds : []
+    const imageIds = claim.images === true ? [...this.imageIds] : []
     Promise.resolve()
       .then(async () => {
-        const attachments = attachmentIds.length > 0 ? await this.deps.commandAttachments.serialize(attachmentIds) : []
+        const images = imageIds.length > 0 ? await this.deps.commandImages.serialize(imageIds) : []
         // Serialization may outlive the attempt (large files, session
         // teardown); a dead attempt must not reach the Host executor.
         if (this.dead(attempt)) return undefined
-        return claim.submit(args, this.deps.actx, attachments)
+        return claim.submit(args, this.deps.actx, images)
       })
       .then(
         (outcome) => {
           if (outcome === undefined || this.dead(attempt)) return
-          if (outcome.kind === 'success' && attachmentIds.length > 0) {
-            const submitted = new Set(attachmentIds)
-            this.attachmentIds = this.attachmentIds.filter(id => !submitted.has(id))
-            this.deps.commandAttachments.release(attachmentIds)
+          if (outcome.kind === 'success' && imageIds.length > 0) {
+            const submitted = new Set(imageIds)
+            this.imageIds = this.imageIds.filter(id => !submitted.has(id))
+            this.deps.commandImages.release(imageIds)
           }
-          this.dispatchRun(({
-            type: 'submit-settled', attempt, ok: outcome.kind === 'success',
-            command: this.projection.command, outcome,
+          this.run(this.core.dispatch({
+            type: 'submit-settled', attempt, ok: outcome.kind === 'success', outcome,
             ...(outcome.kind === 'error' && outcome.text === undefined ? { message: 'command failed' } : {}),
           }))
         },
         (error: unknown) => {
           if (this.dead(attempt)) return
           const message = error instanceof Error ? error.message : String(error)
-          this.dispatchRun(({
-            type: 'submit-settled', attempt, ok: false,
-            command: this.projection.command, message,
-          }))
+          this.run(this.core.dispatch({ type: 'submit-settled', attempt, ok: false, message }))
         },
       )
   }
@@ -950,24 +590,16 @@ export class SessionInputShell implements SessionInput {
 
   private compose(): InputState {
     const core = this.core.state
-    return {
-      draft: this.projection.clipboardText,
-      attachmentIds: this.attachmentIds,
-      draftRev: this.rev,
-      phase: core.phase,
-      ...(core.claim !== undefined ? { claim: core.claim } : {}),
-      occurrences: this.projection.occurrences,
-      queue: this.deps.inbox?.getSnapshot()?.['next-turn'] ?? EMPTY_QUEUE,
-    }
+    return { ...core, imageIds: this.imageIds, queue: this.deps.queue?.getSnapshot() ?? EMPTY_QUEUE }
   }
 
   private publish(): void {
     const next = this.compose()
     this.state.set(next)
-    const draft = this.draftSnapshot
-    if (draft !== this.lastPublishedDraft) {
-      this.lastPublishedDraft = draft
-      this.persistDraft?.(draft)
+    const mirroredDraft = projectClipboard(next)
+    if (mirroredDraft !== this.lastMirroredDraft) {
+      this.lastMirroredDraft = mirroredDraft
+      this.mirrorFn?.(mirroredDraft)
     }
   }
 }

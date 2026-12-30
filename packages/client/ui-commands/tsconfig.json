@@ -9,34 +9,22 @@
   ],
   "references": [
     {
-      "path": "../../util/text-search"
-    },
-    {
       "path": "../../api/remotes/tsconfig.client.json"
-    },
-    {
-      "path": "../../api/session-controller/tsconfig.client.json"
     },
     {
       "path": "../../../vendor/cordis"
     },
     {
-      "path": "../locale/tsconfig.client.json"
+      "path": "../locale"
     },
     {
-      "path": "../store"
+      "path": "../runtime"
     },
     {
-      "path": "../ui-conversation/tsconfig.client.json"
+      "path": "../ui-conversation"
     },
     {
       "path": "../ui-primitives"
-    },
-    {
-      "path": "../ui-renderer"
-    },
-    {
-      "path": "../ui-session"
     },
     {
       "path": "../ui-input-trigger"
@@ -48,10 +36,10 @@
       "path": "../../interaction/commands"
     },
     {
-      "path": "../../core/session"
+      "path": "../../runtime-diagnostics/invariants"
     },
     {
-      "path": "../../util/values"
+      "path": "../../api/remotes/tsconfig.client.json"
     }
   ]
 }

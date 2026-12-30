@@ -21,13 +21,7 @@
       "path": "../../core/session"
     },
     {
-      "path": "../../core/session-store"
-    },
-    {
       "path": "../../feedback/command-feedback"
-    },
-    {
-      "path": "../../feedback/message-feedback"
     },
     {
       "path": "../../llm/llm"
@@ -39,10 +33,7 @@
       "path": "../../identity/anonymous-user-id"
     },
     {
-      "path": "../../telemetry/otel"
-    },
-    {
-      "path": "../../telemetry/host-environment"
+      "path": "../../runtime-diagnostics/invariants"
     }
   ]
 }

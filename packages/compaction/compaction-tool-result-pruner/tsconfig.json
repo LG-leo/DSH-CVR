@@ -12,7 +12,7 @@
     { "path": "../../llm/llm" },
     { "path": "../../llm/token-meter" },
     { "path": "../../core/session" },
-    { "path": "../../core/session-store" },
-    { "path": "../compaction/tsconfig.host.json" }
+    { "path": "../compaction" },
+    { "path": "../../runtime-diagnostics/invariants" }
   ]
 }

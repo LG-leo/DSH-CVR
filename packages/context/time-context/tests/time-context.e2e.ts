@@ -8,11 +8,11 @@ import { LOADER_SMOKE_TEST_TIMEOUT_MS, runLoaderSmoke } from '@deepseek-ai/dsh-l
 // Keep the Loader config under examples so both modes exercise the same deployable
 // topology: local fixture source plus bare plugins owned by the examples workspace.
 const driver = fileURLToPath(new URL(
-  './fixtures/driver.ts',
+  '../../../../examples/headless-agent/tests/fixtures/time-context-driver.ts',
   import.meta.url,
 ))
 const configPath = fileURLToPath(new URL(
-  './fixtures/time-context.patch.yml',
+  '../../../../examples/headless-agent/tests/fixtures/time-context.cordis.yml',
   import.meta.url,
 ))
 const repoTsconfig = fileURLToPath(new URL('../../../../tsconfig.json', import.meta.url))
@@ -27,8 +27,8 @@ async function jsonlFiles(dir: string): Promise<string[]> {
   return paths.flat()
 }
 
-describe('time-context through the production headless profile', () => {
-  it('uses the process zone and throttles context across turns by default', async () => {
+describe('time-context through a real headless cordis.yml', () => {
+  it('uses the process zone and persists one ordered context event per request', async () => {
     let events: SessionEvent[] = []
     const { stderr } = await runLoaderSmoke({
       label: 'time-context headless smoke',
@@ -49,10 +49,9 @@ describe('time-context through the production headless profile', () => {
     expect(events.filter(event => event.type === 'turn/end')).toHaveLength(2)
 
     const contexts = events.filter(
-      (event): event is SessionEvent<'user/message'> => event.type === 'user/message'
-        && event.data.source.kind === 'time-context')
+      (event): event is SessionEvent<'user/message'> => event.type === 'user/message' && event.data.source.kind === 'plugin')
     const starts = events.filter(event => event.type === 'step/start')
-    expect(contexts).toHaveLength(1)
+    expect(contexts).toHaveLength(2)
     expect(starts).toHaveLength(2)
     for (let index = 0; index < contexts.length; index += 1) {
       expect(contexts[index]!.seq).toBeGreaterThan(starts[index]!.seq)
@@ -60,7 +59,8 @@ describe('time-context through the production headless profile', () => {
       // `snapshot` form: one named contribution whose text is exactly what the
       // model read, so a consumer attributes it without re-splitting prose.
       expect(contexts[index]!.data.source).toMatchObject({
-        kind: 'time-context',
+        kind: 'plugin',
+        plugin: 'time-context',
         form: 'snapshot',
         sections: [{ name: 'time-context' }],
       })
@@ -73,6 +73,10 @@ describe('time-context through the production headless profile', () => {
       /Time sampled while preparing turn 1, step 1: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+08:00\[Asia\/Shanghai\]/,
     )
     expect(contextText[0]).toContain('Elapsed since the preceding model-visible message: unavailable.')
+    expect(contextText[1]).toMatch(/Time sampled while preparing turn 2, step 1:/)
+    expect(contextText[1]).toMatch(
+      /Elapsed since the preceding model-visible message: (?:\d+d )?(?:\d+h )?(?:\d+m )?\d+s\./,
+    )
 
     const headers = events.filter(event => event.type === 'request/header')
     expect(JSON.stringify(headers)).not.toContain('Time sampled while preparing')

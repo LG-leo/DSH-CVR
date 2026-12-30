@@ -5,15 +5,12 @@
  * reconciles from the authoritative item carried by the reply, mutations
  * serialize per Session, and a disposed controller stops publishing.
  */
-import { RemoteMock, ok } from '@deepseek-ai/dsh-remote-mock'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { MessageId, SessionId } from '@deepseek-ai/dsh-api-remotes/client'
-import { RemoteError } from '@deepseek-ai/dsh-client-test-runtime'
+import { describe, expect, it, vi } from 'vitest'
+import type { MessageId, SessionId } from '@deepseek-ai/dsh-client-connection/client'
 import type {
   MessageFeedbackItem, MessageFeedbackVersion,
 } from '@deepseek-ai/dsh-message-feedback/types'
-import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
-import { describe as describeFailure, MessageFeedbackController } from '../src/client/controller.ts'
+import { MessageFeedbackController, type MessageFeedbackRemote } from '../src/client/controller.ts'
 
 const SESSION = 's-1' as SessionId
 const MSG = 'm-1' as MessageId
@@ -32,30 +29,45 @@ function item(overrides: Partial<MessageFeedbackItem> = {}): MessageFeedbackItem
   }
 }
 
-let mock: RemoteMock
-
-/** Retained scope stand-in: counts one reference, settles immediately, and releases when the call settles. */
-function sessionScope(onUse?: () => void): Pick<ISessions, 'using'> {
-  return {
-    using: async (_target, _options, operation) => {
-      onUse?.()
-      return await operation(undefined as never)
-    },
-  }
+/** A recording fake Remote whose per-method answers are scripted per call. */
+type Script = {
+  list?: (request: unknown) => Promise<unknown>
+  put?: (request: unknown) => Promise<unknown>
+  delete?: (request: unknown) => Promise<unknown>
 }
 
-beforeEach(() => {
-  mock = RemoteMock.create()
-  mock.remote.messageFeedback.list.mockResolvedValue(ok({ ok: true, value: { items: [] } }))
-  mock.remote.messageFeedback.put.mockResolvedValue(ok({ ok: true, value: item() }))
-  mock.remote.messageFeedback.delete.mockResolvedValue(ok({ ok: true, value: { absent: true } }))
-})
+/**
+ * A recording fake Remote. Scripts return the *business* result; this wraps it
+ * in the carrier envelope the generated face uses, so specs stay readable. A
+ * script may also return an already-enveloped `{ok:false,error:{code,message,
+ * details}}` to exercise a carrier failure.
+ */
+function fakeRemote(script: Script = {}) {
+  const calls: { method: string; request: unknown }[] = []
+  const isCarrier = (v: unknown): boolean =>
+    typeof v === 'object' && v !== null && 'ok' in v && v.ok === false
+      && 'error' in v && 'details' in ((v as { error: object }).error ?? {})
+  const record = (method: 'list' | 'put' | 'delete', real: Script[keyof Script], fallback: unknown) =>
+    (request: never): Promise<never> => {
+      calls.push({ method, request })
+      const business = real === undefined ? Promise.resolve(fallback) : real(request)
+      return business.then(v => (isCarrier(v) ? v : { ok: true, value: v })) as Promise<never>
+    }
+  const remote = {
+    list: record('list', script.list, { ok: true, value: { items: [] } }),
+    put: record('put', script.put, { ok: true, value: item() }),
+    delete: record('delete', script.delete, { ok: true, value: { absent: true } }),
+  } as unknown as MessageFeedbackRemote
+  return { remote, calls }
+}
 
 describe('MessageFeedbackController', () => {
   it('seeds the view from one list read and keys items by message id', async () => {
     const seeded = item({ note: 'good' })
-    mock.remote.messageFeedback.list.mockResolvedValueOnce(ok({ ok: true, value: { items: [seeded] } }))
-    const controller = new MessageFeedbackController(sessionScope(), mock.remote.messageFeedback, SESSION)
+    const { remote, calls } = fakeRemote({
+      list: () => Promise.resolve({ ok: true, value: { items: [seeded] } }),
+    })
+    const controller = new MessageFeedbackController(remote, SESSION)
 
     expect(controller.getSnapshot().status).toBe('cold')
     expect(await controller.ensure()).toEqual({ ok: true })
@@ -63,87 +75,59 @@ describe('MessageFeedbackController', () => {
     const view = controller.getSnapshot()
     expect(view.status).toBe('ready')
     expect(view.items.get(MSG)).toEqual(seeded)
-    expect(mock.remote.messageFeedback.list).toHaveBeenCalledExactlyOnceWith({ sessionId: SESSION })
+    expect(calls).toEqual([{ method: 'list', request: { sessionId: SESSION } }])
   })
 
   it('collapses concurrent loads onto one in-flight read', async () => {
-    const controller = new MessageFeedbackController(sessionScope(), mock.remote.messageFeedback, SESSION)
+    const { remote, calls } = fakeRemote()
+    const controller = new MessageFeedbackController(remote, SESSION)
 
     await Promise.all([controller.ensure(), controller.ensure(), controller.refresh()])
 
-    expect(mock.remote.messageFeedback.list).toHaveBeenCalledTimes(1)
+    expect(calls.filter(call => call.method === 'list')).toHaveLength(1)
   })
 
   it('sends ifVersion null for a first rating and the observed version afterwards', async () => {
     const first = item({ version: version('v1') })
     const second = item({ version: version('v2'), rating: 'negative' })
-    mock.remote.messageFeedback.put.mockImplementation((request) => {
-      expect(request.sessionId).toBe(SESSION)
-      return Promise.resolve(ok({ ok: true, value: request.rating === 'positive' ? first : second }))
+    const { remote, calls } = fakeRemote({
+      put: request => Promise.resolve({
+        ok: true,
+        value: (request as { rating: string }).rating === 'positive' ? first : second,
+      }),
     })
-    const controller = new MessageFeedbackController(sessionScope(), mock.remote.messageFeedback, SESSION)
+    const controller = new MessageFeedbackController(remote, SESSION)
 
     expect(await controller.rate(MSG, 'positive')).toEqual({ ok: true })
     expect(await controller.rate(MSG, 'negative')).toEqual({ ok: true })
 
-    const puts = mock.remote.messageFeedback.put.mock.calls.map(([request]) => request)
+    const puts = calls.filter(call => call.method === 'put').map(call => call.request)
     expect(puts[0]).toMatchObject({ messageId: MSG, rating: 'positive', ifVersion: null })
     expect(puts[1]).toMatchObject({ messageId: MSG, rating: 'negative', ifVersion: version('v1') })
     expect(controller.getSnapshot().items.get(MSG)).toEqual(second)
   })
 
-  it('forwards the entry as note and category and omits absent members', async () => {
-    const controller = new MessageFeedbackController(sessionScope(), mock.remote.messageFeedback, SESSION)
+  it('forwards an optional note and omits the field when absent', async () => {
+    const { remote, calls } = fakeRemote()
+    const controller = new MessageFeedbackController(remote, SESSION)
 
-    await controller.rate(MSG, 'negative', { text: 'helpful', category: 'task-result' })
+    await controller.rate(MSG, 'positive', 'helpful')
     await controller.rate(OTHER, 'negative')
 
-    const puts = mock.remote.messageFeedback.put.mock.calls.map(([request]) => request)
-    expect(puts[0]).toMatchObject({ note: 'helpful', category: 'task-result' })
+    const puts = calls.filter(call => call.method === 'put').map(call => call.request as Record<string, unknown>)
+    expect(puts[0]?.note).toBe('helpful')
     expect(puts[1]).not.toHaveProperty('note')
-    expect(puts[1]).not.toHaveProperty('category')
-  })
-
-  it('retract deletes a matching rating and ignores an opposite judgment', async () => {
-    mock.remote.messageFeedback.list.mockResolvedValueOnce(ok({
-      ok: true, value: { items: [item({ note: 'stored', category: 'other' })] },
-    }))
-    const controller = new MessageFeedbackController(sessionScope(), mock.remote.messageFeedback, SESSION)
-
-    expect(await controller.retract(MSG, 'negative')).toEqual({ ok: true })
-    expect(await controller.retract(MSG, 'positive')).toEqual({ ok: true })
-
-    expect(mock.remote.messageFeedback.put).not.toHaveBeenCalled()
-    expect(mock.remote.messageFeedback.delete).toHaveBeenCalledExactlyOnceWith({
-      sessionId: SESSION, messageId: MSG, ifVersion: version('v1'),
-    })
-  })
-
-  it('never turns a queued stale retraction into a bare rating put', async () => {
-    const existing = item({ rating: 'positive', version: version('v1') })
-    const replacement = item({ rating: 'negative', version: version('v2') })
-    mock.remote.messageFeedback.list.mockResolvedValueOnce(ok({ ok: true, value: { items: [existing] } }))
-    mock.remote.messageFeedback.put.mockResolvedValueOnce(ok({ ok: true, value: replacement }))
-    const controller = new MessageFeedbackController(sessionScope(), mock.remote.messageFeedback, SESSION)
-    await controller.ensure()
-
-    const replaced = controller.rate(MSG, 'negative')
-    const staleRetraction = controller.retract(MSG, 'positive')
-
-    await expect(replaced).resolves.toEqual({ ok: true })
-    await expect(staleRetraction).resolves.toEqual({ ok: true })
-    expect(mock.remote.messageFeedback.put).toHaveBeenCalledTimes(1)
-    expect(mock.remote.messageFeedback.delete).not.toHaveBeenCalled()
-    expect(controller.getSnapshot().items.get(MSG)).toEqual(replacement)
   })
 
   it('reconciles a version conflict from the authoritative item without refetching', async () => {
     const authoritative = item({ version: version('v9'), rating: 'negative', note: 'changed elsewhere' })
-    mock.remote.messageFeedback.put.mockResolvedValueOnce(ok({
-      ok: false,
-      error: { code: 'version-conflict', current: authoritative },
-    }))
-    const controller = new MessageFeedbackController(sessionScope(), mock.remote.messageFeedback, SESSION)
+    const { remote, calls } = fakeRemote({
+      put: () => Promise.resolve({
+        ok: false,
+        error: { code: 'version-conflict', current: authoritative },
+      }),
+    })
+    const controller = new MessageFeedbackController(remote, SESSION)
 
     expect(await controller.rate(MSG, 'positive')).toEqual({
       ok: false,
@@ -151,35 +135,44 @@ describe('MessageFeedbackController', () => {
     })
 
     expect(controller.getSnapshot().items.get(MSG)).toEqual(authoritative)
-    expect(mock.remote.messageFeedback.list).toHaveBeenCalledTimes(1)
+    expect(calls.filter(call => call.method === 'list')).toHaveLength(1)
   })
 
   it('drops the local item when a conflict reports the feedback is gone', async () => {
-    mock.remote.messageFeedback.list.mockResolvedValueOnce(ok({ ok: true, value: { items: [item()] } }))
-    mock.remote.messageFeedback.delete.mockResolvedValueOnce(ok({
-      ok: false,
-      error: { code: 'version-conflict', current: null },
-    }))
-    const controller = new MessageFeedbackController(sessionScope(), mock.remote.messageFeedback, SESSION)
+    const { remote } = fakeRemote({
+      list: () => Promise.resolve({ ok: true, value: { items: [item()] } }),
+      delete: () => Promise.resolve({
+        ok: false,
+        error: { code: 'version-conflict', current: null },
+      }),
+    })
+    const controller = new MessageFeedbackController(remote, SESSION)
     await controller.ensure()
 
-    expect(await controller.retract(MSG, 'positive')).toMatchObject({ ok: false, error: { code: 'version-conflict' } })
+    expect(await controller.clear(MSG)).toMatchObject({ ok: false, error: { code: 'version-conflict' } })
     expect(controller.getSnapshot().items.has(MSG)).toBe(false)
   })
 
   it('deletes with the observed version and removes the item on success', async () => {
-    mock.remote.messageFeedback.list.mockResolvedValueOnce(ok({
-      ok: true, value: { items: [item({ version: version('v7') })] },
-    }))
-    const controller = new MessageFeedbackController(sessionScope(), mock.remote.messageFeedback, SESSION)
+    const { remote, calls } = fakeRemote({
+      list: () => Promise.resolve({ ok: true, value: { items: [item({ version: version('v7') })] } }),
+    })
+    const controller = new MessageFeedbackController(remote, SESSION)
     await controller.ensure()
 
-    expect(await controller.retract(MSG, 'positive')).toEqual({ ok: true })
+    expect(await controller.clear(MSG)).toEqual({ ok: true })
 
-    expect(mock.remote.messageFeedback.delete).toHaveBeenCalledExactlyOnceWith({
-      sessionId: SESSION, messageId: MSG, ifVersion: version('v7'),
-    })
+    expect(calls.filter(call => call.method === 'delete')[0]?.request)
+      .toEqual({ sessionId: SESSION, messageId: MSG, ifVersion: version('v7') })
     expect(controller.getSnapshot().items.has(MSG)).toBe(false)
+  })
+
+  it('treats clearing an unrated message as already satisfied without a call', async () => {
+    const { remote, calls } = fakeRemote()
+    const controller = new MessageFeedbackController(remote, SESSION)
+
+    expect(await controller.clear(MSG)).toEqual({ ok: true })
+    expect(calls.filter(call => call.method === 'delete')).toHaveLength(0)
   })
 
   it('serializes mutations so each one compares against the committed version', async () => {
@@ -187,34 +180,65 @@ describe('MessageFeedbackController', () => {
     let overlapped = false
     const versions = [version('v1'), version('v2')]
     let index = 0
-    mock.remote.messageFeedback.put.mockImplementation(async () => {
-      inFlight += 1
-      if (inFlight > 1) overlapped = true
-      await Promise.resolve()
-      inFlight -= 1
-      const next = versions[index] ?? version('vN')
-      index += 1
-      return ok({ ok: true, value: item({ version: next }) })
+    const { remote, calls } = fakeRemote({
+      put: async () => {
+        inFlight += 1
+        if (inFlight > 1) overlapped = true
+        await Promise.resolve()
+        inFlight -= 1
+        const next = versions[index] ?? version('vN')
+        index += 1
+        return { ok: true, value: item({ version: next }) }
+      },
     })
-    const controller = new MessageFeedbackController(sessionScope(), mock.remote.messageFeedback, SESSION)
+    const controller = new MessageFeedbackController(remote, SESSION)
 
     await Promise.all([controller.rate(MSG, 'positive'), controller.rate(MSG, 'negative')])
 
     expect(overlapped).toBe(false)
-    const puts = mock.remote.messageFeedback.put.mock.calls.map(([request]) => request)
+    const puts = calls.filter(call => call.method === 'put').map(call => call.request as Record<string, unknown>)
     expect(puts[0]?.ifVersion).toBeNull()
     expect(puts[1]?.ifVersion).toBe(version('v1'))
   })
 
-  it('publishes an error status when the list read rejects', async () => {
-    mock.remote.messageFeedback.list.mockRejectedValueOnce(new Error('list offline'))
-    const controller = new MessageFeedbackController(sessionScope(), mock.remote.messageFeedback, SESSION)
-    expect(await controller.ensure()).toMatchObject({ ok: false, error: { code: 'session-unavailable' } })
-    expect(controller.getSnapshot()).toMatchObject({ status: 'error', error: 'list offline' })
+  it('publishes an error status when the list read is rejected by the Host', async () => {
+    const { remote } = fakeRemote({
+      list: () => Promise.resolve({ ok: false, error: { code: 'session-not-found', sessionId: SESSION } }),
+    })
+    const controller = new MessageFeedbackController(remote, SESSION)
+
+    expect(await controller.ensure()).toMatchObject({ ok: false, error: { code: 'session-not-found' } })
+    expect(controller.getSnapshot()).toMatchObject({
+      status: 'error',
+      error: 'this session is no longer persisted',
+    })
+  })
+
+  it('settles a transport throw as a result instead of rejecting', async () => {
+    const { remote } = fakeRemote({ list: () => Promise.reject(new Error('socket closed')) })
+    const controller = new MessageFeedbackController(remote, SESSION)
+
+    expect(await controller.ensure()).toEqual({
+      ok: false,
+      error: { code: 'transport', message: 'socket closed' },
+    })
+    expect(controller.getSnapshot().status).toBe('error')
+  })
+
+  it('settles a mutation transport throw without corrupting the view', async () => {
+    const { remote } = fakeRemote({ put: () => Promise.reject(new Error('socket closed')) })
+    const controller = new MessageFeedbackController(remote, SESSION)
+
+    expect(await controller.rate(MSG, 'positive')).toEqual({
+      ok: false,
+      error: { code: 'transport', message: 'socket closed' },
+    })
+    expect(controller.getSnapshot().items.has(MSG)).toBe(false)
   })
 
   it('notifies subscribers on publication and stops after unsubscribe', async () => {
-    const controller = new MessageFeedbackController(sessionScope(), mock.remote.messageFeedback, SESSION)
+    const { remote } = fakeRemote()
+    const controller = new MessageFeedbackController(remote, SESSION)
     const listener = vi.fn()
     const unsubscribe = controller.subscribe(listener)
 
@@ -228,7 +252,8 @@ describe('MessageFeedbackController', () => {
   })
 
   it('contains a throwing subscriber at the observable boundary', async () => {
-    const controller = new MessageFeedbackController(sessionScope(), mock.remote.messageFeedback, SESSION)
+    const { remote } = fakeRemote()
+    const controller = new MessageFeedbackController(remote, SESSION)
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     controller.subscribe(() => { throw new Error('subscriber exploded') })
     const healthy = vi.fn()
@@ -242,40 +267,57 @@ describe('MessageFeedbackController', () => {
   })
 
   it('refuses mutations and stops publishing once disposed', async () => {
-    const controller = new MessageFeedbackController(sessionScope(), mock.remote.messageFeedback, SESSION)
+    const { remote, calls } = fakeRemote()
+    const controller = new MessageFeedbackController(remote, SESSION)
     await controller.ensure()
     const listener = vi.fn()
     controller.subscribe(listener)
 
     controller.dispose()
-    const puts = mock.remote.messageFeedback.put.mock.calls.length
+    const before = calls.length
 
     expect(await controller.rate(MSG, 'positive')).toMatchObject({ ok: false, error: { code: 'disposed' } })
-    expect(mock.remote.messageFeedback.put).toHaveBeenCalledTimes(puts)
+    expect(calls).toHaveLength(before)
     expect(listener).not.toHaveBeenCalled()
   })
 
-  it('renders a human explanation for every business failure code', () => {
+  it('renders a human explanation for every business failure code', async () => {
     const codes = [
       ['session-not-found', 'this session is no longer persisted'],
       ['target-not-found', 'this message is not a persisted assistant message'],
       ['note-blank', 'a note must contain a non-whitespace character'],
       ['note-too-large', 'the note is too long'],
-      ['version-conflict', 'feedback changed elsewhere'],
-      ['session-unavailable', 'this session could not be opened'],
-      ['brand-new-code', 'brand-new-code'],
     ] as const
-    for (const [code, message] of codes) expect(describeFailure(code)).toBe(message)
+    for (const [code, message] of codes) {
+      const { remote } = fakeRemote({
+        list: () => Promise.resolve({ ok: false, error: { code, sessionId: SESSION } } as never),
+      })
+      const controller = new MessageFeedbackController(remote, SESSION)
+      expect(await controller.ensure()).toMatchObject({ ok: false, error: { code } })
+      expect(controller.getSnapshot().error).toBe(message)
+    }
+  })
+
+  it('falls back to the raw code for an unrecognized failure', async () => {
+    const { remote } = fakeRemote({
+      list: () => Promise.resolve({ ok: false, error: { code: 'brand-new-code' } } as never),
+    })
+    const controller = new MessageFeedbackController(remote, SESSION)
+
+    expect(await controller.ensure()).toMatchObject({ ok: false, error: { code: 'brand-new-code' } })
+    expect(controller.getSnapshot().error).toBe('brand-new-code')
   })
 
   it('publishes nothing when the list settles after disposal', async () => {
     let release = (): void => {}
     const gate = new Promise<void>((resolve) => { release = resolve })
-    mock.remote.messageFeedback.list.mockImplementationOnce(async () => {
-      await gate
-      return ok({ ok: true, value: { items: [item()] } })
+    const { remote } = fakeRemote({
+      list: async () => {
+        await gate
+        return { ok: true, value: { items: [item()] } }
+      },
     })
-    const controller = new MessageFeedbackController(sessionScope(), mock.remote.messageFeedback, SESSION)
+    const controller = new MessageFeedbackController(remote, SESSION)
     const pending = controller.ensure()
     const listener = vi.fn()
     controller.subscribe(listener)
@@ -288,33 +330,74 @@ describe('MessageFeedbackController', () => {
     expect(listener).not.toHaveBeenCalled()
   })
 
+  it('swallows a rejected list that settles after disposal', async () => {
+    let reject = (): void => {}
+    const gate = new Promise<void>((_resolve, rejectFn) => { reject = () => { rejectFn(new Error('late')) } })
+    const { remote } = fakeRemote({ list: () => gate })
+    const controller = new MessageFeedbackController(remote, SESSION)
+    const pending = controller.ensure()
+
+    controller.dispose()
+    reject()
+
+    expect(await pending).toEqual({ ok: true })
+    expect(controller.getSnapshot().status).not.toBe('error')
+  })
+
+  it('describes a non-Error list rejection with a stable message', async () => {
+    // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- the non-Error rejection is the scenario under test.
+    const { remote } = fakeRemote({ list: () => Promise.reject('socket string') })
+    const controller = new MessageFeedbackController(remote, SESSION)
+
+    expect(await controller.ensure()).toEqual({
+      ok: false,
+      error: { code: 'transport', message: 'message feedback list failed' },
+    })
+  })
+
+  it('describes a non-Error mutation rejection with a stable message', async () => {
+    // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- the non-Error rejection is the scenario under test.
+    const { remote } = fakeRemote({ put: () => Promise.reject('nope') })
+    const controller = new MessageFeedbackController(remote, SESSION)
+
+    expect(await controller.rate(MSG, 'positive')).toEqual({
+      ok: false,
+      error: { code: 'transport', message: 'message feedback mutation failed' },
+    })
+  })
+
   it('propagates a failed load to a queued mutation without calling the wire', async () => {
-    mock.remote.messageFeedback.list.mockRejectedValueOnce(new Error('list offline'))
-    const controller = new MessageFeedbackController(sessionScope(), mock.remote.messageFeedback, SESSION)
+    const { remote, calls } = fakeRemote({
+      list: () => Promise.resolve({ ok: false, error: { code: 'session-not-found', sessionId: SESSION } }),
+    })
+    const controller = new MessageFeedbackController(remote, SESSION)
+
     expect(await controller.rate(MSG, 'positive')).toMatchObject({
       ok: false,
-      error: { code: 'session-unavailable' },
+      error: { code: 'session-not-found' },
     })
-    expect(mock.remote.messageFeedback.put).not.toHaveBeenCalled()
+    expect(calls.filter(call => call.method === 'put')).toHaveLength(0)
   })
 
   it('keeps a later mutation running after an earlier one settles as a failure', async () => {
     let first = true
-    mock.remote.messageFeedback.put.mockImplementation(() => {
-      if (first) {
-        first = false
-        return Promise.resolve({ ok: false as const, error: new RemoteError('gateway/internal', 'first blew up', {}) })
-      }
-      return Promise.resolve(ok({ ok: true, value: item({ rating: 'negative' }) }))
+    const { remote } = fakeRemote({
+      put: () => {
+        if (first) {
+          first = false
+          return Promise.reject(new Error('first blew up'))
+        }
+        return Promise.resolve({ ok: true, value: item({ rating: 'negative' }) })
+      },
     })
-    const controller = new MessageFeedbackController(sessionScope(), mock.remote.messageFeedback, SESSION)
+    const controller = new MessageFeedbackController(remote, SESSION)
 
     const [a, b] = await Promise.all([
       controller.rate(MSG, 'positive'),
       controller.rate(MSG, 'negative'),
     ])
 
-    expect(a).toMatchObject({ ok: false, error: { code: 'gateway/internal' } })
+    expect(a).toMatchObject({ ok: false, error: { code: 'transport' } })
     expect(b).toEqual({ ok: true })
     expect(controller.getSnapshot().items.get(MSG)?.rating).toBe('negative')
   })
@@ -325,17 +408,14 @@ describe('MessageFeedbackController', () => {
     // fiber unloads, and its authoritative item must not be published.
     let release = (): void => {}
     const gate = new Promise<void>((resolve) => { release = resolve })
-    mock.remote.messageFeedback.list.mockResolvedValueOnce(ok({
-      ok: true, value: { items: [item({ version: version('v1') })] },
-    }))
-    mock.remote.messageFeedback.put.mockImplementationOnce(async () => {
-      await gate
-      return ok({
-        ok: false,
-        error: { code: 'version-conflict', current: item({ version: version('v2'), rating: 'negative' }) },
-      })
+    const { remote } = fakeRemote({
+      list: () => Promise.resolve({ ok: true, value: { items: [item({ version: version('v1') })] } }),
+      put: async () => {
+        await gate
+        return { ok: false, error: { code: 'version-conflict', current: item({ version: version('v2'), rating: 'negative' }) } }
+      },
     })
-    const controller = new MessageFeedbackController(sessionScope(), mock.remote.messageFeedback, SESSION)
+    const controller = new MessageFeedbackController(remote, SESSION)
     await controller.ensure()
     const listener = vi.fn()
     controller.subscribe(listener)
@@ -352,14 +432,16 @@ describe('MessageFeedbackController', () => {
   it('drops a delete conflict reconciliation once disposed mid-flight', async () => {
     let release = (): void => {}
     const gate = new Promise<void>((resolve) => { release = resolve })
-    mock.remote.messageFeedback.list.mockResolvedValueOnce(ok({ ok: true, value: { items: [item()] } }))
-    mock.remote.messageFeedback.delete.mockImplementationOnce(async () => {
-      await gate
-      return ok({ ok: false, error: { code: 'version-conflict', current: null } })
+    const { remote } = fakeRemote({
+      list: () => Promise.resolve({ ok: true, value: { items: [item()] } }),
+      delete: async () => {
+        await gate
+        return { ok: false, error: { code: 'version-conflict', current: null } }
+      },
     })
-    const controller = new MessageFeedbackController(sessionScope(), mock.remote.messageFeedback, SESSION)
+    const controller = new MessageFeedbackController(remote, SESSION)
     await controller.ensure()
-    const pending = controller.retract(MSG, 'positive')
+    const pending = controller.clear(MSG)
 
     const listener = vi.fn()
     controller.subscribe(listener)
@@ -373,32 +455,116 @@ describe('MessageFeedbackController', () => {
 
   it('leaves the local item untouched when a rating fails for a non-conflict reason', async () => {
     const existing = item({ version: version('v3'), rating: 'positive' })
-    mock.remote.messageFeedback.list.mockResolvedValueOnce(ok({ ok: true, value: { items: [existing] } }))
-    mock.remote.messageFeedback.put.mockResolvedValueOnce(ok({
-      ok: false, error: { code: 'note-too-large', maxBytes: 8, actualBytes: 9 },
-    }))
-    const controller = new MessageFeedbackController(sessionScope(), mock.remote.messageFeedback, SESSION)
+    const { remote } = fakeRemote({
+      list: () => Promise.resolve({ ok: true, value: { items: [existing] } }),
+      put: () => Promise.resolve({ ok: false, error: { code: 'note-too-large', maxBytes: 8, actualBytes: 9 } }),
+    })
+    const controller = new MessageFeedbackController(remote, SESSION)
     await controller.ensure()
 
-    expect(await controller.rate(MSG, 'negative', { text: 'far too long' })).toMatchObject({
+    expect(await controller.rate(MSG, 'negative', 'far too long')).toMatchObject({
       ok: false,
       error: { code: 'note-too-large' },
     })
     expect(controller.getSnapshot().items.get(MSG)).toEqual(existing)
   })
 
-  it('leaves the local item untouched when a delete fails at the carrier', async () => {
+  it('leaves the local item untouched when a delete fails for a non-conflict reason', async () => {
     const existing = item({ version: version('v4') })
-    mock.remote.messageFeedback.list.mockResolvedValueOnce(ok({ ok: true, value: { items: [existing] } }))
-    mock.remote.messageFeedback.delete.mockRejectedValueOnce(new Error('delete offline'))
-    const controller = new MessageFeedbackController(sessionScope(), mock.remote.messageFeedback, SESSION)
+    const { remote } = fakeRemote({
+      list: () => Promise.resolve({ ok: true, value: { items: [existing] } }),
+      delete: () => Promise.resolve({ ok: false, error: { code: 'session-not-found', sessionId: SESSION } }),
+    })
+    const controller = new MessageFeedbackController(remote, SESSION)
     await controller.ensure()
 
-    expect(await controller.retract(MSG, 'positive')).toMatchObject({
+    expect(await controller.clear(MSG)).toMatchObject({
       ok: false,
-      error: { code: 'session-unavailable' },
+      error: { code: 'session-not-found' },
     })
     expect(controller.getSnapshot().items.get(MSG)).toEqual(existing)
+  })
+
+  it('preserves a stored note when a rating switch omits one', async () => {
+    // Regression: a control that rendered before the first list read holds no
+    // item, so it passes note=undefined; that must not erase the stored note.
+    const stored = item({ version: version('v1'), rating: 'positive', note: 'keep me' })
+    const { remote, calls } = fakeRemote({
+      list: () => Promise.resolve({ ok: true, value: { items: [stored] } }),
+    })
+    const controller = new MessageFeedbackController(remote, SESSION)
+
+    expect(await controller.rate(MSG, 'negative')).toEqual({ ok: true })
+
+    const put = calls.filter(c => c.method === 'put')[0]?.request as Record<string, unknown>
+    expect(put.note).toBe('keep me')
+    expect(put.rating).toBe('negative')
+  })
+
+  it('toggle retracts when the committed rating already matches', async () => {
+    const stored = item({ version: version('v1'), rating: 'positive' })
+    const { remote, calls } = fakeRemote({
+      list: () => Promise.resolve({ ok: true, value: { items: [stored] } }),
+    })
+    const controller = new MessageFeedbackController(remote, SESSION)
+
+    expect(await controller.toggle(MSG, 'positive')).toEqual({ ok: true })
+
+    expect(calls.filter(c => c.method === 'delete')).toHaveLength(1)
+    expect(calls.filter(c => c.method === 'put')).toHaveLength(0)
+    expect(controller.getSnapshot().items.has(MSG)).toBe(false)
+  })
+
+  it('toggle decides from the committed item, not a cold view', async () => {
+    // The click lands before any list read: the cold view knows no item, yet the
+    // stored rating matches, so the toggle must retract rather than re-put.
+    const stored = item({ version: version('v1'), rating: 'positive', note: 'kept' })
+    const { remote, calls } = fakeRemote({
+      list: () => Promise.resolve({ ok: true, value: { items: [stored] } }),
+    })
+    const controller = new MessageFeedbackController(remote, SESSION)
+    expect(controller.getSnapshot().status).toBe('cold')
+
+    expect(await controller.toggle(MSG, 'positive')).toEqual({ ok: true })
+
+    expect(calls.filter(c => c.method === 'delete')).toHaveLength(1)
+  })
+
+  it('toggle replaces the opposite rating and carries the note forward', async () => {
+    const stored = item({ version: version('v1'), rating: 'positive', note: 'kept' })
+    const { remote, calls } = fakeRemote({
+      list: () => Promise.resolve({ ok: true, value: { items: [stored] } }),
+    })
+    const controller = new MessageFeedbackController(remote, SESSION)
+
+    expect(await controller.toggle(MSG, 'negative')).toEqual({ ok: true })
+
+    const put = calls.filter(c => c.method === 'put')[0]?.request as Record<string, unknown>
+    expect(put).toMatchObject({ rating: 'negative', note: 'kept', ifVersion: version('v1') })
+  })
+
+  it('clearNote drops the note and keeps the rating', async () => {
+    const stored = item({ version: version('v1'), rating: 'negative', note: 'remove me' })
+    const { remote, calls } = fakeRemote({
+      list: () => Promise.resolve({ ok: true, value: { items: [stored] } }),
+    })
+    const controller = new MessageFeedbackController(remote, SESSION)
+
+    expect(await controller.clearNote(MSG)).toEqual({ ok: true })
+
+    const put = calls.filter(c => c.method === 'put')[0]?.request as Record<string, unknown>
+    expect(put.rating).toBe('negative')
+    expect(put).not.toHaveProperty('note')
+  })
+
+  it('clearNote is a no-op when there is no note to drop', async () => {
+    const { remote, calls } = fakeRemote({
+      list: () => Promise.resolve({ ok: true, value: { items: [item()] } }),
+    })
+    const controller = new MessageFeedbackController(remote, SESSION)
+
+    expect(await controller.clearNote(MSG)).toEqual({ ok: true })
+    expect(calls.filter(c => c.method === 'put')).toHaveLength(0)
   })
 
   it('resync serializes behind an in-flight mutation', async () => {
@@ -407,17 +573,19 @@ describe('MessageFeedbackController', () => {
     const order: string[] = []
     let releasePut = (): void => {}
     const putGate = new Promise<void>((r) => { releasePut = r })
-    mock.remote.messageFeedback.list.mockImplementation(() => {
-      order.push('list')
-      return Promise.resolve(ok({ ok: true, value: { items: [item({ version: version('v1') })] } }))
+    const { remote } = fakeRemote({
+      list: () => {
+        order.push('list')
+        return Promise.resolve({ ok: true, value: { items: [item({ version: version('v1') })] } })
+      },
+      put: async () => {
+        order.push('put:start')
+        await putGate
+        order.push('put:end')
+        return { ok: true, value: item({ version: version('v9'), rating: 'negative' }) }
+      },
     })
-    mock.remote.messageFeedback.put.mockImplementationOnce(async () => {
-      order.push('put:start')
-      await putGate
-      order.push('put:end')
-      return ok({ ok: true, value: item({ version: version('v9'), rating: 'negative' }) })
-    })
-    const controller = new MessageFeedbackController(sessionScope(), mock.remote.messageFeedback, SESSION)
+    const controller = new MessageFeedbackController(remote, SESSION)
     await controller.ensure()
 
     const rating = controller.rate(MSG, 'negative')
@@ -437,12 +605,14 @@ describe('MessageFeedbackController', () => {
     const gate = new Promise<void>((r) => { release = r })
     let started = (): void => {}
     const listStarted = new Promise<void>((r) => { started = r })
-    mock.remote.messageFeedback.list.mockImplementationOnce(async () => {
-      started()
-      await gate
-      return ok({ ok: true, value: { items: [] } })
+    const { remote, calls } = fakeRemote({
+      list: async () => {
+        started()
+        await gate
+        return { ok: true, value: { items: [] } }
+      },
     })
-    const controller = new MessageFeedbackController(sessionScope(), mock.remote.messageFeedback, SESSION)
+    const controller = new MessageFeedbackController(remote, SESSION)
     const pending = controller.rate(MSG, 'positive')
 
     await listStarted
@@ -450,116 +620,55 @@ describe('MessageFeedbackController', () => {
     release()
 
     expect(await pending).toMatchObject({ ok: false, error: { code: 'disposed' } })
-    expect(mock.remote.messageFeedback.put).not.toHaveBeenCalled()
+    expect(calls.filter(c => c.method === 'put')).toHaveLength(0)
   })
 
   it('renders a carrier failure from the Remote envelope', async () => {
     // The generated face folds transport faults into ok:false with a
     // RemoteFailure, so the controller reads them as values, not rejections.
-    mock.remote.messageFeedback.list.mockResolvedValueOnce({
-      ok: false,
-      error: new RemoteError('gateway/internal', 'socket closed', {}),
+    const { remote } = fakeRemote({
+      list: () => Promise.resolve({
+        ok: false,
+        error: { code: 'carrier-closed', message: 'socket closed', details: {} },
+      }),
     })
-    const controller = new MessageFeedbackController(sessionScope(), mock.remote.messageFeedback, SESSION)
+    const controller = new MessageFeedbackController(remote, SESSION)
 
     expect(await controller.ensure()).toEqual({
       ok: false,
-      error: { code: 'gateway/internal', message: 'socket closed' },
+      error: { code: 'carrier-closed', message: 'socket closed' },
     })
     expect(controller.getSnapshot()).toMatchObject({ status: 'error', error: 'socket closed' })
   })
 
   it('renders a carrier failure on a mutation without touching the view', async () => {
-    mock.remote.messageFeedback.put.mockResolvedValueOnce({
-      ok: false,
-      error: new RemoteError('gateway/internal', 'socket closed', {}),
+    const { remote } = fakeRemote({
+      put: () => Promise.resolve({
+        ok: false,
+        error: { code: 'carrier-closed', message: 'socket closed', details: {} },
+      }),
     })
-    const controller = new MessageFeedbackController(sessionScope(), mock.remote.messageFeedback, SESSION)
+    const controller = new MessageFeedbackController(remote, SESSION)
 
     expect(await controller.rate(MSG, 'positive')).toEqual({
       ok: false,
-      error: { code: 'gateway/internal', message: 'socket closed' },
+      error: { code: 'carrier-closed', message: 'socket closed' },
     })
     expect(controller.getSnapshot().items.has(MSG)).toBe(false)
   })
 
   it('renders a carrier failure on a delete', async () => {
-    mock.remote.messageFeedback.list.mockResolvedValueOnce(ok({ ok: true, value: { items: [item()] } }))
-    mock.remote.messageFeedback.delete.mockResolvedValueOnce({
-      ok: false,
-      error: new RemoteError('gateway/internal', 'socket closed', {}),
+    const { remote } = fakeRemote({
+      list: () => Promise.resolve({ ok: true, value: { items: [item()] } }),
+      delete: () => Promise.resolve({
+        ok: false,
+        error: { code: 'carrier-closed', message: 'socket closed', details: {} },
+      }),
     })
-    const controller = new MessageFeedbackController(sessionScope(), mock.remote.messageFeedback, SESSION)
+    const controller = new MessageFeedbackController(remote, SESSION)
     await controller.ensure()
 
-    expect(await controller.retract(MSG, 'positive')).toMatchObject({ ok: false, error: { code: 'gateway/internal' } })
+    expect(await controller.clear(MSG)).toMatchObject({ ok: false, error: { code: 'carrier-closed' } })
     expect(controller.getSnapshot().items.has(MSG)).toBe(true)
-  })
-
-  it('passes a live abort signal to using and aborts it on dispose', async () => {
-    let signal: AbortSignal | undefined
-    const scope: Pick<ISessions, 'using'> = {
-      using: async (_target, options, operation) => {
-        signal = options.signal
-        return await operation(undefined as never)
-      },
-    }
-    const controller = new MessageFeedbackController(scope, mock.remote.messageFeedback, SESSION)
-    await controller.ensure()
-    expect(signal?.aborted).toBe(false)
-    controller.dispose()
-    expect(signal?.aborted).toBe(true)
-  })
-
-  it('issues each call under a retained reference only after the shared opening settles', async () => {
-    const gate = Promise.withResolvers<undefined>()
-    const sources: string[] = []
-    const scope: Pick<ISessions, 'using'> = {
-      using: async (_target, options, operation) => {
-        expect(options.source).toBe('messageFeedback')
-        expect(options.signal).toBeInstanceOf(AbortSignal)
-        sources.push('retain')
-        await gate.promise
-        sources.push('open')
-        return await operation(undefined as never)
-      },
-    }
-    const controller = new MessageFeedbackController(scope, mock.remote.messageFeedback, SESSION)
-
-    const opening = controller.ensure()
-    await Promise.resolve()
-    expect(sources).toEqual(['retain'])
-    expect(mock.remote.messageFeedback.list).not.toHaveBeenCalled()
-
-    gate.resolve(undefined)
-    expect(await opening).toEqual({ ok: true })
-    expect(sources).toEqual(['retain', 'open'])
-    expect(mock.remote.messageFeedback.list).toHaveBeenCalledExactlyOnceWith({ sessionId: SESSION })
-  })
-
-  it('renders a non-Error rejection as its string form', async () => {
-    const scope: Pick<ISessions, 'using'> = {
-      // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- exercises the non-Error catch branch.
-      using: () => Promise.reject('offline'),
-    }
-    const controller = new MessageFeedbackController(scope, mock.remote.messageFeedback, SESSION)
-    expect(await controller.rate(MSG, 'positive')).toEqual({
-      ok: false, error: { code: 'session-unavailable', message: 'offline' },
-    })
-  })
-
-  it('reports a failed reference acquisition as session-unavailable without calling the Host', async () => {
-    const scope: Pick<ISessions, 'using'> = {
-      using: () => Promise.reject(new Error('opening failed')),
-    }
-    const controller = new MessageFeedbackController(scope, mock.remote.messageFeedback, SESSION)
-
-    expect(await controller.rate(MSG, 'positive')).toEqual({
-      ok: false, error: { code: 'session-unavailable', message: 'opening failed' },
-    })
-    expect(controller.getSnapshot()).toMatchObject({ status: 'error', error: 'opening failed' })
-    expect(mock.remote.messageFeedback.list).not.toHaveBeenCalled()
-    expect(mock.remote.messageFeedback.put).not.toHaveBeenCalled()
-    expect(mock.remote.messageFeedback.delete).not.toHaveBeenCalled()
   })
 })

@@ -2,23 +2,26 @@
  * Scrollbar stylesheet contract, asserted against the CSS text on disk: every
  * --dsw-alias-scrollbar-* token design-platform.css defines has a consumer,
  * scrollbar.css binds the base-surface pair through the rebindable
- * indirection, the WebKit geometry reads the shared width, thumb-border, and
- * track-margin variables, and elevated surfaces rebind the colour indirection
- * in complete pairs. The expected token set is scanned out of
+ * indirection, the width variable mirrors the ::-webkit-scrollbar rule for
+ * consumers that align beside the bar, and elevated surfaces rebind that
+ * indirection in complete pairs. The expected token set is scanned out of
  * design-platform.css, so adding, renaming, or dropping a scrollbar token
  * moves these assertions with it.
  */
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { atRuleBlock, type CssRule, packageStylesheets, parseRules, varReferences } from './stylesheet-scan.ts'
+
+/** One flattened CSS rule: its comma-separated selector parts and its declarations in source order. */
+interface CssRule {
+  selectors: string[]
+  declarations: [property: string, value: string][]
+}
 
 const STYLES = new URL('../src/styles/', import.meta.url)
+const PACKAGES_DIR = fileURLToPath(new URL('../../../', import.meta.url))
 const read = (name: string): string => readFileSync(fileURLToPath(new URL(name, STYLES)), 'utf8')
-/* packageStylesheets() paths are /-separated on every platform; match them
-   with the same separator or the exclusion silently stops applying on
-   Windows. */
-const SCROLLBAR_SHEET = fileURLToPath(new URL('scrollbar.css', STYLES)).replaceAll('\\', '/')
 
 const platformCss = read('design-platform.css')
 const scrollbarCss = read('scrollbar.css')
@@ -29,11 +32,6 @@ const DARK_ATTRIBUTE = '[data-ds-dark-theme]'
 const TOKEN_PREFIX = '--dsw-alias-scrollbar-'
 /** Prefix of the rebindable indirection scrollbar.css owns. */
 const INDIRECTION_PREFIX = '--dsh-scrollbar-'
-/** The elevation-aware colour variables surfaces rebind as one pair. */
-const COLOUR_INDIRECTIONS = new Set([
-  `${INDIRECTION_PREFIX}thumb`,
-  `${INDIRECTION_PREFIX}thumb-hover`,
-])
 /** The one non-token rebind value: a surface that draws no thumb at all. */
 const HIDDEN_THUMB = 'transparent'
 /** The elevation rebind, spelled per property: value-wholeness, not token shape. */
@@ -41,6 +39,81 @@ const ELEVATED_REBIND = new Map([
   ['--dsh-scrollbar-thumb', '--dsw-alias-scrollbar-bg-l2'],
   ['--dsh-scrollbar-thumb-hover', '--dsw-alias-scrollbar-hover-l2'],
 ].map(([property, token]) => [property!, `var(${token!})`]))
+
+/**
+ * Flatten a stylesheet into rules. Whitespace, declaration order, and trailing
+ * semicolons are normalized away; nesting and at-rules are not handled, which
+ * no sheet under test uses for scrollbar declarations.
+ * @param css - stylesheet text.
+ * @returns one entry per rule, in source order.
+ */
+function parseRules(css: string): CssRule[] {
+  const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, ' ')
+  const rules: CssRule[] = []
+  // Destructuring defaults only satisfy noUncheckedIndexedAccess; both groups
+  // are unconditional in the pattern.
+  for (const [, selector = '', body = ''] of withoutComments.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const declarations = body
+      .split(';')
+      .map(part => part.trim())
+      .filter(part => part.includes(':'))
+      .map((part): [string, string] => {
+        const colon = part.indexOf(':')
+        return [part.slice(0, colon).trim(), part.slice(colon + 1).trim()]
+      })
+    rules.push({ selectors: selector.split(',').map(part => part.trim()), declarations })
+  }
+  return rules
+}
+
+/**
+ * Half-open source span of one at-rule's block, excluding its prelude.
+ * @param css - stylesheet text.
+ * @param prelude - exact at-rule prelude to locate, without the opening brace.
+ * @returns the block's brace offsets, or undefined when the prelude is absent.
+ */
+function atRuleBlock(css: string, prelude: string): { start: number; end: number } | undefined {
+  const opening = css.indexOf(`${prelude} {`)
+  if (opening === -1) return undefined
+  const start = css.indexOf('{', opening)
+  let depth = 0
+  for (let index = start; index < css.length; index += 1) {
+    if (css[index] === '{') depth += 1
+    else if (css[index] === '}') {
+      depth -= 1
+      if (depth === 0) return { start, end: index }
+    }
+  }
+  throw new Error(`unbalanced braces after ${prelude}`)
+}
+
+/**
+ * Custom-property names a value reads.
+ * @param value - declaration value, possibly with nested var() calls.
+ * @returns every referenced custom-property name, in source order.
+ */
+function varReferences(value: string): string[] {
+  return [...value.matchAll(/var\(\s*(--[\w-]+)/g)].map(([, name = '']) => name)
+}
+
+/**
+ * Every CSS file shipped as package source, excluding build output and
+ * installed dependencies.
+ * @returns absolute paths of the stylesheets under packages/.
+ */
+function packageStylesheets(): string[] {
+  const found: string[] = []
+  const walk = (dir: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name)
+      if (entry.isDirectory()) {
+        if (entry.name !== 'node_modules' && entry.name !== 'lib' && entry.name !== 'dist') walk(path)
+      } else if (entry.name.endsWith('.css')) found.push(path)
+    }
+  }
+  walk(PACKAGES_DIR)
+  return found
+}
 
 /**
  * Tokens a stylesheet reads through its rendering declarations, following its
@@ -76,14 +149,6 @@ function tokensRendered(rules: CssRule[]): Set<string> {
 const platformRules = parseRules(platformCss)
 const scrollbarRules = parseRules(scrollbarCss)
 const sorted = (names: Iterable<string>): string[] => [...names].sort()
-
-/** Last value one selector declares for a property. */
-function declaration(rules: CssRule[], property: string, selectorPart: string): string | undefined {
-  return rules
-    .filter(rule => rule.selectors.includes(selectorPart))
-    .flatMap(rule => rule.declarations)
-    .findLast(([name]) => name === property)?.[1]
-}
 
 /**
  * Scrollbar tokens defined by the rules whose selectors carry (or do not
@@ -146,8 +211,6 @@ const SURFACE_PROPERTIES = ['background', 'background-color']
  * carries a radius, a shadow, and a fixed size, so shape cannot separate them.
  */
 const SURFACE_TOKEN_PATTERN = /^--dsw-(?:alias-bg-|specific-)/
-/** Translucent elevated surfaces whose colors do not resolve to a palette rung. */
-const TRANSLUCENT_ELEVATED_SURFACES = new Set(['--dsw-specific-menu'])
 
 /**
  * The palette's own dark elevation ladder, resolved from `design-platform.css`:
@@ -184,7 +247,7 @@ function elevatedRungs(): Set<string> {
   return tokens
 }
 
-const elevatedSurfaces = new Set([...elevatedRungs(), ...TRANSLUCENT_ELEVATED_SURFACES])
+const elevatedSurfaces = elevatedRungs()
 
 for (const file of packageStylesheets()) {
   const rules = parseRules(readFileSync(file, 'utf8'))
@@ -194,7 +257,7 @@ for (const file of packageStylesheets()) {
     let rebindsElevation = false
     const ruleSurfaces: string[] = []
     for (const [property, value] of rule.declarations) {
-      if (COLOUR_INDIRECTIONS.has(property) && file !== SCROLLBAR_SHEET) {
+      if (property.startsWith(INDIRECTION_PREFIX) && file !== fileURLToPath(new URL('scrollbar.css', STYLES))) {
         rebinds = true
         if (value !== HIDDEN_THUMB) rebindsElevation = true
       }
@@ -267,50 +330,48 @@ describe('scrollbar.css base-surface binding', () => {
   it('routes the standard property and the WebKit thumb through the same indirection', () => {
     // A rebind on an elevated container has to move the Firefox and the WebKit
     // rendering together, which only holds while both read the same variable.
-    const thumbColor = declaration(scrollbarRules, 'scrollbar-color', 'body')
+    const declaration = (property: string, selectorPart: string): string | undefined => scrollbarRules
+      .filter(rule => rule.selectors.includes(selectorPart))
+      .flatMap(rule => rule.declarations)
+      .findLast(([name]) => name === property)?.[1]
+    const thumbColor = declaration('scrollbar-color', 'body')
     expect(thumbColor).toBeDefined()
     const indirection = varReferences(thumbColor!)[0]
     expect(indirection).toBe(`${INDIRECTION_PREFIX}thumb`)
-    expect(varReferences(declaration(scrollbarRules, 'background', '::-webkit-scrollbar-thumb')!)).toEqual([indirection])
-  })
-
-  it('registers the thumb pair as inherited colours so a rebinding can transition', () => {
-    const comments = /\/\*[\s\S]*?\*\//g
-    const registered = [...scrollbarCss.replace(comments, ' ').matchAll(/@property\s+(--[\w-]+)\s*\{([^{}]*)\}/g)]
-      .map(([, name, body]) => [name, body!.split(';').map(part => part.trim()).filter(Boolean).sort()])
-    const descriptors = ['inherits: true', 'initial-value: transparent', "syntax: '<color>'"]
-    expect(registered).toEqual([
-      [`${INDIRECTION_PREFIX}thumb`, descriptors],
-      [`${INDIRECTION_PREFIX}thumb-hover`, descriptors],
-    ])
+    expect(varReferences(declaration('background', '::-webkit-scrollbar-thumb')!)).toEqual([indirection])
   })
 })
 
-describe('scrollbar.css geometry variables', () => {
+describe('scrollbar.css width variable', () => {
   const WIDTH_VARIABLE = `${INDIRECTION_PREFIX}width`
-  const THUMB_BORDER_VARIABLE = `${INDIRECTION_PREFIX}thumb-border`
-  const TRACK_MARGIN_VARIABLE = `${INDIRECTION_PREFIX}track-margin`
-  const GEOMETRY_VARIABLES = [WIDTH_VARIABLE, THUMB_BORDER_VARIABLE, TRACK_MARGIN_VARIABLE]
 
-  it('defines each geometry variable on body as a static length', () => {
-    const definitions = new Map(scrollbarRules
+  it('defines the width variable on body as a static length', () => {
+    // The overlay seat compensation reads a fixed number, not a second
+    // indirection: the mirror check below compares the WebKit rule against
+    // this value, so a var()-to-var() chain would compare one indirection to
+    // another instead of pinning the number.
+    const value = scrollbarRules
       .filter(rule => rule.selectors.includes('body'))
       .flatMap(rule => rule.declarations)
-      .filter(([property]) => GEOMETRY_VARIABLES.includes(property)))
-    for (const property of GEOMETRY_VARIABLES) {
-      expect(definitions.get(property), property).toMatch(/^\d+(?:\.\d+)?px$/)
-    }
+      .findLast(([property]) => property === WIDTH_VARIABLE)?.[1]
+    expect(value, WIDTH_VARIABLE).toBeDefined()
+    expect(value, WIDTH_VARIABLE).toMatch(/^\d+(?:\.\d+)?px$/)
   })
 
-  it('routes WebKit scrollbar geometry through those variables', () => {
+  it('mirrors the ::-webkit-scrollbar width rule with the variable value', () => {
+    // The compensation stays aligned with the WebKit bar only while both read
+    // the same number. A change to one side without the other puts the overlay
+    // seat a band off from Chat on WebKit engines.
+    const variableValue = scrollbarRules
+      .filter(rule => rule.selectors.includes('body'))
+      .flatMap(rule => rule.declarations)
+      .findLast(([property]) => property === WIDTH_VARIABLE)?.[1]
     const webkitWidth = scrollbarRules
       .filter(rule => rule.selectors.includes('::-webkit-scrollbar'))
       .flatMap(rule => rule.declarations)
       .findLast(([property]) => property === 'width')?.[1]
     expect(webkitWidth, '::-webkit-scrollbar width').toBeDefined()
-    expect(varReferences(webkitWidth!)).toEqual([WIDTH_VARIABLE])
-    expect(varReferences(declaration(scrollbarRules, 'border', '::-webkit-scrollbar-thumb')!)).toEqual([THUMB_BORDER_VARIABLE])
-    expect(varReferences(declaration(scrollbarRules, 'margin-block', '::-webkit-scrollbar-track')!)).toEqual([TRACK_MARGIN_VARIABLE])
+    expect(webkitWidth).toBe(variableValue)
   })
 
   it('every reader of the width variable outside ui-theme references a defined variable', () => {
@@ -329,7 +390,7 @@ describe('scrollbar.css geometry variables', () => {
     expect(defined).toContain(WIDTH_VARIABLE)
     const readers: string[] = []
     for (const file of packageStylesheets()) {
-      if (file === SCROLLBAR_SHEET) continue
+      if (file === fileURLToPath(new URL('scrollbar.css', STYLES))) continue
       for (const rule of parseRules(readFileSync(file, 'utf8'))) {
         for (const [property, value] of rule.declarations) {
           for (const name of varReferences(value)) {
@@ -443,8 +504,10 @@ describe('elevated surface rebinds', () => {
     // A surface rebinding only the resting colour keeps the l1 hover colour,
     // so the elevation is wrong only while the pointer is over the thumb.
     for (const { file, rule } of rebindRules) {
-      const properties = rule.declarations.map(([property]) => property).filter(property => COLOUR_INDIRECTIONS.has(property))
-      expect(sorted(properties), `${file} ${rule.selectors.join(', ')}`).toEqual(sorted(COLOUR_INDIRECTIONS))
+      const properties = rule.declarations.map(([property]) => property).filter(property => property.startsWith(INDIRECTION_PREFIX))
+      expect(sorted(properties), `${file} ${rule.selectors.join(', ')}`).toEqual([
+        `${INDIRECTION_PREFIX}thumb-hover`, `${INDIRECTION_PREFIX}thumb`,
+      ].sort())
     }
   })
 
@@ -478,7 +541,7 @@ describe('elevated surface rebinds', () => {
     // white)` and a crossed pair (the hover token bound to the resting
     // property); neither is what the contract says.
     for (const { file, rule } of rebindRules) {
-      const rebinds = rule.declarations.filter(([property]) => COLOUR_INDIRECTIONS.has(property))
+      const rebinds = rule.declarations.filter(([property]) => property.startsWith(INDIRECTION_PREFIX))
       const where = `${file} ${rule.selectors.join(', ')}`
       if (rebinds.every(([, value]) => value === HIDDEN_THUMB)) continue
       expect(rebinds.some(([, value]) => value === HIDDEN_THUMB), `${where}: mixes ${HIDDEN_THUMB} with an elevation`).toBe(false)
@@ -488,16 +551,15 @@ describe('elevated surface rebinds', () => {
     }
   })
 
-  it('resolves opaque elevated surfaces from the palette ladder and includes translucent elevated surfaces', () => {
+  it('resolves the elevated surface set from the palette ladder', () => {
     // The set has to come from the palette, not from the sheets that happen to
     // rebind: derived from rebinds it can only confirm what someone already
     // remembered, and a surface nobody has rebound yet — the case the check
     // exists for — would define itself as unelevated. Anchoring it here means a
     // new palette token on an elevated rung is in scope the moment it is
     // defined. `--dsw-specific-tip` is the regression that proved the point: it
-    // resolves to the same dark rung as the input surface, and the Todo panel
-    // scrolled on it unrebound while a rebind-derived set stayed green. The
-    // translucent menu remains explicit because its alpha color has no rung.
+    // resolves to the same dark rung as the menu surface, and the Todo panel
+    // scrolled on it unrebound while a rebind-derived set stayed green.
     expect(elevatedSurfaces).toContain('--dsw-alias-bg-layer-2')
     expect(elevatedSurfaces).toContain('--dsw-alias-bg-layer-3')
     expect(elevatedSurfaces).toContain('--dsw-specific-menu')

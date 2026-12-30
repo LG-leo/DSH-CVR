@@ -24,10 +24,7 @@
       "path": "../../subagent/subagent"
     },
     {
-      "path": "../../interaction/user-questions"
-    },
-    {
-      "path": "../../interaction/commands"
+      "path": "../../runtime-diagnostics/invariants"
     }
   ]
 }

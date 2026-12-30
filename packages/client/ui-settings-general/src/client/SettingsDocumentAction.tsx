@@ -1,9 +1,9 @@
 /** Optional settings-header action for opening a file-backed Host document. */
 
-import { useCallback, useEffect } from 'react'
+import { useEffect } from 'react'
 import type { ReactNode } from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SettingsDocumentStore } from './settings-document-store.ts'
 import css from './SettingsDocumentAction.module.css'
 
@@ -33,8 +33,6 @@ export function SettingsDocumentAction({ controller, useSnapshot, t }: SettingsD
     void controller.load()
   }, [controller])
 
-  const openDocument = useCallback((): void => { void controller.open() }, [controller])
-
   if (state.status !== 'ready') return null
 
   return (
@@ -44,7 +42,7 @@ export function SettingsDocumentAction({ controller, useSnapshot, t }: SettingsD
         variant="outline"
         size="sm"
         disabled={state.opening}
-        onClick={openDocument}
+        onClick={() => { void controller.open() }}
       >
         {t('openDocument')}
       </Button>

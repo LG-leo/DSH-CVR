@@ -18,13 +18,10 @@
       "path": "../../core/session"
     },
     {
-      "path": "../../core/session-store"
-    },
-    {
       "path": "../../core/agent"
     },
     {
-      "path": "../../preset/agent-preset-registry"
+      "path": "../../runtime-diagnostics/invariants"
     }
   ]
 }

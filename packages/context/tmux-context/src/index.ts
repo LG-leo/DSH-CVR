@@ -1,34 +1,34 @@
 /**
- * Inject changed tmux context on the first step only after matching the pane TTY to the controlling
- * terminal. Inherited variables alone prove nothing. Query failures must leave the turn running.
- * @see [When the location is known](../README.md#when-the-location-is-known)
+ * Opt-in request-preparation tmux-location context. Eligible step attempts
+ * append durable, source-attributed context naming the tmux session, window,
+ * and pane this agent process runs in, plus the window's pane-tree layout.
+ *
+ * The plugin pulls state once per turn, for the first request (`step === 1`), by
+ * running one `tmux display-message` through the `ctx.shell` executor service. It
+ * confirms this process genuinely runs inside the pane `$TMUX_PANE` names by
+ * matching the pane's `#{pane_tty}` against this process's controlling terminal,
+ * so a terminal that merely inherited `$TMUX`/`$TMUX_PANE` from a tmux ancestor
+ * (e.g. a VS Code integrated terminal) reads as "not in tmux". It re-injects
+ * only when the rendered tmux state changes since the last injection (a moved,
+ * renamed, or re-laid-out pane), with an optional `refreshIntervalMs` floor
+ * between injections. Absent tmux environment, an inherited-only environment,
+ * absent `ctx.shell`, or a failed query is a no-op, never an error: an executor
+ * rejection is contained and logged as a warning so the turn continues.
+ *
  * @module @deepseek-ai/dsh-tmux-context
  */
 
 import type { Context, LoggerService } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { z as zod } from 'zod'
-import type { PreStepDecision } from '@deepseek-ai/dsh-agent'
-import type {} from '@deepseek-ai/dsh-session-projection'
+import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import type { ShellExecutor, ShellRunResult } from '@deepseek-ai/dsh-shell'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import type { ContextFormed } from '@deepseek-ai/dsh-llm'
-
-declare module '@deepseek-ai/dsh-llm' {
-  interface MessageSourceMap {
-    /** Location attribution; readers preserve the content without this producer.
-     * Its projection uses the kind to avoid repeated injection.
-     * @persistenceAttribution
-     */
-    'tmux-context': { kind: 'tmux-context' } & ContextFormed
-  }
-}
 
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'tmux-context'
 
 /** The agent registry that owns pre-step processing. */
-export const inject = ['agents', 'sessionProjections']
+export const inject = ['agents']
 
 /** Per-turn tmux-location scheduling. Invalid values fail plugin load. */
 export interface Config {
@@ -80,8 +80,24 @@ const READING_PREFIX = 'tmux location (turn '
 const FIELD_SEP = '\\t'
 
 /**
- * Inherited tmux variables can name an ancestor's pane. Match the controlling terminal before
- * reporting a location and contain executor failures so optional context cannot interrupt a turn.
+ * Read this process's tmux location through the bash seam, or `undefined` when
+ * this process is not genuinely running inside a tmux pane or the query fails.
+ *
+ * `$TMUX_PANE` alone is insufficient: a terminal launched from a tmux shell
+ * (e.g. VS Code's integrated terminal, a desktop launcher) inherits `$TMUX` and
+ * `$TMUX_PANE` from that ancestor, so the variables are present even though this
+ * process does not live in that pane. The command therefore also compares the
+ * pane's `#{pane_tty}` against this process's own controlling terminal
+ * (`ps -o tty=` for {@link processId}); a genuine pane owns this process's tty,
+ * an inherited environment names some other pane's tty. Fields are emitted only
+ * on a match, so an inherited environment reads as "not in tmux" and injects
+ * nothing.
+ *
+ * The location is optional context, so an executor rejection is a failed query,
+ * not a turn failure: `resolve()` may reject the command on policy grounds and
+ * `run()` only promises to resolve for nonzero exits, timeouts, and aborts, so
+ * both are contained and reported as a warning.
+ *
  * @param bash - The executor service used to run the read-only tmux/ps commands.
  * @param logger - receives a warning when the executor rejects the query.
  * @param processId - this agent process's pid, whose controlling tty must match the pane.
@@ -105,7 +121,7 @@ async function queryTmuxLocation(
   ].join('\n')
   let result: ShellRunResult
   try {
-    result = await (await bash.execute(bash.resolve({ command, signal }))).result()
+    result = await bash.run(bash.resolve({ command, signal }))
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error)
     logger.warn(`tmux location query failed: ${message}; injecting no location this turn`)
@@ -162,6 +178,21 @@ function renderReading(location: TmuxLocation, turn: number): string {
  * schedule survives compaction and resumed processes without process-local
  * cache state.
  */
+function latestInjectedState(agent: Agent): { state: string; time: number } | undefined {
+  for (const event of [...agent.session.events].reverse()) {
+    if (event.type === 'user/message'
+      && event.data.source.kind === 'plugin'
+      && event.data.source.plugin === name) {
+      const [block] = event.data.content
+      if (block?.type !== 'text') return undefined
+      const newline = block.text.indexOf('\n')
+      const state = newline === -1 ? '' : block.text.slice(newline + 1)
+      return { state, time: event.time }
+    }
+  }
+  return undefined
+}
+
 /** Reject refresh intervals that cannot represent an exact elapsed-millisecond threshold. */
 function validateRefreshInterval(refreshIntervalMs: number | undefined): void {
   if (refreshIntervalMs !== undefined && (
@@ -174,70 +205,43 @@ function validateRefreshInterval(refreshIntervalMs: number | undefined): void {
   }
 }
 
-const tmuxContextStateSchema = zod.object({
-  state: zod.string(),
-  time: zod.number(),
-}).nullable()
-
 /**
  * Register a prepended pre-step listener for the lifetime of `ctx`.
- * Steps admitted during activation await the projection registration; a
- * registration failure or owner disposal prevents the request from proceeding.
  * @param ctx - plugin context; the listener is disposed with it.
  * @param config - durable refresh scheduling configuration.
- * @returns when the listener and projection are ready.
  * @throws when the refresh interval is invalid.
  */
-export async function apply(ctx: Context, config: Config): Promise<void> {
+export function apply(ctx: Context, config: Config): void {
   const refreshIntervalMs = config.refreshIntervalMs
   validateRefreshInterval(refreshIntervalMs)
-
-  const projectionReady = ctx.sessionProjections.register({
-    key: 'tmuxContext',
-    stateVersion: 1,
-    stateSchema: tmuxContextStateSchema,
-    init: () => null,
-    apply: (state, event) => {
-      if (event.type !== 'user/message'
-        || event.data.source.kind !== name) return state
-      const [block] = event.data.content
-      if (block?.type !== 'text') return state
-      const newline = block.text.indexOf('\n')
-      const stableState = newline === -1 ? '' : block.text.slice(newline + 1)
-      return { state: stableState, time: event.time }
-    },
-  })
 
   ctx.on('agent/pre-step', async (
     { agent, turn, step, signal },
     next,
   ): Promise<PreStepDecision> => {
-    const tmuxContextProjectionHandle = await projectionReady
-    ctx.fiber.assertActive()
     const decision = await next()
     if (decision.kind === 'reject' || signal.aborted || step !== 1) return decision
     const bash = ctx.get('shell')
     if (bash === undefined) return decision
-    const previous = tmuxContextProjectionHandle.stateOf(agent.session)
-    if (refreshIntervalMs !== undefined && refreshIntervalMs > 0 && previous !== null) {
+    const previous = latestInjectedState(agent)
+    if (refreshIntervalMs !== undefined && refreshIntervalMs > 0 && previous !== undefined) {
       const now = Date.now()
       if (now >= previous.time && now - previous.time < refreshIntervalMs) return decision
     }
     const location = await queryTmuxLocation(bash, ctx.logger, process.pid, signal)
     if (location === undefined) return decision
     const state = renderState(location)
-    if (previous !== null && previous.state === state) return decision
+    if (previous !== undefined && previous.state === state) return decision
     const text = renderReading(location, turn)
     return {
-      ...decision,
+      kind: 'enter',
       messages: [
         createUserMessage({
           content: [{ type: 'text', text }],
-          source: { kind: name, form: 'snapshot', sections: [{ name, text }] },
+          source: { kind: 'plugin', plugin: name, form: 'snapshot', sections: [{ name, text }] },
         }),
         ...decision.messages,
       ],
     }
   }, { prepend: true })
-  await projectionReady
 }

@@ -7,44 +7,35 @@
 
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { brandString } from '@deepseek-ai/dsh-brand'
-import type { CompactionId } from '@deepseek-ai/dsh-compaction/types'
 import {
+  CompactionId,
   ManualCompactionError,
   compactCheckpointSource,
-  isCompactCheckpointSource,
   toolPairingBalancedAfter,
   toolPairingBalancedBefore,
 } from '@deepseek-ai/dsh-compaction'
 import type { CompactionResult } from '@deepseek-ai/dsh-compaction'
-import type { CommandId } from '@deepseek-ai/dsh-commands/types'
-import { CONTEXT_WINDOW_EXCEEDED_CODE, LlmError, createUserMessage, errorChain, freezeMessage } from '@deepseek-ai/dsh-llm'
-import type { ContentBlock, Message, ToolResultMessage, UserMessage } from '@deepseek-ai/dsh-llm'
+import type { CommandId } from '@deepseek-ai/dsh-commands/brand'
+import { createUserMessage, errorChain } from '@deepseek-ai/dsh-llm'
+import type { Message, UserMessage } from '@deepseek-ai/dsh-llm'
 import type { TokenMeasurement, TokenMeter } from '@deepseek-ai/dsh-token-meter'
-import { estimateToolsTokens } from '@deepseek-ai/dsh-token-meter/estimate'
-import { SessionSeq, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
+import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { recentMessages } from './recent-messages.ts'
-import type { FileText } from './recent-messages.ts'
-import { frameSummary, OMISSION_NOTE, OMISSION_NOTE_TOKENS, SummaryTooLargeError } from './summarizer.ts'
+import { frameSummary } from './summarizer.ts'
 import type { SummarizationInput, SummaryResult } from './summarizer.ts'
-import type { ToolResultLimits } from './types.ts'
+
 interface RegionDependencies {
   readonly meter: TokenMeter
-  readonly fileText: FileText
   summarize(input: SummarizationInput, agent: Agent, signal?: AbortSignal): Promise<SummaryResult>
-  recover(error: unknown, agent: Agent, sourceEventSeqs: readonly SessionSeq[], signal?: AbortSignal): boolean
-  /** Cut the middle of one tool result's text; `null` when it is within `limits` or no pruner is installed. */
-  shorten(content: readonly ContentBlock[], limits: ToolResultLimits): ContentBlock[] | null
 }
 
 /** One validated inclusive span of current surface positions. */
 interface SurfaceSelection {
-  readonly start: SessionSeq
-  readonly end: SessionSeq
+  readonly start: number
+  readonly end: number
   readonly startIdx: number
   readonly endIdx: number
-  readonly shadowedSeqs: readonly SessionSeq[]
+  readonly shadowedSeqs: readonly number[]
 }
 
 /** A selection with its priced snapshot and the replay input built from it. */
@@ -52,20 +43,6 @@ interface PreparedCompaction extends SurfaceSelection {
   readonly measurement: TokenMeasurement
   readonly selectedNodes: TokenMeasurement['nodes']
   readonly shadowedTokenCount: number
-  /** Route-priced total of the selected span; the shrink comparison's unit. */
-  readonly shadowedRouteTokenCount: number
-  /** Selected nodes left out of the summary request; the replacement still covers them. */
-  readonly omittedSeqs: readonly SessionSeq[]
-  /** Budgets under which at least one tool result in `input` was cut. */
-  readonly toolResultLimits?: ToolResultLimits
-  /** Selected nodes the summary request carries, in surface order. */
-  readonly inputSeqs: readonly SessionSeq[]
-  /** Price of each selected node as the request carries it; a cut tool result costs less than its node. */
-  readonly nodeTokens: readonly number[]
-  /** Tool schemas and system head, which every request of this compaction carries. */
-  readonly fixedTokens: number
-  /** The meter's request total over the heuristic size of tools and surface, at least `1`; fixed by the first request. */
-  readonly inputScale: number
   readonly input: SummarizationInput
 }
 
@@ -82,24 +59,12 @@ interface CompactionTransactionOptions {
   readonly flush?: () => Promise<void>
   /** Manual command that initiated this transaction, when present. */
   readonly sourceCommandId?: CommandId
-  /** Most tokens of recent dialogue the checkpoint may quote; `0` quotes none. */
-  readonly quoteTokens: number
-  /** Whether that quote precedes the summary instead of following it. */
-  readonly quoteBeforeSummary: boolean
-  /** Whether that quote records tool calls whose result is an error. */
-  readonly includeFailedToolCalls: boolean
-  /** Checkpoint price at which the next request reaches the pressure threshold, when one applies. */
-  readonly checkpointLimitTokens?: number
-  /** Most times one summary step may drop its oldest messages after an input rejection; `0` never drops. */
-  readonly maxSummaryOmissions: number
-  /** Budgets for long tool arguments and results in the quote, and for the one resend that cuts long tool results in the request. */
-  readonly toolResultLimits: ToolResultLimits
 }
 
 interface CompactionEntryState {
   readonly openTurn: number | null
   readonly unmatchedCompactionStart: SessionEvent<'compaction/start'> | undefined
-  readonly latestEndSeedSeq: SessionSeq | undefined
+  readonly latestEndSeedSeq: number | undefined
 }
 
 /**
@@ -123,75 +88,18 @@ interface TransactionFailure {
 }
 
 /**
- * The `system/message` holding surface node 0, or `undefined` when another
- * message-producing event starts the surface.
- * @param session - session supplying the log behind the current surface.
- * @param headSeq - seq at surface node 0 of a non-empty surface.
- * @returns the system head event, or `undefined` without one.
- */
-function systemHead(session: Session, headSeq: SessionSeq): SessionEvent<'system/message'> | undefined {
-  const head = surfaceEvent(session, headSeq)
-  return head.type === 'system/message' ? head : undefined
-}
-
-/** The log event behind one current surface node. */
-function surfaceEvent(session: Session, seq: SessionSeq): SessionEvent {
-  // Surface nodes are current log seqs, so the event exists.
-  // Existing Session history read; migration deferred.
-  // oxlint-disable-next-line typescript/no-non-null-assertion, typescript/no-deprecated
-  return session.eventAt(seq)!
-}
-
-/**
- * Whether the event is an assistant message the model request carries. A step
- * that stops at its output cap before any content leaves one the request omits;
- * that message answers no input and reads no tool result.
- */
-function isAssistantReply(session: Session, event: SessionEvent): boolean {
-  return event.type === 'assistant/message' && session.deriveEventMessage(event) !== null
-}
-
-/**
- * Index of the assistant message whose tool results no later assistant message
- * has read, or `undefined` when the surface does not end in such a step. A step
- * with a tool call still lacking its result does not count.
- */
-function unreadStepIndex(session: Session, surfaceNodes: readonly SessionSeq[]): number | undefined {
-  const assistantIdx = surfaceNodes.findLastIndex(seq => isAssistantReply(session, surfaceEvent(session, seq)))
-  const resultIdx = surfaceNodes.findLastIndex(seq => surfaceEvent(session, seq).type === 'tool/result')
-  if (assistantIdx < 0 || resultIdx < assistantIdx) return undefined
-  // oxlint-disable-next-line typescript/no-non-null-assertion
-  return toolPairingBalancedAfter(session, surfaceNodes[resultIdx]!) ? assistantIdx : undefined
-}
-
-/**
- * Resolve the answered history: the range from the first non-system surface
- * node through the last assistant message and its tool results, never
- * splitting an assistant tool-call/result pair. Later nodes are input no
- * response has answered yet and stay behind the checkpoint; an assistant
- * message the model request omits is no response. With `keepUnread`,
- * tool results that no assistant message has followed stay behind it too,
- * together with the assistant message that called them: the range ends at the
- * node before that message, or, when that node is a compaction checkpoint, at
- * the last assistant message or tool result before it. A positive
- * `retainTokens` keeps the newest surface nodes, whole, until their route
- * price reaches it; when those reach past the unread results, the range ends
- * at the last assistant message or tool result before them. A
- * `system/message` at surface node 0 is never inside the range; without one
- * the range starts at node 0.
+ * Resolve the next head-anchored range while retaining a priced recent tail
+ * and never splitting an assistant tool-call/result pair.
  * @param session - session supplying authoritative current surface positions.
  * @param measurement - unified pressure and surface measurement from the conversation meter.
- * @param retainTokens - route-priced tokens of the newest nodes to keep as messages; `0` keeps none.
- * @param keepUnread - whether tool results no assistant message has followed stay behind the range.
- * @returns the inclusive positional seq range to compact with its route-priced
- *   tokens, or `null` when the surface holds no answered history.
+ * @param retainTokens - minimum recent tail budget retained verbatim.
+ * @returns the inclusive positional seq range to compact, or `null`.
  */
 export function selectCompactableRange(
   session: Session,
   measurement: TokenMeasurement,
   retainTokens: number,
-  keepUnread: boolean,
-): { start: SessionSeq; end: SessionSeq; tokens: number } | null {
+): { start: number; end: number } | null {
   const pricedNodes = measurement.nodes
   if (pricedNodes.length === 0) return null
 
@@ -200,36 +108,29 @@ export function selectCompactableRange(
     || surfaceNodes.some((seq, index) => seq !== pricedNodes[index]?.seq)) {
     throw new Error('compaction: token-meter surface does not match the current session surface')
   }
-  // oxlint-disable-next-line typescript/no-non-null-assertion
-  const firstIdx = systemHead(session, surfaceNodes[0]!) === undefined ? 0 : 1
 
-  const unreadIdx = keepUnread ? unreadStepIndex(session, surfaceNodes) : undefined
-  let keepFromIdx = surfaceNodes.length
-  let retained = 0
-  while (keepFromIdx > firstIdx && (keepFromIdx > (unreadIdx ?? surfaceNodes.length) || retained < retainTokens)) {
-    keepFromIdx -= 1
+  let accumulated = 0
+  let keepFromIdx = pricedNodes.length
+  for (let index = pricedNodes.length - 1; index >= 0; index -= 1) {
     // oxlint-disable-next-line typescript/no-non-null-assertion
-    retained += pricedNodes[keepFromIdx]!.tokens
+    accumulated += pricedNodes[index]!.tokens
+    keepFromIdx = index
+    if (accumulated >= retainTokens) break
   }
-  while (keepFromIdx > firstIdx) {
+  if (keepFromIdx === 0) return null
+
+  while (keepFromIdx > 0) {
     // oxlint-disable-next-line typescript/no-non-null-assertion
-    const seq = surfaceNodes[keepFromIdx - 1]!
-    const event = surfaceEvent(session, seq)
-    // The unread step's assistant message has answered the node before it, whatever its
-    // type. A checkpoint there holds nothing a new summary could add to.
-    const answered = isAssistantReply(session, event) || event.type === 'tool/result'
-      || (keepFromIdx === unreadIdx && !(event.type === 'user/message' && isCompactCheckpointSource(event.data.source)))
-    if (answered && toolPairingBalancedAfter(session, seq)) break
+    if (toolPairingBalancedBefore(session, surfaceNodes[keepFromIdx]!)) break
     keepFromIdx -= 1
   }
-  if (keepFromIdx <= firstIdx) return null
+  if (keepFromIdx === 0) return null
 
   // oxlint-disable-next-line typescript/no-non-null-assertion
-  const first = surfaceNodes[firstIdx]!
+  const first = surfaceNodes[0]!
   // oxlint-disable-next-line typescript/no-non-null-assertion
   const cutoff = surfaceNodes[keepFromIdx - 1]!
-  const tokens = pricedNodes.slice(firstIdx, keepFromIdx).reduce((total, node) => total + node.tokens, 0)
-  return { start: first, end: cutoff, tokens }
+  return { start: first, end: cutoff }
 }
 
 /**
@@ -251,15 +152,15 @@ export function selectCompactableRange(
 export async function compactSurfaceRegion(
   dependencies: RegionDependencies,
   session: Session,
-  start: SessionSeq,
-  end: SessionSeq,
+  start: number,
+  end: number,
   agent: Agent,
   options: CompactionTransactionOptions,
   signal?: AbortSignal,
 ): Promise<CompactionResult> {
   if (options.owner === null) signal?.throwIfAborted()
   const selection = validateSurfaceRegion(session, start, end)
-  const entryState = inspectCompactionEntryState(session)
+  const entryState = inspectCompactionEntryState(session.events)
   assertCompactionInactive(
     entryState.unmatchedCompactionStart,
     entryState.latestEndSeedSeq,
@@ -279,7 +180,7 @@ export async function compactSurfaceRegion(
     owner = entryState.openTurn
   }
 
-  const compactionId = brandString<CompactionId>(randomUUID())
+  const compactionId = CompactionId(randomUUID())
   const lifecycle = {
     compactionId,
     ...options.sourceCommandId === undefined ? {} : { sourceCommandId: options.sourceCommandId },
@@ -303,8 +204,7 @@ export async function compactSurfaceRegion(
       prepared,
       agent,
       compactionId,
-      options,
-      assertStable,
+      options.sourceCommandId,
       signal,
     )
     if (options.owner === null) signal?.throwIfAborted()
@@ -385,7 +285,7 @@ function throwManualFailure(failure: TransactionFailure): never {
  */
 function assertCompactionInactive(
   unmatchedCompactionStart: SessionEvent<'compaction/start'> | undefined,
-  latestEndSeedSeq: SessionSeq | undefined,
+  latestEndSeedSeq: number | undefined,
   stage: string,
 ): void {
   if (unmatchedCompactionStart === undefined
@@ -403,7 +303,7 @@ function assertCompactionInactive(
  * @param stage - operation label included in the busy diagnostic.
  */
 export function assertNoActiveCompaction(session: Session, stage: string): void {
-  const entryState = inspectCompactionEntryState(session)
+  const entryState = inspectCompactionEntryState(session.events)
   assertCompactionInactive(
     entryState.unmatchedCompactionStart,
     entryState.latestEndSeedSeq,
@@ -412,7 +312,7 @@ export function assertNoActiveCompaction(session: Session, stage: string): void 
 }
 
 /** Validate one requested surface-position span before asynchronous work begins. */
-function validateSurfaceRegion(session: Session, start: SessionSeq, end: SessionSeq): SurfaceSelection {
+function validateSurfaceRegion(session: Session, start: number, end: number): SurfaceSelection {
   const nodes = session.surface.nodes
   const startIdx = nodes.indexOf(start)
   const endIdx = nodes.indexOf(end)
@@ -422,11 +322,6 @@ function validateSurfaceRegion(session: Session, start: SessionSeq, end: Session
     throw new Error(
       `compactRegion: start seq ${start} (position ${startIdx}) is after end seq ${end} (position ${endIdx}) on the surface`,
     )
-  }
-  // The validated start and end guarantee a nonempty surface.
-  // oxlint-disable-next-line typescript/no-non-null-assertion
-  if (startIdx === 0 && systemHead(session, nodes[0]!) !== undefined) {
-    throw new Error('compactRegion: the selected range includes the protected initial system message')
   }
   // oxlint-disable-next-line typescript/no-non-null-assertion
   if (!toolPairingBalancedBefore(session, nodes[startIdx]!)) {
@@ -445,7 +340,6 @@ function prepareCompaction(
   dependencies: RegionDependencies,
   session: Session,
   selection: SurfaceSelection,
-  previous: Partial<Pick<PreparedCompaction, 'omittedSeqs' | 'toolResultLimits' | 'inputScale'>> = {},
 ): PreparedCompaction {
   const measurement = dependencies.meter.measure(session)
   const selectedNodes = measurement.nodes.slice(selection.startIdx, selection.endIdx + 1)
@@ -453,227 +347,33 @@ function prepareCompaction(
     || selectedNodes.some((node, index) => node.seq !== selection.shadowedSeqs[index])) {
     throw new SurfaceChangedError('compaction: selected surface changed before summarization began')
   }
-  const omittedSeqs = previous.omittedSeqs ?? []
-  const omitted = new Set(omittedSeqs)
-  const inputSeqs = selection.shadowedSeqs.filter(seq => !omitted.has(seq))
-  const shortened = new Map<SessionSeq, ToolResultMessage>()
-  const nodeTokens = selectedNodes.map((node) => {
-    const cut = previous.toolResultLimits === undefined || omitted.has(node.seq)
-      ? undefined
-      : shortenedResult(dependencies, session, node.seq, previous.toolResultLimits)
-    if (cut === undefined) return node.tokens
-    shortened.set(node.seq, cut)
-    return node.tokens - node.heuristicTokens + dependencies.meter.estimateMessage(cut)
-  })
-  const toolsTokens = estimateToolsTokens(session.requestHeader())
-  // oxlint-disable-next-line typescript/no-non-null-assertion
-  const head = measurement.nodes[0]!
-  const fixedTokens = toolsTokens + (systemHead(session, head.seq) === undefined ? 0 : head.tokens)
-  const inputScale = previous.inputScale
-    ?? Math.max(1, measurement.totalTokens / (toolsTokens + measurement.surfaceTokens))
-  const replay = buildSummarizationInput(session, inputSeqs, shortened)
-  const regionAt = replay.messages[0]?.role === 'system' ? 1 : 0
-  const noted = omittedSeqs.length > 0 && replay.messages[regionAt]?.role !== 'user'
   return {
     ...selection,
     measurement,
     selectedNodes,
-    // The shadow-price protocol prices replacements with the fixed heuristic
-    // so the O(1) projection fold stays in agreement with its own appends;
-    // retention, range selection, and the shrink comparison read the
-    // route-priced `tokens` instead.
-    shadowedTokenCount: selectedNodes.reduce((total, node) => total + node.heuristicTokens, 0),
-    shadowedRouteTokenCount: selectedNodes.reduce((total, node) => total + node.tokens, 0),
-    omittedSeqs,
-    ...shortened.size === 0 ? {} : { toolResultLimits: previous.toolResultLimits },
-    inputSeqs,
-    nodeTokens,
-    fixedTokens,
-    inputScale,
-    input: {
-      ...replay,
-      ...noted
-        ? { messages: [...replay.messages.slice(0, regionAt), OMISSION_NOTE, ...replay.messages.slice(regionAt)] }
-        : {},
-      inputTokens: inputTokens({ fixedTokens, inputScale }, selectedNodes.reduce(
-        (total, node, index) => total + (omitted.has(node.seq) ? 0 : nodeTokens[index] as number),
-        noted ? OMISSION_NOTE_TOKENS : 0,
-      )),
-    },
+    shadowedTokenCount: selectedNodes.reduce((total, node) => total + node.tokens, 0),
+    input: buildSummarizationInput(session, selection.shadowedSeqs),
   }
 }
 
-/** The tool result at `seq` with its text cut to `limits`, or undefined when the node is no tool result or is within them. */
-function shortenedResult(
-  dependencies: RegionDependencies,
-  session: Session,
-  seq: SessionSeq,
-  limits: ToolResultLimits,
-): ToolResultMessage | undefined {
-  const event = surfaceEvent(session, seq)
-  const message = event.type === 'tool/result' ? session.deriveEventMessage(event) : null
-  if (message?.role !== 'tool') return undefined
-  const content = dependencies.shorten(message.content, limits)
-  return content === null ? undefined : freezeMessage<ToolResultMessage>({ ...message, content })
-}
-
-/** Estimated input of a summary request carrying nodes priced `nodeTokens` in total. */
-function inputTokens(prepared: Pick<PreparedCompaction, 'fixedTokens' | 'inputScale'>, nodeTokens: number): number {
-  return Math.ceil(prepared.inputScale * (prepared.fixedTokens + nodeTokens))
-}
-
-/**
- * Input budget for the next request after a failure for lack of space: the
- * budget the summarizer reported, or half of the estimate a provider rejected,
- * which reports none. Undefined for any other failure.
- */
-function inputLimit(error: unknown, prepared: PreparedCompaction): number | undefined {
-  if (error instanceof SummaryTooLargeError) return error.inputBudgetTokens
-  if (error instanceof LlmError && error.code === CONTEXT_WINDOW_EXCEEDED_CODE) {
-    return Math.floor(prepared.input.inputTokens / 2)
-  }
-  return undefined
-}
-
-/**
- * The oldest selected nodes to leave out so that the newest ones fit
- * `limitTokens`. The kept part starts anywhere that keeps each tool call with
- * its result. A leading checkpoint always stays, since it stands for
- * everything before it; without one, the fit reserves the price of
- * `OMISSION_NOTE`. Undefined when nothing needs to go or no allowed start
- * fits.
- */
-function oldestToOmit(
-  session: Session,
-  prepared: PreparedCompaction,
-  limitTokens: number,
-): SessionSeq[] | undefined {
-  const nodes = prepared.selectedNodes
-  // oxlint-disable-next-line typescript/no-non-null-assertion
-  const first = nodes[0]!
-  const lead = isCheckpoint(session, first.seq) ? 1 : 0
-  let keptTokens = lead === 0 ? OMISSION_NOTE_TOKENS : prepared.nodeTokens[0] as number
-  let keepFrom: number | undefined
-  for (let index = nodes.length - 1; index >= lead; index -= 1) {
-    keptTokens += prepared.nodeTokens[index] as number
-    if (inputTokens(prepared, keptTokens) > limitTokens) break
-    // oxlint-disable-next-line typescript/no-non-null-assertion
-    if (index === lead || toolPairingBalancedAfter(session, nodes[index - 1]!.seq)) keepFrom = index
-  }
-  if (keepFrom === undefined || keepFrom === lead) return undefined
-  return nodes.slice(lead, keepFrom).map(node => node.seq)
-}
-
-function isCheckpoint(session: Session, seq: SessionSeq): boolean {
-  const event = surfaceEvent(session, seq)
-  return event.type === 'user/message' && isCompactCheckpointSource(event.data.source)
-}
-
-/**
- * Prepare the request again without its oldest nodes. Undefined when that
- * drops no more than before.
- */
-function withOldestOmitted(
-  dependencies: RegionDependencies,
-  session: Session,
-  prepared: PreparedCompaction,
-  limitTokens: number,
-): PreparedCompaction | undefined {
-  const omittedSeqs = oldestToOmit(session, prepared, limitTokens)
-  if (omittedSeqs === undefined || omittedSeqs.length <= prepared.omittedSeqs.length) return undefined
-  return prepareCompaction(
-    dependencies, session, validateSurfaceRegion(session, prepared.start, prepared.end), { ...prepared, omittedSeqs },
-  )
-}
-
-/**
- * Run the summarizer and frame its replacement checkpoint. The checkpoint
- * quotes recent dialogue of the span only while that keeps it below both the
- * span it replaces and the pressure limit.
- */
+/** Run the summarizer and frame its replacement checkpoint. */
 async function summarizeCompaction(
   dependencies: RegionDependencies,
   prepared: PreparedCompaction,
   agent: Agent,
   compactionId: CompactionResult['compactionId'],
-  options: CompactionTransactionOptions,
-  assertStable: StabilityCheck,
+  sourceCommandId: CommandId | undefined,
   signal?: AbortSignal,
 ): Promise<SummarizedCompaction> {
-  let toolResultLimits: ToolResultLimits | undefined = options.toolResultLimits
-  let omissionsLeft = options.maxSummaryOmissions
-  let summaryResult: SummaryResult
-  for (;;) {
-    signal?.throwIfAborted()
-    try {
-      summaryResult = await dependencies.summarize(prepared.input, agent, signal)
-      break
-    } catch (error: unknown) {
-      if (signal?.aborted === true) throw error
-      assertStable(dependencies, agent.session, prepared)
-      if (dependencies.recover(error, agent, prepared.inputSeqs, signal)) {
-        prepared = prepareCompaction(dependencies, agent.session,
-          validateSurfaceRegion(agent.session, prepared.start, prepared.end), prepared)
-        continue
-      }
-      const limitTokens = inputLimit(error, prepared)
-      if (limitTokens === undefined) throw error
-      let smaller: PreparedCompaction | undefined
-      if (toolResultLimits !== undefined) {
-        const shortened = prepareCompaction(dependencies, agent.session,
-          validateSurfaceRegion(agent.session, prepared.start, prepared.end), { ...prepared, toolResultLimits })
-        toolResultLimits = undefined
-        if (shortened.input.inputTokens < prepared.input.inputTokens) smaller = shortened
-      }
-      if (smaller === undefined && omissionsLeft > 0) {
-        omissionsLeft -= 1
-        smaller = withOldestOmitted(dependencies, agent.session, prepared, limitTokens)
-      }
-      if (smaller === undefined) throw error
-      prepared = smaller
-    }
-  }
-  const source = compactCheckpointSource(compactionId, options.sourceCommandId)
-  const frame = (recent?: string): UserMessage => createUserMessage({
-    content: frameSummary(summaryResult.summary, recent, options),
-    source,
+  const summaryResult = await dependencies.summarize(prepared.input, agent, signal)
+  const checkpointMessage = createUserMessage({
+    content: frameSummary(summaryResult.summary),
+    source: compactCheckpointSource(compactionId, sourceCommandId),
   })
-  const replaced = buildSummarizationInput(agent.session, prepared.shadowedSeqs).messages
-  const quote = (budgetTokens: number): string | undefined => recentMessages(
-    replaced,
-    budgetTokens,
-    message => dependencies.meter.estimateMessage(message),
-    dependencies.fileText,
-    options.toolResultLimits,
-    options.includeFailedToolCalls,
-  )
-  const recent = quote(options.quoteTokens)
-  let checkpointMessage = frame(recent)
-  // The checkpoint is text-only, so its fixed-heuristic price IS its route
-  // price; comparing it against the span's route price asks the real
-  // question — does the replacement lower the next request's pressure.
-  let framedSummaryTokenCount = dependencies.meter.estimateMessage(checkpointMessage)
-  const limitTokens = Math.min(
-    prepared.shadowedRouteTokenCount,
-    options.checkpointLimitTokens ?? Number.POSITIVE_INFINITY,
-  )
-  if (recent !== undefined && framedSummaryTokenCount >= limitTokens) {
-    checkpointMessage = frame()
-    framedSummaryTokenCount = dependencies.meter.estimateMessage(checkpointMessage)
-    // A shorter quote may cost half of the room the summary alone leaves below the limit.
-    const shorter = quote(Math.floor((limitTokens - framedSummaryTokenCount) / 2))
-    if (shorter !== undefined) {
-      const shortened = frame(shorter)
-      const shortenedTokenCount = dependencies.meter.estimateMessage(shortened)
-      if (shortenedTokenCount < limitTokens) {
-        checkpointMessage = shortened
-        framedSummaryTokenCount = shortenedTokenCount
-      }
-    }
-  }
-  if (framedSummaryTokenCount >= prepared.shadowedRouteTokenCount) {
+  const framedSummaryTokenCount = dependencies.meter.estimateMessage(checkpointMessage)
+  if (framedSummaryTokenCount >= prepared.shadowedTokenCount) {
     throw new Error(
-      `summary is not smaller than the shadowed content (${framedSummaryTokenCount} estimated framed tokens >= ${prepared.shadowedRouteTokenCount})`,
+      `summary is not smaller than the shadowed content (${framedSummaryTokenCount} estimated framed tokens >= ${prepared.shadowedTokenCount})`,
     )
   }
   return {
@@ -733,8 +433,6 @@ function commitCompactionBody(
     start,
     end,
     shadowedSeqs,
-    omittedSeqs,
-    toolResultLimits,
     shadowedTokenCount,
     summary,
     provider,
@@ -743,7 +441,7 @@ function commitCompactionBody(
     usage,
     checkpointMessage,
   } = summarized
-  const callRecord = summarized.llmStreamCall === true
+  const callProvenance = summarized.llmStreamCall === true
     ? { rawOutput: summarized.rawOutput, llmStreamCall: true as const }
     : summarized.rawOutput === undefined ? {} : { rawOutput: summarized.rawOutput }
   const summaryEvent = session.append('compaction/summary', {
@@ -752,11 +450,9 @@ function commitCompactionBody(
       ? {}
       : { sourceCommandId: startEvent.data.sourceCommandId },
     summary,
-    ...callRecord,
+    ...callProvenance,
     shadowedRange: { start, end },
     shadowedSeqs: [...shadowedSeqs],
-    ...omittedSeqs.length === 0 ? {} : { omittedSeqs: [...omittedSeqs] },
-    ...toolResultLimits === undefined ? {} : { toolResultLimits: { ...toolResultLimits } },
     shadowedTokenCount,
     provider,
     model,
@@ -764,7 +460,7 @@ function commitCompactionBody(
     ...usage === undefined ? {} : { usage },
   })
   session.append('user/message', checkpointMessage, {
-    surfaceOp: { op: 'replace', startSeq: start, endSeq: end },
+    surfaceOp: { op: 'replace', start, end },
     sourceEventSeqs: [startEvent.seq, summaryEvent.seq, ...shadowedSeqs],
   })
   return {
@@ -791,49 +487,42 @@ function completeCompaction(
 
 /**
  * Reconstruct the last routed request's cacheable prefix for the shadowed
- * region: the system prompt held by the `system/message` at surface node 0,
- * the header's tool schemas, then the region's own derived messages in surface
- * order. The summarizer appends only the compaction instruction after this, so
- * the call is a genuine prefix of the conversation and reuses the provider's
- * KV cache. A surface without a system head, or whose head projects to no
- * message, contributes no leading system message.
- * @param session - session supplying the surface head, request header, and per-node projection.
+ * region: its system prompt and tool schemas, then the region's own derived
+ * messages in surface order. The summarizer appends only the compaction
+ * instruction after this, so the call is a genuine prefix of the conversation
+ * and reuses the provider's KV cache.
+ * @param session - session supplying the request header and per-node projection.
  * @param shadowedSeqs - the surface-node seqs, in order, being compacted.
  * @returns the replayed conversation prefix to condense.
  */
 function buildSummarizationInput(
   session: Session,
-  shadowedSeqs: readonly SessionSeq[],
-  shortened?: ReadonlyMap<SessionSeq, ToolResultMessage>,
-): Pick<SummarizationInput, 'tools'> & { readonly messages: readonly Message[] } {
+  shadowedSeqs: readonly number[],
+): SummarizationInput {
   const header = session.requestHeader()
-  // shadowedSeqs are current surface seqs, so the surface has a node 0.
-  // oxlint-disable-next-line typescript/no-non-null-assertion
-  const head = systemHead(session, session.surface.nodes[0]!)
-  const system = head === undefined ? null : session.deriveEventMessage(head)
+  const events = session.events
   const regionMessages = shadowedSeqs
     // shadowedSeqs are current surface seqs, so each is a valid log index.
-    // Existing Session history read; migration deferred.
-    // oxlint-disable-next-line typescript/no-non-null-assertion, typescript/no-deprecated
-    .map(seq => shortened?.get(seq) ?? session.deriveEventMessage(session.eventAt(seq)!))
+    // oxlint-disable-next-line typescript/no-non-null-assertion
+    .map(seq => session.deriveEventMessage(events[seq]!))
     .filter((message): message is Message => message !== null)
   return {
+    ...header?.system === undefined ? {} : { system: header.system },
     ...header?.tools === undefined ? {} : { tools: header.tools },
-    messages: system === null ? regionMessages : [system, ...regionMessages],
+    messages: regionMessages,
   }
 }
 
 /** Inspect open-turn, unmatched-compaction, and latest seed-boundary state independently. */
-function inspectCompactionEntryState(session: Session): CompactionEntryState {
+function inspectCompactionEntryState(events: readonly SessionEvent[]): CompactionEntryState {
   let openTurn: number | null = null
   let openTurnStateKnown = false
   let unmatchedCompactionStart: SessionEvent<'compaction/start'> | undefined
   let compactionEntryStateKnown = false
-  let latestEndSeedSeq: SessionSeq | undefined
-  for (let seq = session.seq - 1; seq >= 0; seq -= 1) {
-    // Existing Session history read; migration deferred.
-    // oxlint-disable-next-line typescript/no-non-null-assertion, typescript/no-deprecated
-    const event = session.eventAt(SessionSeq(seq))!
+  let latestEndSeedSeq: number | undefined
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    // oxlint-disable-next-line typescript/no-non-null-assertion
+    const event = events[index]!
     if (latestEndSeedSeq === undefined && event.type === 'session/end-seed') {
       latestEndSeedSeq = event.seq
     }

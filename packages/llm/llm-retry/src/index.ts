@@ -6,21 +6,19 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import type { Context } from '@deepseek-ai/cordis'
+import type { Context, Events } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { z as zod } from 'zod'
-import type { Agent, RequestFinishAction, RequestFinishPayload } from '@deepseek-ai/dsh-agent'
+import type { Agent, RequestErrorAction } from '@deepseek-ai/dsh-agent'
 import type { LlmFailure, ResolvedRetryPolicy } from '@deepseek-ai/dsh-llm'
-import type {} from '@deepseek-ai/dsh-session-projection'
-import { brandString } from '@deepseek-ai/dsh-brand'
-import type { RetryId } from './brand.ts'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import { RetryId } from './brand.ts'
 import type { LlmRetryEventData } from './types.ts'
 
 export type { LlmRetryEventData, LlmRetryStartedEventData } from './types.ts'
 export { RetryId } from './brand.ts'
 
 export const name = 'llm-retry'
-export const inject = ['agents', 'sessionProjections']
+export const inject = ['agents']
 
 /** This policy executor has no config; providers own `retryPolicy`. */
 export type Config = Readonly<Record<string, never>>
@@ -44,11 +42,11 @@ export interface RetryInternals {
 }
 
 type DownstreamOutcome =
-  | { readonly type: 'decision'; readonly decision: RequestFinishAction }
+  | { readonly type: 'decision'; readonly decision: RequestErrorAction }
   | { readonly type: 'error'; readonly error: unknown }
 
 async function settleDownstream(
-  next: () => Promise<RequestFinishAction>,
+  next: () => Promise<RequestErrorAction>,
 ): Promise<DownstreamOutcome> {
   try {
     return { type: 'decision', decision: await next() }
@@ -77,10 +75,6 @@ function retryPolicyKey(policy: ResolvedRetryPolicy): string {
     ])
 }
 
-function retryStateKey(provider: string, policyKey: string): string {
-  return JSON.stringify([provider, policyKey])
-}
-
 function cancellableDelay(delayMs: number, signal: AbortSignal): Promise<boolean> {
   if (signal.aborted) return Promise.resolve(false)
   return new Promise((resolve) => {
@@ -96,49 +90,19 @@ function cancellableDelay(delayMs: number, signal: AbortSignal): Promise<boolean
   })
 }
 
-interface RetryStateEntry {
-  retry: number
-  retryId: RetryId
-}
-
-type LlmRetryState = Record<string, RetryStateEntry>
-
-// The cast bridges the branded retry id, which Zod cannot express directly.
-const llmRetryStateSchema: zod.ZodType<LlmRetryState> = zod.record(zod.string(), zod.object({
-  retry: zod.number().int().nonnegative(),
-  retryId: zod.string(),
-})) as unknown as zod.ZodType<LlmRetryState>
-
 /**
  * Install provider-routed normal or unbounded request recovery.
- * Recovery admitted during activation awaits projection registration. A
- * registration failure propagates; cancellation or disposal suppresses retries.
  * @param ctx - plugin context that owns the listener and active waits.
  * @param config - empty executor config; provider registrations own policy.
  * @param internals - non-serializable deterministic hooks for tests.
- * @returns when recovery listeners and their projection are ready.
  */
-export async function apply(ctx: Context, config: Config = {}, internals: RetryInternals = {}): Promise<void> {
+export function apply(ctx: Context, config: Config = {}, internals: RetryInternals = {}): void {
   validateConfig(config)
-  const projectionReady = ctx.sessionProjections.register({
-    key: 'llmRetry',
-    stateVersion: 1,
-    stateSchema: llmRetryStateSchema,
-    init: () => ({}),
-    apply: (state, event) => {
-      if (event.type === 'step/start' || event.type === 'turn/end') return {}
-      if (event.type !== 'llm/retry') return state
-      const key = retryStateKey(event.data.provider, event.data.policyKey)
-      const entry = state[key]
-      if (entry?.retry === event.data.retry && entry.retryId === event.data.retryId) return state
-      return { ...state, [key]: { retry: event.data.retry, retryId: event.data.retryId } }
-    },
-  })
   const random = internals.random ?? Math.random
   const lifetime = new AbortController()
-  const active = new Set<Promise<RequestFinishAction>>()
+  const active = new Set<Promise<RequestErrorAction>>()
 
-  function track(operation: Promise<RequestFinishAction>): Promise<RequestFinishAction> {
+  function track(operation: Promise<RequestErrorAction>): Promise<RequestErrorAction> {
     const tracked = operation.finally(() => active.delete(tracked))
     active.add(tracked)
     return tracked
@@ -156,8 +120,9 @@ export async function apply(ctx: Context, config: Config = {}, internals: RetryI
     retryId: RetryId,
     delayMs: number,
     signal: AbortSignal,
-  ): Promise<RequestFinishAction> {
+  ): Promise<RequestErrorAction> {
     const fusedSignal = AbortSignal.any([signal, lifetime.signal])
+    if (fusedSignal.aborted) return
     const eventData: LlmRetryEventData = policy.mode === 'normal'
       ? {
         retryId,
@@ -189,15 +154,12 @@ export async function apply(ctx: Context, config: Config = {}, internals: RetryI
   }
 
   async function recover(
-    { agent, turn, step, config: { provider }, reason, retryPolicy: policy, signal }: RequestFinishPayload,
-    next: () => Promise<RequestFinishAction>,
-  ): Promise<RequestFinishAction> {
-    if (reason.kind !== 'error' && reason.kind !== 'aborted') return next()
-    const { failure } = reason
+    { agent, turn, step, provider, failure, retryPolicy: policy, signal }: Parameters<Events['agent/request-error']>[0],
+    next: () => Promise<RequestErrorAction>,
+  ): Promise<RequestErrorAction> {
     if (policy === undefined) return next()
-    const llmRetryProjectionHandle = await projectionReady
-    if (signal.aborted || ctx.fiber.uid === null || lifetime.signal.aborted) return
     if (policy.mode === 'always') {
+      if (signal.aborted || lifetime.signal.aborted) return
       const fusedSignal = AbortSignal.any([signal, lifetime.signal])
       // The loop and plugin lifetime stay open until delegated recovery settles.
       // An abort then wins before the decision or fallback can mutate later state.
@@ -217,12 +179,17 @@ export async function apply(ctx: Context, config: Config = {}, internals: RetryI
     }
 
     const policyKey = retryPolicyKey(policy)
-    const retryState = llmRetryProjectionHandle.stateOf(agent.session)
-    const previous = retryState[retryStateKey(provider, policyKey)]
-    const previousRetry = previous?.retry ?? 0
+    const priorPolicyRetry = agent.session.events.findLast((event): event is SessionEvent<'llm/retry'> =>
+      event.type === 'llm/retry'
+      && event.data.turn === turn
+      && event.data.step === step
+      && event.data.provider === provider
+      && event.data.policyKey === policyKey,
+    )
+    const previousRetry = priorPolicyRetry?.data.retry ?? 0
     if (policy.mode === 'normal' && previousRetry >= policy.maxRetries) return next()
     const retry = previousRetry + 1
-    const retryId = previous?.retryId ?? brandString<RetryId>(randomUUID())
+    const retryId = priorPolicyRetry?.data.retryId ?? RetryId(randomUUID())
     let delayMs: number
     if (failure.providerRetryAfterMs !== undefined
       && Number.isFinite(failure.providerRetryAfterMs)
@@ -240,10 +207,14 @@ export async function apply(ctx: Context, config: Config = {}, internals: RetryI
     return backoff(agent, turn, step, failure, provider, policy, policyKey, retry, retryId, delayMs, signal)
   }
 
-  const disposeListener = ctx.on('agent/request-finish', (
+  const disposeListener = ctx.on('agent/request-error', (
     payload,
-    next: () => Promise<RequestFinishAction>,
+    next: () => Promise<RequestErrorAction>,
   ) => {
+    // A waterfall may have captured this callback before its registration was
+    // removed. Lifetime cancellation must prevent that stale callback from
+    // entering a downstream policy after disposal.
+    if (lifetime.signal.aborted) return Promise.resolve<RequestErrorAction>(undefined)
     return track(recover(payload, next))
   })
 
@@ -252,5 +223,4 @@ export async function apply(ctx: Context, config: Config = {}, internals: RetryI
     lifetime.abort(new Error('llm-retry plugin disposed'))
     await Promise.allSettled([...active])
   }, 'llm-retry: abort and drain active recovery')
-  await projectionReady
 }

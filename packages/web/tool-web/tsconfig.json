@@ -28,16 +28,10 @@
       "path": "../../guard/timeout-policy"
     },
     {
-      "path": "../../util/output-retention"
-    },
-    {
       "path": "../web"
     },
     {
-      "path": "../../preset/agent-preset-registry"
-    },
-    {
-      "path": "../../credentials/credentials"
+      "path": "../../runtime-diagnostics/invariants"
     }
   ]
 }

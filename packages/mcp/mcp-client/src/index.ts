@@ -1,37 +1,29 @@
 /**
- * Connects one MCP server per plugin instance. Disposal disconnects it and releases both its tools and
- * server name so a replacement can reuse the same public names.
- * @see [Tool naming and coexistence](../README.md#tool-naming-and-coexistence)
+ * MCP client bridge plugin: connects to an external MCP server and registers
+ * its tools on `ctx.tools` under server-qualified public names
+ * (`mcp__<serverName>__<rawName>`). Each plugin instance connects to one MCP
+ * server; load multiple instances in `cordis.yml` for multiple servers.
+ *
+ * Namespace plugin (named exports, no default export). Lifecycle is
+ * effect-scoped: disposal disconnects from the server, unregisters all tools,
+ * and releases the `serverName` namespace reservation. HMR hot-swaps by
+ * disposing the old instance and creating a new one; identical `serverName`
+ * reproduces identical public tool names.
+ *
  * @module @deepseek-ai/dsh-mcp-client
  */
 
-import { Context } from '@deepseek-ai/cordis'
+import type { Context } from '@deepseek-ai/cordis'
+import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import z from '@deepseek-ai/schemastery'
-import { scopeOf } from '@deepseek-ai/dsh-scope'
-import { resolveReconnectPolicy, startConnection } from './connection.ts'
+import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
+import { RECONNECT_DEFAULTS, resolveReconnectPolicy, startConnection } from './connection.ts'
 import type { ReconnectConfig } from './connection.ts'
-import { hasOAuthWithAuthorizationHeader, StdioSchema, StreamableHttpSchema } from './config.ts'
-import type { ConfigInput } from './config.ts'
-import { registerServerContext } from './server-context.ts'
-import { registerStatusCell } from './status.ts'
-import { McpOAuthCredentials } from './oauth-credentials.ts'
-import type { McpOAuthConfig } from './oauth-options.ts'
 // Side-effect type import: declaration-merges `ctx.tools` onto Context.
 import type {} from '@deepseek-ai/dsh-tools'
 
-export { createMcpToolDefinition } from './tools.ts'
-export { McpLocalError, McpToolError } from './diagnostic.ts'
-export type { McpLocalErrorCode, McpToolErrorCode } from './diagnostic.ts'
-export type { McpResult, McpToolDefinitionOptions } from './tools.ts'
+export type { McpResult } from './tools.ts'
 export type { ReconnectConfig, ResolvedReconnectPolicy } from './connection.ts'
-export type { ConfigInput } from './config.ts'
-export { McpClientHost } from './host.ts'
-export type { McpServerInstance } from './host.ts'
-export type { McpConnectionStatusHandle } from './status.ts'
-export type * from './types.ts'
-export type { McpOAuthAuthorization } from './oauth.ts'
-export type { McpOAuthConfig, McpOAuthConfigInput } from './oauth-options.ts'
-export type { McpProbeOptions } from './probe.ts'
 
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'mcp-client'
@@ -39,12 +31,19 @@ export const name = 'mcp-client'
 /** Services required by this plugin. */
 export const inject = ['tools']
 
+/** Default timeout for individual MCP tool calls (ms). */
+const DEFAULT_TOOL_CALL_TIMEOUT_MS = 60_000
+
+/** Valid `serverName`, kept below the public tool-name budget. */
+const SERVER_NAME_PATTERN = /^[A-Za-z0-9_-]{1,32}$/
+
 /**
- * Live `serverName` reservations per registration scope. Agent-scoped MCP
- * servers may reuse a namespace in another Agent, while global instances and
- * duplicates inside one Agent remain mutually exclusive.
+ * Live `serverName` reservations per app, keyed off `ctx.root` (multiple apps
+ * in one process — tests — must not see each other's names). A duplicate
+ * namespace is a configuration error surfaced at plugin load, never silent
+ * shadowing.
  */
-const activeServerNames = new WeakMap<object, Set<string>>()
+const activeServerNames = new WeakMap<Context, Set<string>>()
 
 // ---- Config ----
 
@@ -55,7 +54,7 @@ export interface StdioConfig {
   /**
    * Stable local namespace for this server's model-facing tool names
    * (`mcp__<serverName>__<rawName>`). Must match `[A-Za-z0-9_-]{1,32}` and be
-   * unique among live mcp-client instances in the same registration scope.
+   * unique across live mcp-client instances.
    */
   serverName: string
   /** Executable used to start the server. */
@@ -64,69 +63,96 @@ export interface StdioConfig {
   args: string[]
   /** Extra env vars merged on top of scrubbed ambient env. */
   env: Record<string, string>
+  /**
+   * Child env name -> managed credential reference. Values are resolved only
+   * while starting this MCP connection and never enter the authored config.
+   */
+  credentialEnv?: Record<string, string>
   /** Working directory for the child process. */
   cwd: string
-  /** Timeout per tool call or resource request in milliseconds. */
+  /** Per-tool-call timeout in milliseconds. */
   toolCallTimeoutMs: number
-  /** Optional budget for one connection attempt plus its initial tool sync, in milliseconds. */
-  startupTimeoutMs?: number
-  /** Budget for transport closure and local cleanup, in milliseconds (default 5000). */
-  closeTimeoutMs: number
-  /** Resolve `${credential:…}` in transport strings at runtime and redact resolved values from diagnostics (default false). */
-  expandTemplates: boolean
   /** Fail plugin activation when the initial connection or tool synchronization fails. */
   failOnStartupError: boolean
-  /** Maximum UTF-8 bytes of attributed server instructions (default 32768). */
-  maxInstructionBytes?: number
   /** Automatic reconnect policy after a lost connection; omission uses the defaults. */
   reconnect?: ReconnectConfig
-  /** `on-demand` lists the server's tools for agents to load instead of registering them (default `eager`). */
-  toolLoading: 'eager' | 'on-demand'
-  /** Maximum characters of each tool's summary in an on-demand server's prompt catalog (default 160). */
-  catalogDescriptionMaxLength: number
 }
 
 /** Config for connecting to an MCP server over Streamable HTTP (SSE). */
 export interface StreamableHttpConfig {
-  /** Optional per-entry OAuth identity; passive connections never start browser authorization. */
-  oauth?: McpOAuthConfig
   /** Selects Streamable HTTP transport. */
   transport: 'streamable-http'
   /**
    * Stable local namespace for this server's model-facing tool names
    * (`mcp__<serverName>__<rawName>`). Must match `[A-Za-z0-9_-]{1,32}` and be
-   * unique among live mcp-client instances in the same registration scope.
+   * unique across live mcp-client instances.
    */
   serverName: string
   /** MCP endpoint URL. */
   url: string
   /** Additional headers attached to MCP requests. */
   headers: Record<string, string>
-  /** Timeout per tool call or resource request in milliseconds. */
+  /** Per-tool-call timeout in milliseconds. */
   toolCallTimeoutMs: number
-  /** Optional budget for one connection attempt plus its initial tool sync, in milliseconds. */
-  startupTimeoutMs?: number
-  /** Budget for transport closure and local cleanup, in milliseconds (default 5000). */
-  closeTimeoutMs: number
-  /** Resolve `${credential:…}` in transport strings at runtime and redact resolved values from diagnostics (default false). */
-  expandTemplates: boolean
   /** Fail plugin activation when the initial connection or tool synchronization fails. */
   failOnStartupError: boolean
-  /** Maximum UTF-8 bytes of attributed server instructions (default 32768). */
-  maxInstructionBytes?: number
   /** Automatic reconnect policy after a lost connection; omission uses the defaults. */
   reconnect?: ReconnectConfig
-  /** `on-demand` lists the server's tools for agents to load instead of registering them (default `eager`). */
-  toolLoading: 'eager' | 'on-demand'
-  /** Maximum characters of each tool's summary in an on-demand server's prompt catalog (default 160). */
-  catalogDescriptionMaxLength: number
 }
 
 /** Configuration for one stdio or Streamable HTTP MCP server. */
 export type Config = StdioConfig | StreamableHttpConfig
 
-/** Validate one server's configuration and resolve its defaults. */
-export const Config = z.union([StdioSchema, StreamableHttpSchema]) as z<ConfigInput, Config>
+const Reconnect: z<ReconnectConfig> = z.object({
+  enabled: z.boolean().default(RECONNECT_DEFAULTS.enabled),
+  initialDelayMs: z.number().min(1).max(MAX_TIMER_DELAY_MS).default(RECONNECT_DEFAULTS.initialDelayMs),
+  maxDelayMs: z.number().min(1).max(MAX_TIMER_DELAY_MS).default(RECONNECT_DEFAULTS.maxDelayMs),
+  maxAttempts: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(RECONNECT_DEFAULTS.maxAttempts),
+})
+
+export const Config = z.union([
+  z.object({
+    transport: z.const('stdio'),
+    serverName: z.string().required().pattern(SERVER_NAME_PATTERN),
+    command: z.string().required(),
+    args: z.array(String).default([]),
+    env: z.dict(String).default({}),
+    credentialEnv: z.dict(String).default({}),
+    cwd: z.string().default(''),
+    toolCallTimeoutMs: z.number().default(DEFAULT_TOOL_CALL_TIMEOUT_MS),
+    failOnStartupError: z.boolean().default(false),
+    reconnect: Reconnect,
+  }),
+  z.object({
+    transport: z.const('streamable-http'),
+    serverName: z.string().required().pattern(SERVER_NAME_PATTERN),
+    url: z.string().required(),
+    headers: z.dict(String).default({}),
+    toolCallTimeoutMs: z.number().default(DEFAULT_TOOL_CALL_TIMEOUT_MS),
+    failOnStartupError: z.boolean().default(false),
+    reconnect: Reconnect,
+  }),
+]) as unknown as z<Config>
+
+/** Resolve explicitly declared credential references into one stdio child env. */
+async function resolveCredentialEnv(ctx: Context, config: Config): Promise<Config> {
+  if (config.transport !== 'stdio' || Object.keys(config.credentialEnv ?? {}).length === 0) return config
+  const credentials = ctx.get('credentials')
+  if (credentials === undefined) {
+    throw new Error(`mcp-client(${config.serverName}): managed credentials are unavailable in this deployment`)
+  }
+  const env = { ...config.env }
+  const missing: string[] = []
+  for (const [name, ref] of Object.entries(config.credentialEnv ?? {})) {
+    const resolved = await credentials.resolve(credentialRef(ref))
+    if (resolved === undefined) missing.push(ref)
+    else env[name] = resolved.value
+  }
+  if (missing.length > 0) {
+    throw new Error(`mcp-client(${config.serverName}): missing required credentials: ${missing.join(', ')}`)
+  }
+  return { ...config, env }
+}
 
 // ---- Plugin apply ----
 
@@ -139,26 +165,19 @@ export const Config = z.union([StdioSchema, StreamableHttpSchema]) as z<ConfigIn
  * @returns startup readiness after connection and initial tool discovery settle.
  */
 export async function apply(ctx: Context, config: Config): Promise<void> {
-  if (hasOAuthWithAuthorizationHeader(config)) {
-    throw new Error('MCP OAuth and an Authorization header cannot be configured together')
-  }
-  const oauth = config.transport === 'streamable-http' && config.oauth !== undefined
-    ? new McpOAuthCredentials(ctx, config.oauth)
-    : undefined
+  const runtimeConfig = await resolveCredentialEnv(ctx, config)
   // Fail loud at load: reconnect misconfiguration (including programmatic
   // construction that bypassed Schemastery) rejects THIS instance before any
   // effect registers.
   const reconnect = resolveReconnectPolicy(config.reconnect, `mcp-client(${config.serverName}): reconnect`)
 
-  // Namespace reservations are scope-local; status belongs to the actual
-  // Fiber and survives its reloads and final disposal.
-  let status!: ReturnType<typeof registerStatusCell>
+  // Reserve the namespace next: a duplicate `serverName` fails THIS instance
+  // at load with an actionable error and leaves the earlier instance intact.
   ctx.effect(() => {
-    const owner = scopeOf(ctx) ?? ctx[Context.root]
-    let names = activeServerNames.get(owner)
+    let names = activeServerNames.get(ctx.root)
     if (!names) {
       names = new Set()
-      activeServerNames.set(owner, names)
+      activeServerNames.set(ctx.root, names)
     }
     if (names.has(config.serverName)) {
       throw new Error(
@@ -166,40 +185,23 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       )
     }
     names.add(config.serverName)
-    status = registerStatusCell(ctx.fiber, (message, error) => {
-      ctx.logger.warn(`mcp-client(${config.serverName}): ${message}`)
-      if (!config.expandTemplates && !(config.transport === 'streamable-http' && config.oauth !== undefined)) ctx.logger.warn(error)
-    })
-    return () => {
-      if (ctx.fiber.uid === null) status.detach()
-      names.delete(config.serverName)
-    }
+    return () => void names.delete(config.serverName)
   }, 'mcp-client.serverName')
 
   // The supervisor owns the client/transport generations, the reconnect
   // loop, and the live tool registrations; disposal stops reconnection,
   // quiesces in-flight work, and unregisters the current generation.
-  if (!status.closure().closeConfirmed || status.closure().cleanupError !== undefined) {
-    throw new Error(`mcp-client(${config.serverName}): previous connection cleanup is incomplete; restart the Host`)
-  }
-  const connection = startConnection(ctx, config, reconnect, status, oauth)
-  let stopping: Promise<void> | undefined
-  const dispose = (): Promise<void> => stopping ??= connection.dispose()
-  // Cordis announces unload before awaiting an unfinished apply(). Closing
-  // the transport here releases startup requests that are still awaiting a reply.
-  // oxlint-disable-next-line typescript/no-misused-promises -- Cordis contains observer failures; the effect also awaits this promise.
-  ctx.on('internal/plugin', (fiber) => {
-    if (fiber !== ctx.fiber || fiber.uid !== null) return
-    return dispose()
-  }, { global: true })
-  ctx.effect(() => dispose, 'mcp-client.connection')
-  registerServerContext(ctx, config.serverName, connection)
+  const connection = startConnection(ctx, runtimeConfig, reconnect)
+
+  ctx.effect(() => {
+    return () => connection.dispose()
+  }, 'mcp-client.connection')
 
   // Block plugin activation on the initial connection + tool discovery so
   // Cordis consumers observe the tools immediately after the fiber activates.
   // When failOnStartupError is true, a failed initial attempt rejects the
   // fiber (Cordis rolls it back); otherwise the error is logged and the
-  // supervisor applies its reconnect or credential-wait policy.
+  // supervisor enters its reconnect loop.
   const outcome = await connection.ready
   if (outcome.error !== undefined && config.failOnStartupError) {
     throw new Error(`mcp-client(${config.serverName}): initial connection or tool synchronization failed`, { cause: outcome.error })

@@ -21,13 +21,10 @@
       "path": "../../core/agent"
     },
     {
-      "path": "../../util/error"
-    },
-    {
       "path": "../../core/session"
     },
     {
-      "path": "../../workspace/workspace"
+      "path": "../../runtime-diagnostics/invariants"
     }
   ]
 }

@@ -7,35 +7,25 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { Scoped } from '@deepseek-ai/dsh-scope'
-import type {
-  FinishReason, LlmAttemptId, LlmCallConfig, MessageId, ReasoningEffortId, ResolvedRetryPolicy, StreamChunk, TokenUsage,
-} from '@deepseek-ai/dsh-llm'
-import type { AgentCancelCause, Session, SessionSeq, UserMessage } from '@deepseek-ai/dsh-session'
+import type { LlmCallConfig, LlmFailure, ResolvedRetryPolicy } from '@deepseek-ai/dsh-llm'
+import type { AgentCancelCause, Session, SessionId, UserMessage } from '@deepseek-ai/dsh-session'
 export type { AgentCancelCause } from '@deepseek-ai/dsh-session'
-import type { Agent, InboxTarget, ModelSelection } from './types.ts'
-export type { Agent } from './types.ts'
+import type { Inbox } from './inbox.ts'
+import type { InboxTarget } from './types.ts'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 declare module '@deepseek-ai/dsh-system-prompt' {
   interface AssembleContext {
     /** Agent for this assembly; absent on diagnostics. When present, `scope` must identify the same agent. */
     agent?: Agent
-    /** Captured step selection, retained across retries; omitted effort uses adapter defaults. Absent outside agent steps. */
-    modelSelection?: Readonly<ModelSelection>
   }
 }
 
-/**
- * Merge-extensible agent options. Route fields may be live accessors until the
- * Session records a selection or request; step preparation captures their value.
- * Persona belongs to system-prompt sections.
- */
+/** Merge-extensible agent creation options. Persona belongs to system-prompt sections. */
 export interface AgentOptions {
   /** Provider route (must have a registered adapter at call time). */
   provider?: string
   /** Model id interpreted by the selected provider adapter. */
   model?: string
-  /** Adapter-owned reasoning effort for the selected provider/model route. */
-  reasoningEffort?: ReasoningEffortId | undefined
   /** Maximum output tokens for each conversation-model request. */
   maxTokens?: number
 }
@@ -50,82 +40,6 @@ export interface CancelOptions {
   keepInbox?: boolean | undefined
 }
 
-/** Agent-owned access to the model choice for future steps. */
-export interface Model {
-  /**
-   * Resolve the choice for the next step to begin preparation. Recorded choices
-   * take precedence over the last request and then the Agent's live options.
-   * This read neither starts a step nor changes an already-prepared step.
-   * @returns a detached choice, or undefined when no source names both provider and model.
-   */
-  current(): Readonly<ModelSelection> | undefined
-
-  /**
-   * Replace the next step's complete selection. Omitted effort follows adapter
-   * defaults without inheriting a previous effort or resolving defaults here.
-   * An equal recorded choice is a no-op; an options-only fallback is
-   * always recorded. Callers own model availability and capability validation.
-   * The append uses the Session's existing persistence and failure guarantees.
-   * @param selection - complete provider, model, and optional explicit effort.
-   */
-  select(selection: Readonly<ModelSelection>): void
-}
-
-/** Agent-owned access to pending work; concrete storage belongs to the driver. */
-export interface Inbox {
-  /** Prompts awaiting individual turns. */
-  readonly nextTurn: readonly UserMessage[]
-  /** Input awaiting the next step boundary. */
-  readonly nextStep: readonly UserMessage[]
-
-  /** Durably cancel all pending input, clearing next-step before next-turn. */
-  clear(): void
-
-  /**
-   * Append one message to a pending list.
-   * @param target - pending list to extend.
-   * @param message - message to append.
-   */
-  append(target: InboxTarget, message: UserMessage): void
-
-  /**
-   * Prepend one message to a pending list.
-   * @param target - pending list to extend.
-   * @param message - message to prepend.
-   */
-  prepend(target: InboxTarget, message: UserMessage): void
-
-  /**
-   * Replace one pending message in place.
-   * @param messageId - identity of the pending message to replace.
-   * @param newMessage - replacement message.
-   * @returns whether the message was still pending.
-   */
-  replace(messageId: MessageId, newMessage: UserMessage): boolean
-
-  /**
-   * Remove one pending message.
-   * @param messageId - identity of the pending message to remove.
-   * @returns whether the message was still pending.
-   */
-  remove(messageId: MessageId): boolean
-
-  /**
-   * Apply standard splice semantics and durably record the normalized result.
-   * @param target - pending list to mutate.
-   * @param start - splice position.
-   * @param deleteCount - maximum number of messages to remove.
-   * @param inserted - messages to insert at the resolved position.
-   * @returns messages removed by the splice.
-   */
-  splice(
-    target: InboxTarget,
-    start: number,
-    deleteCount: number,
-    inserted: UserMessage[],
-  ): UserMessage[]
-}
-
 /**
  * An agent's lifecycle state, emitted on every transition as `agent/status`:
  * `idle` means no driver is active; `running` begins when waking input starts
@@ -138,120 +52,47 @@ export type AgentStatus = 'idle' | 'running'
 /** Whether and with which messages the loop enters a proposed step. */
 export type PreStepDecision =
   | { kind: 'reject' }
-  | {
-    kind: 'enter'
-    messages: UserMessage[]
-    /** Start a distinct model-message series before this step's admitted messages. */
-    startsRequestSeries?: true
-  }
+  | { kind: 'enter'; messages: UserMessage[] }
 
-/**
- * Action returned by a listener that decides what follows one finished model-request attempt.
- * With `beforeResend`, the loop logs the discarded attempt, awaits the callback, and then
- * sends the request again; a rejection fails the turn. The callback does not run once the
- * turn is cancelled.
- */
-export type RequestFinishAction = { kind: 'retry'; beforeResend?: () => Promise<void> } | undefined
-
-/** One finished model-request attempt, as `agent/request-finish` listeners receive it. */
-export interface RequestFinishPayload {
-  /** The agent whose request finished. */
-  agent: Agent
-  /** The turn containing the request. */
-  turn: number
-  /** The step containing the finished attempt. */
-  step: number
-  /** The attempt's id in `agent/assistant-stream` frames. */
-  attemptId: LlmAttemptId
-  /** The call config the loop sent the request with, as logged in its `request/header`. */
-  config: Readonly<LlmCallConfig>
-  /** The finish reason; `error` and `aborted` carry the failure normalized at the final adapter boundary. */
-  reason: FinishReason
-  /** The usage the adapter reported for the attempt; absent when it reported none. */
-  usage?: Readonly<TokenUsage>
-  /** When the loop handed the request to the `llm` service, in epoch milliseconds. */
-  startTime: number
-  /** When the loop finished reading the response stream, in epoch milliseconds; never before `startTime`. */
-  endTime: number
-  /** The policy of the adapter registration that served the request. */
-  retryPolicy: ResolvedRetryPolicy | undefined
-  /** The turn abort signal. */
-  signal: AbortSignal
-}
+/** Action returned by a listener that owns model-request recovery. */
+export type RequestErrorAction = { kind: 'retry' } | undefined
 
 /** Why a session lifecycle began; seeded creates are `startup`, while persisted loads are `resume`. */
 export type SessionStartSource = 'startup' | 'resume' | 'clear' | 'compact'
 
-/** One process-local live assistant streaming publication. */
-export type AssistantStreamFrame =
-  | {
-    readonly type: 'start'
-    readonly attemptId: LlmAttemptId
-    /** Monotone within one attached Agent lifecycle; replacement restarts at 1. */
-    readonly revision: number
-    readonly turn: number
-    readonly step: number
-  }
-  | {
-    readonly type: 'chunk'
-    readonly attemptId: LlmAttemptId
-    readonly revision: number
-    /** Dense zero-based position within the attempt. */
-    readonly index: number
-    /** Safe-integer timestamp reused by the durable embedded stream. */
-    readonly time: number
-    readonly chunk: StreamChunk
-  }
-  | {
-    readonly type: 'end'
-    readonly attemptId: LlmAttemptId
-    readonly revision: number
-    /** Number of chunk frames emitted by this attempt. */
-    readonly index: number
-    /** Durable settlement committed before this notification, or live abandonment without one. */
-    readonly outcome:
-      | {
-        readonly kind: 'committed'
-        readonly eventType: 'assistant/message' | 'assistant/attempt'
-        readonly seq: SessionSeq
-      }
-      | { readonly kind: 'abandoned' }
-  }
+/** Public live-agent handle. */
+export interface Agent {
+  /** The single identity shared with {@link session}. */
+  readonly id: SessionId
+  /** The provider route and model this agent's requests use. */
+  readonly options: AgentOptions
+  /** The live session this agent drives; its log is the durable source of truth. */
+  readonly session: Session
+  /** The agent-owned projection of durable pending work. */
+  readonly inbox: Inbox
+  /** The current lifecycle state, mirrored on every `agent/status` transition. */
+  readonly status: AgentStatus
+  /** Agent-scoped context; its contributions are agent-local, unwind on disposal, and reject registration afterward. */
+  readonly ctx: Context
 
-declare module './types.ts' {
-  interface Agent {
-    /** Route fallback and output controls; live accessors apply until the Session records a selection or request. */
-    readonly options: AgentOptions
-    /** The live session this agent drives; its log is the durable source of truth. */
-    readonly session: Session
-    /** Agent-owned access to durable model selection for future steps. */
-    readonly model: Model
-    /** Agent-owned access to durable pending work. */
-    readonly inbox: Inbox
-    /** The current lifecycle state, mirrored on every `agent/status` transition. */
-    readonly status: AgentStatus
-    /** Agent-scoped context; its contributions are agent-local, unwind on disposal, and reject registration afterward. */
-    readonly ctx: Context
-
-    /**
+  /**
    * Clear queued and steering work — unless `keepInbox` — and abort the active
    * turn or between-turn task. The first cause wins for that activity. With no
    * active activity, cancellation is a no-op and does not arm later work.
-   * Queue-write failures still abort the activity and propagate to the caller.
    * @param cause - the stable caller intent carried by the active operation signal.
    * @param options - cancellation options; `keepInbox` preserves pending work.
    */
-    cancel(cause: AgentCancelCause, options?: CancelOptions): void
+  cancel(cause: AgentCancelCause, options?: CancelOptions): void
 
-    /**
+  /**
    * Resolve after the current whole-agent activity reaches quiescence. This
    * follows replacement work started before the observed driver retires,
    * but does not identify the settlement of any particular message.
    * @returns fulfillment after no active driver or maintenance task remains.
    */
-    whenIdle(): Promise<void>
+  whenIdle(): Promise<void>
 
-    /**
+  /**
    * Run one non-turn maintenance task from the true idle phase. The task starts
    * synchronously after claiming that phase; later waking input remains in the
    * inbox until the task settles, while public status stays `idle`.
@@ -260,46 +101,38 @@ declare module './types.ts' {
    * @throws synchronously when turn-driving or another maintenance task already owns the agent.
    * @returns the task promise.
    */
-    runMaintenance<T>(task: (signal: AbortSignal) => Promise<T>): Promise<T>
+  runMaintenance<T>(task: (signal: AbortSignal) => Promise<T>): Promise<T>
 
-    /**
-     * Wake the driver to consume already-pending inbox input in order without
-     * inserting a new message. Latches behind an active maintenance task or
-     * aborting turn so pending work runs once the agent converges to idle;
-     * no-op when the inbox is empty or the agent is disposed.
-     */
-    wake(): void
-
-    /**
+  /**
    * Route identified input to an inbox boundary and optionally wake the driver.
    * Waking input submitted after active cancellation is queued for the next
    * turn and runs when the aborted activity converges to idle; a `disposed`
    * cancel leaves it parked. A wake submitted while already idle always opens
    * its turn boundary, even when its message is cleared before the driver
-   * claims ([driver wake convergence](../../agent-loop/src/agent.ts)).
+   * claims ([cancel-convergence wake latch](../../../../.agents/notes/implemented/bug-fix/2026-08-07-cancel-convergence-wake-latch.md)).
    * @param message - identified content and the source that supplied it.
    * @param target - the preferred next-turn or next-step inbox boundary.
    * @param wakeup - whether delivery may wake the driver.
    */
-    send(message: UserMessage, target: InboxTarget, wakeup: boolean): void
+  send(message: UserMessage, target: InboxTarget, wakeup: boolean): void
 
-    /**
+  /**
    * Queue an ordinary follow-up turn and wake the driver. The item becomes the
    * sole ordinary message of its own turn.
    * @param message - identified prompt content and the source that supplied it.
    */
-    followup(message: UserMessage): void
+  followup(message: UserMessage): void
 
-    /**
+  /**
    * Submit steering for the nearest step. An idle driver starts a turn;
    * a running driver consumes it at its next step boundary.
    * A rejected step leaves steering parked in the inbox until the next
    * wake; cancellation or disposal may discard pending steering.
    * @param message - identified steering content and the source that supplied it.
    */
-    steer(message: UserMessage): void
+  steer(message: UserMessage): void
 
-    /**
+  /**
    * Queue model-facing context for the next pre-step without waking the
    * driver. A running driver claims it at the nearest later step boundary;
    * idle drivers leave it pending until follow-up or steering
@@ -307,27 +140,23 @@ declare module './types.ts' {
    * batch. Cancellation or disposal may discard pending context.
    * @param message - identified injected context and the source that supplied it.
    */
-    inject(message: UserMessage): void
-  }
+  inject(message: UserMessage): void
 }
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
-    // ---- lifecycle ----
+    // ---- lifecycle (emit) ----
     /**
-     * An entered agent is ready for per-agent initialization after factory setup.
-     * Listeners run in order and are awaited before creation resolves. AgentLoop
-     * holds queued input until all listeners finish. A throw or rejection fails
-     * creation and skips later listeners. Disposal retains the scope and session
-     * until dispatch settles; listeners must not await agent.whenIdle() or their
-     * own owner's disposal.
+     * A fully configured agent and live session were published. Setup is
+     * composition-only; `agent/session-start` is the first startup-driving extension point.
+     * Synchronous listener failure vetoes publication, while returned-promise
+     * rejection is reported. Detach requested during dispatch waits until every
+     * creation listener has observed the stable entry.
      * @param payload.agent - the newly registered agent with its live session and completed setup.
-     * @param payload.source - fresh creation, resume, clear, or compaction source.
-     * @param payload.signal - factory initialization cancellation signal, when provided.
      * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.
-     * @mode serial
+     * @mode emit
      */
-    'agent/created'(this: Scoped<Agent>, payload: { agent: Agent; source: SessionStartSource; signal?: AbortSignal }): undefined | Promise<undefined>
+    'agent/created'(this: Scoped<Agent>, payload: { agent: Agent }): void
     /**
      * An agent left the registry; AgentLoop emits this after driver quiescence
      * and scoped-registration unwind, but before session detachment. Custom
@@ -374,6 +203,19 @@ declare module '@deepseek-ai/cordis' {
      * @mode emit
      */
     'agent/inbox/discarded'(this: Scoped<Agent>, payload: { agent: Agent; message: UserMessage }): void
+    // ---- session lifecycle (emit) ----
+    /**
+     * The session lifecycle began, once before the first turn. Use
+     * `agent.inject()` to seed model-facing context. This is a notification, not
+     * a veto; disposal requested by a lifecycle owner is rechecked before the
+     * driver starts.
+     * @param payload.agent - the agent whose session lifecycle began.
+     * @param payload.source - why the session started (fresh startup, resume, …).
+     * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.
+     * @mode emit
+     */
+    'agent/session-start'(this: Scoped<Agent>, payload: { agent: Agent; source: SessionStartSource }): void
+
     // ---- the machine's extension points ----
     /**
      * Reject a proposed step or replace the messages that enter it. Calling
@@ -383,26 +225,15 @@ declare module '@deepseek-ai/cordis' {
      * @param payload.turn - the turn that will own the step.
      * @param payload.step - the step proposed by the loop.
      * @param payload.signal - the current turn's cancellation signal.
-     * @param payload.modelSelection - captured step selection, retained across retries; omitted effort uses adapter defaults.
      * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.
      * @mode waterfall
      */
-    'agent/pre-step'(this: Scoped<Agent>, payload: { agent: Agent; messages: UserMessage[]; turn: number; step: number; signal: AbortSignal; modelSelection: Readonly<ModelSelection> }, next: () => Promise<PreStepDecision>): Promise<PreStepDecision>
+    'agent/pre-step'(this: Scoped<Agent>, payload: { agent: Agent; messages: UserMessage[]; turn: number; step: number; signal: AbortSignal }, next: () => Promise<PreStepDecision>): Promise<PreStepDecision>
     /**
      * Replace the frozen call configuration. `await next()` yields the config
-     * the machine would use (the step's model selection with agent options on
-     * the first request, the logged header's controls afterwards); a
-     * replacement may adjust controls but must keep the provider, model, and
-     * reasoning effort selection. On step admission,
-     * this runs after assembly and `step/start`, before the system prompt and
-     * accepted user batch are committed. Cancellation here or during subsequent
-     * `prepareCall()` resolution commits neither. The prepared call capability
-     * governs prompt admission. Model-visible content must use logged channels;
-     * this waterfall cannot mutate messages.
-     * @deprecated Retained for existing listeners; do not add new listeners.
-     * Use agent.model.select() before step preparation for model and reasoning
-     * choices, and AgentOptions.maxTokens for the output cap. Other per-request
-     * control overrides have no replacement API.
+     * the machine would use (agent options on the first request, the logged
+     * header afterwards); return a replacement to switch. Model-visible
+     * content must use logged channels; this waterfall cannot mutate messages.
      * @param payload.agent - the agent making the model call.
      * @param payload.turn - the open turn number.
      * @param payload.step - the step whose request this is.
@@ -412,35 +243,21 @@ declare module '@deepseek-ai/cordis' {
     */
     'agent/request'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; signal: AbortSignal }, next: () => Promise<LlmCallConfig>): Promise<LlmCallConfig>
     /**
-     * Decide what follows one finished model-request attempt, whatever its
-     * finish reason. A listener returns `{ kind: 'retry' }` without calling
-     * `next()` to make the loop discard the attempt and send the step's request
-     * again, or calls `next()` to delegate. Session changes that the resent
-     * request depends on, such as a compaction, go in the action's
-     * `beforeResend` when the attempt did not fail, so that the log keeps the
-     * discarded attempt ahead of them. With the default `undefined`, a
-     * failed attempt (`error` or `aborted`) ends the step with its failure and
-     * any other attempt becomes the step's assistant message. A failed attempt
-     * is already logged as `assistant/attempt` when listeners run; any other
-     * attempt is logged only after they return. Until then, cancelling the turn
-     * keeps its text and reasoning as an interrupted `assistant/message`, and a
-     * listener that throws makes the loop log it as `assistant/attempt` and
-     * fail the turn with that error.
-     * @param payload - the finished attempt and the turn abort signal.
+     * Handle one failed model-request attempt before the loop retries or closes
+     * its step. A listener returns `{ kind: 'retry' }` without calling `next()`
+     * when it owns recovery, or calls `next()` to delegate. The default
+     * `undefined` leaves the failure terminal.
+     * @param payload.agent - the agent whose request failed.
+     * @param payload.turn - the turn containing the failed request.
+     * @param payload.step - the step containing the failed request attempt.
+     * @param payload.provider - the provider selected for the failed request.
+     * @param payload.failure - serializable facts normalized at the final adapter boundary.
+     * @param payload.retryPolicy - the policy of the adapter registration that served the failed request.
+     * @param payload.signal - the turn abort signal.
      * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.
      * @mode waterfall
      */
-    'agent/request-finish'(this: Scoped<Agent>, payload: RequestFinishPayload, next: () => Promise<RequestFinishAction>): Promise<RequestFinishAction>
-    /**
-     * Process-local assistant-stream publication. Chunk frames are transient;
-     * the loop appends one final v2 `assistant/message` or `assistant/attempt`
-     * with the same stream before a committed end frame.
-     * @param payload.agent - the agent whose attempt produced the frame.
-     * @param payload.frame - one ordered start, chunk, or end publication.
-     * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.
-     * @mode emit
-     */
-    'agent/assistant-stream'(this: Scoped<Agent>, payload: { agent: Agent; frame: AssistantStreamFrame }): void
+    'agent/request-error'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; provider: string; failure: LlmFailure; retryPolicy: ResolvedRetryPolicy | undefined; signal: AbortSignal }, next: () => Promise<RequestErrorAction>): Promise<RequestErrorAction>
     /**
      * The turn is about to close: the model owes no response (no live tool
      * calls, no fresh steering). Awaited before the boundary commits — a

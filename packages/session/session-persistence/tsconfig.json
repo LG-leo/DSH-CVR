@@ -21,7 +21,7 @@
       "path": "../../core/session"
     },
     {
-      "path": "../../core/session-store"
+      "path": "../../runtime-diagnostics/invariants"
     }
   ]
 }

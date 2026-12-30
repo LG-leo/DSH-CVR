@@ -1,26 +1,36 @@
 /**
- * Composes ordered bundle patches, then profile patches, then launcher overrides. Bundle lookup starts at
- * the installation and falls back to the profile. Preserve the profile's pnpm-managed entries during
- * runtime resolution.
- * @see [Profiles](../README.md#profiles)
+ * Profile discovery, initialization, and patch-layer composition for the
+ * `dsh --profile` launcher family.
+ *
+ * A profile is a directory under `$DSH_HOME/profiles/<name>` holding a
+ * `package.json` (out-of-tree plugin dependencies plus the profile manifest
+ * `dsh.profile` with its ordered `bundles` list) and a `cordis.patch.yml`
+ * (the user's own patch layer, applied after every bundle layer). Bundles are
+ * npm packages whose manifest declares
+ * `"dsh": { "bundle": { "patch": "./cordis.patch.yml" } }`; the tree is
+ * composed by applying each bundle's patch list in `dsh.profile.bundles` order over
+ * an empty entry list, then the profile's own patches, then any launcher
+ * layers (`--patch` files and flag-derived patches).
+ *
+ * Module resolution is two-anchor by construction: a bundle name resolves
+ * first from the dsh installation (the launcher's own package), then from the
+ * profile directory. The Loader's `baseUrl` is the profile directory, whose
+ * `node_modules` pnpm manages for out-of-tree plugins, while the maintained
+ * flat fallback directory `$DSH_HOME/profiles/node_modules` (one symlink per
+ * package the installation's app and bundles depend on) makes every in-box
+ * plugin Node-resolvable from any profile through the ordinary parent-walk.
  * @module @deepseek-ai/dsh-app-boot/profile
  */
 
 import { createRequire } from 'node:module'
-import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join, relative, resolve, sep } from 'node:path'
+import {
+  existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, symlinkSync, unlinkSync, writeFileSync,
+} from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 import type { EntryOptions } from '@deepseek-ai/cordis-plugin-loader'
 import { applyEntryPatches, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
-import type { DshBundleManifest, DshPackageManifest } from '@deepseek-ai/dsh-package-manifest'
-import { INSTALLATION_OWNED_PROFILE_TUPLES, PROFILE_TEMPLATES, RETIRED_BUNDLES } from '@deepseek-ai/dsh-official-bundles'
-import { migrateCuaBundle } from './migrate-cua.ts'
-import { assertBundlePlatform } from './bundle-platform.ts'
-import { evaluatePluginCompatibility, pluginCompatibilityWarning } from './plugin-compatibility.ts'
-import { readProfileVersionExemptions } from './profile-compatibility.ts'
 import { loadOverlayPatches } from './index.ts'
-import { realModuleDirectory } from './profile-resolution/legacy-links.ts'
-import { barePackageName } from './profile-resolution/resolver.ts'
 
 /** Directory under the Harness home holding every profile. */
 export const PROFILES_DIR = 'profiles'
@@ -28,33 +38,70 @@ export const PROFILES_DIR = 'profiles'
 /** The user patch layer inside a profile directory (hot-reloaded on long-lived surfaces). */
 export const PROFILE_PATCH_FILENAME = 'cordis.patch.yml'
 
-/** Package metadata accepted by the profile reader; local profiles need no published identity. */
-export type ProfileManifest = Partial<DshPackageManifest>
+/** The bundle half of the `dsh` manifest section: what a bundle package exports. */
+export interface DshBundleManifest {
+  /** The patch layer this bundle exports, relative to its package root. */
+  patch: string
+}
 
-/**
- * The patch files a bundle declares, as written: one file for a string
- * `patch`, the listed files in order for an array.
- * @param bundle - the bundle's `dsh.bundle` declaration, as read from package.json.
- * @returns the package-relative patch file paths in application order.
- * @throws {Error} when `patch` is neither a string nor a list of strings.
- */
-export function bundlePatchFiles(bundle: DshBundleManifest): string[] {
-  const declared = typeof bundle.patch === 'string' ? [bundle.patch] : bundle.patch
-  if (!Array.isArray(declared) || !declared.every(file => typeof file === 'string')) {
-    throw new Error('dsh.bundle.patch must be a file path or a list of file paths')
-  }
-  return declared
+/** The profile half of the `dsh` manifest section: what a profile directory composes. */
+export interface DshProfileManifest {
+  /** Ordered bundle layer list (package names). */
+  bundles?: string[]
+  /** Installed dependency Bundles intentionally excluded from the active composition. */
+  disabledBundles?: string[]
 }
 
 /**
- * Resolve a bundle declaration to its ordered absolute patch files.
- * @param packageDir - absolute directory of the bundle package.
- * @param bundle - the bundle's `dsh.bundle` declaration, as read from package.json.
- * @returns the absolute patch file paths in application order.
- * @throws {Error} when `patch` is neither a string nor a list of strings.
+ * The profile-launcher slice of the `dsh`-owned package.json section. A
+ * manifest may declare both roles; other consumers own additional keys.
  */
-export function bundlePatchPaths(packageDir: string, bundle: DshBundleManifest): string[] {
-  return bundlePatchFiles(bundle).map(file => join(packageDir, file))
+export interface DshManifestSection {
+  /** Bundle metadata consumed by the profile launcher. */
+  bundle?: DshBundleManifest
+  /** Profile metadata consumed by the profile launcher. */
+  profile?: DshProfileManifest
+}
+
+/** The slice of package.json both profiles and bundles use. */
+export interface ProfileManifest {
+  name?: string
+  dependencies?: Record<string, string>
+  peerDependencies?: Record<string, string>
+  dsh?: DshManifestSection
+}
+
+function parseManifest(source: string, path: string): ProfileManifest {
+  const normalized = source.charCodeAt(0) === 0xFEFF ? source.slice(1) : source
+  try {
+    return JSON.parse(normalized) as ProfileManifest
+  } catch (error) {
+    throw new Error(`failed to parse package manifest ${path}: ${String(error)}`, { cause: error })
+  }
+}
+
+/** Result of reconciling dependency-managed bundles in one profile manifest. */
+export interface ProfileBundleReconciliation {
+  /** The reconciled manifest; identical to the input `after` object when unchanged. */
+  readonly manifest: ProfileManifest
+  /** Whether the ordered profile bundle list changed. */
+  readonly changed: boolean
+  /** Newly activated bundle dependencies, in manifest dependency order. */
+  readonly addedBundles: readonly string[]
+  /** Dependency-managed bundle entries removed from the profile layer list. */
+  readonly removedBundles: readonly string[]
+  /** Newly added dependencies that do not export a Harness bundle. */
+  readonly addedPlainDependencies: readonly string[]
+  /** Bundle dependencies newly retained in the explicit disabled set. */
+  readonly addedDisabledBundles: readonly string[]
+  /** Removed, downgraded, or newly activated names removed from the disabled set. */
+  readonly removedDisabledBundles: readonly string[]
+}
+
+/** Validated active and intentionally disabled Bundle composition. */
+export interface ProfileBundleState {
+  readonly bundles: readonly string[]
+  readonly disabledBundles: readonly string[]
 }
 
 /** One resolved bundle layer of a profile. */
@@ -63,9 +110,9 @@ export interface ProfileLayer {
   packageName: string
   /** Absolute directory of the resolved bundle package. */
   packageDir: string
-  /** Absolute paths of the bundle's patch files, in application order. */
-  patchPaths: readonly string[]
-  /** The parsed patch lists of every file, concatenated in application order. */
+  /** Absolute path of the bundle's patch file. */
+  patchPath: string
+  /** The parsed patch list. */
   patches: PatchOptions[]
 }
 
@@ -81,94 +128,6 @@ export interface Profile {
   patchPath: string
   /** The profile's own patches; empty when the file is absent. */
   patches: PatchOptions[]
-  /** Selected bundles that contributed no layer, in `dsh.profile.bundles` order, with why. */
-  skippedBundles: SkippedBundle[]
-}
-
-/** A selected bundle the profile could not load, or whose own DSH requirements the profile does not exempt. */
-export interface SkippedBundle {
-  /** The bundle's package name from `dsh.profile.bundles`. */
-  packageName: string
-  /** The resolution, manifest, compatibility, or patch-loading failure. */
-  reason: string
-}
-
-/**
- * Print each skipped bundle once; loading never prints, so launchers call this once per start.
- * @param binName - the diagnostic prefix.
- * @param profile - the loaded profile.
- */
-export function reportSkippedBundles(binName: string, profile: Pick<Profile, 'skippedBundles'>): void {
-  for (const { packageName, reason } of profile.skippedBundles) {
-    process.stderr.write(`${binName}: skipping profile bundle ${JSON.stringify(packageName)}: ${reason}\n`)
-  }
-}
-
-/**
- * Print each bundle plugin warning once; computing a resolution never prints, so launchers call this once per start.
- * @param binName - the diagnostic prefix.
- * @param resolution - the computed resolution.
- */
-export function reportBundlePluginWarnings(
-  binName: string, resolution: { readonly bundlePluginWarnings: readonly string[] },
-): void {
-  for (const warning of resolution.bundlePluginWarnings) process.stderr.write(`${binName}: warning: ${warning}\n`)
-}
-
-/** One package the runtime resolution supplies at the interception layer. */
-export interface RuntimeResolutionEntry {
-  /** Bare package name. */
-  readonly name: string
-  /** Package directory selected by the existing dependency traversal. */
-  readonly packageDir: string
-  /** Selected package version when its manifest declares one. */
-  readonly version: string | undefined
-  /** Manifest whose dependency edge selected this package. */
-  readonly declarer: string
-  /** Whether every profile or only the active profile receives this entry. */
-  readonly scope: 'installation' | 'profile'
-}
-
-/** The bundle that the rows of one plugin package name are bound to. */
-export interface BundlePlugin {
-  /** Bare package name of the rows. */
-  readonly name: string
-  /**
-   * Package directory, as its layer spells it, of the first bundle that inserts a row of that name and declares the
-   * package as its own dependency. The rows resolve again from this directory.
-   */
-  readonly bundleDir: string
-}
-
-/**
- * A profile node_modules entry linked to a directory outside the shared profiles tree and the active profile.
- * Importers below `realPath` use Node's real ancestor chain, with peer mappings read at each node_modules position.
- */
-export interface LinkedRoot {
-  /** Package name of the profile `node_modules` entry, including its scope. */
-  readonly name: string
-  /** Real directory outside the shared profiles tree and active profile; a package.json is optional. */
-  readonly realPath: string
-}
-
-/** Complete immutable package table for one profile launch. */
-export interface RuntimeResolution {
-  /** Directory containing every profile; its node_modules is the interception layer. */
-  readonly profilesDir: string
-  /** Active profile directory, when profile-scope entries were included. */
-  readonly profileDir: string | undefined
-  /** Profile-declared packages installed in the profile's own node_modules. */
-  readonly localPackageNames: readonly string[]
-  /** Installation-scope entries followed by profile-scope entries in precedence order. */
-  readonly entries: readonly RuntimeResolutionEntry[]
-  /**
-   * The bundle each plugin package name is bound to; absent means none. The root config tree requests its rows from
-   * the active profile directory itself, and such a request for a bound name resolves again from the bundle's
-   * directory, as an import of that bundle does. No other importer uses this list.
-   */
-  readonly bundlePlugins?: readonly BundlePlugin[]
-  /** Active profile links to external directories, sorted by name. */
-  readonly linkedRoots: readonly LinkedRoot[]
 }
 
 /**
@@ -179,12 +138,26 @@ export interface RuntimeResolution {
  */
 export function resolveProfileDir(name: string, home: string = resolveDshHome()): string {
   if (name === '' || name.includes('/') || name.includes('\\') || name === '.' || name === '..'
-    // Node reserves this name for dependency lookup.
+    // The launcher-maintained flat module fallback lives at this sibling path.
     || name === 'node_modules') {
     throw new Error(`dsh: invalid profile name ${JSON.stringify(name)}`)
   }
   return join(home, PROFILES_DIR, name)
 }
+
+/** The shipped profile templates auto-initialized on first use, by name. */
+export const PROFILE_TEMPLATES: Record<string, readonly string[]> = {
+  web: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'],
+  headless: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-headless'],
+}
+
+/** Installation-owned bundle tuples normalized to the shipped template. */
+const INSTALLATION_OWNED_PROFILE_TUPLES: Record<string, readonly string[]> = {
+  headless: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@deepseek-ai/dsh-headless'],
+}
+
+/** The bundle list a `dsh plugin` init uses for a name with no shipped template. */
+export const DEFAULT_PROFILE_BUNDLES: readonly string[] = ['@deepseek-ai/dsh-base']
 
 const PROFILE_PATCH_TEMPLATE = `# Your patch layer for this dsh profile, applied after every bundle layer:
 # a top-level YAML array of loader patch entries (id-targeted config
@@ -193,7 +166,8 @@ const PROFILE_PATCH_TEMPLATE = `# Your patch layer for this dsh profile, applied
 `
 
 // The hoisted linker gives out-of-tree plugins a flat node_modules whose
-// missing peers (cordis and friends) use the runtime resolution, so every plugin shares the
+// missing peers (cordis and friends) fall through to the healed
+// profiles/node_modules installation fallback, so every plugin shares the
 // installation's single cordis instance instead of a duplicate. pnpm ≥10
 // reads its settings from pnpm-workspace.yaml, not .npmrc.
 const PROFILE_PNPM_WORKSPACE = `packages:
@@ -210,10 +184,7 @@ autoInstallPeers: false
  * @param dir - the profile directory from {@link resolveProfileDir}.
  * @param bundles - the initial `dsh.profile.bundles` layer list.
  */
-export function initProfile(
-  dir: string,
-  bundles: readonly string[],
-): void {
+export function initProfile(dir: string, bundles: readonly string[]): void {
   mkdirSync(dir, { recursive: true })
   const manifestPath = join(dir, 'package.json')
   if (!existsSync(manifestPath)) {
@@ -221,7 +192,7 @@ export function initProfile(
       name: `dsh-profile-${basename(dir)}`,
       private: true,
       dependencies: {},
-      dsh: { profile: { bundles: [...bundles] } },
+      dsh: { profile: { bundles: [...bundles], disabledBundles: [] } },
     }
     writeFileSync(manifestPath, JSON.stringify(manifest, undefined, 2) + '\n')
   }
@@ -231,400 +202,91 @@ export function initProfile(
   if (!existsSync(workspacePath)) writeFileSync(workspacePath, PROFILE_PNPM_WORKSPACE)
 }
 
-/** Directory where the link backend of the dsh 0.1.5 releases projected bundle-carried packages into a profile. */
-const LINK_PROJECTION_DIR = '.dsh-module-fallback'
-
-/**
- * Remove the package projections a link-backend launch left in a profile.
- * Only symlinks under the profile's `node_modules` whose target lies inside
- * `<profile>/.dsh-module-fallback/node_modules` are unlinked, then that directory is removed;
- * pnpm-installed packages and every other symlink stay. A profile without the directory is untouched.
- * @param dir - the profile directory.
- */
-export function removeLinkProjections(dir: string): void {
-  const owned = join(dir, LINK_PROJECTION_DIR)
-  if (!existsSync(owned)) return
-  const ownedModules = join(owned, 'node_modules')
-  for (const link of symlinksUnder(join(dir, 'node_modules'))) {
-    if (pointsInto(link, ownedModules)) unlinkSync(link)
+/** Ensure `link` is a symlink to `target`, replacing a wrong or dangling link; a real directory throws. */
+function ensureSymlink(link: string, target: string): void {
+  let stat
+  try {
+    stat = lstatSync(link)
+  } catch {
+    // Missing link (first run) — created below. Any other lstat failure on a
+    // path we just created the parent of would resurface on symlinkSync.
+    stat = undefined
   }
-  rmSync(owned, { recursive: true, force: true })
-}
-
-/** Top-level and scoped entries under a node_modules directory that are symlinks or junctions. */
-function symlinksUnder(modules: string): string[] {
-  const links: string[] = []
-  if (!existsSync(modules)) return links
-  for (const entry of readdirSync(modules, { withFileTypes: true })) {
-    const path = join(modules, entry.name)
-    if (entry.isSymbolicLink()) {
-      links.push(path)
-    } else if (entry.name.startsWith('@') && entry.isDirectory()) {
-      for (const child of readdirSync(path, { withFileTypes: true })) {
-        if (child.isSymbolicLink()) links.push(join(path, child.name))
-      }
+  if (stat !== undefined) {
+    if (!stat.isSymbolicLink()) {
+      throw new Error(`dsh: ${link} exists and is not a symlink; remove it so dsh can manage the installation fallback`)
+    }
+    if (readlinkSync(link) === target) return
+    // unlink deletes the reparse point itself on Windows too; rmSync treats a
+    // junction as a directory and throws EISDIR unless recursive.
+    unlinkSync(link)
+  }
+  try {
+    symlinkSync(target, link, 'junction')
+  } catch (error) {
+    // Concurrent launches heal the same fallback; losing the race to a
+    // process writing the identical link is success, anything else is not.
+    // The window between the lstat miss above and this write cannot be
+    // staged deterministically from the public API.
+    /* v8 ignore next 4 */
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST'
+      || !lstatSync(link).isSymbolicLink() || readlinkSync(link) !== target) {
+      throw error
     }
   }
-  return links
 }
 
 /**
- * Active profile `node_modules` entries linked outside the shared profiles tree and the active profile.
- * Missing targets and files are not linked roots; invalid link chains retain Node's diagnostic.
+ * Maintain the flat module fallback `$DSH_HOME/profiles/node_modules`: one
+ * symlink per package in the dsh app's resolvable dependency CLOSURE (BFS
+ * over `dependencies` from the app manifest), each resolved from its own
+ * real location. Node's parent-directory walk from any profile finds this
+ * directory after the profile's own `node_modules`, so every in-box plugin
+ * resolves without pnpm ever managing it — the exact "bundles come from the
+ * installation" contract. The closure (not just direct dependencies) is
+ * required for out-of-tree plugins: their peer dependencies name Service
+ * Definition packages (`dsh-compaction`, `dsh-invariants`, ...) that the app
+ * reaches only through its Service Provider packages. Symlinked packages
+ * resolve their own dependencies from their real directories (Node's default
+ * symlink-following), so each package needs only its one flat link.
+ * Idempotent: correct links are kept and moved installations are
+ * re-pointed; a stale link to a vanished package stays until its name is
+ * reused (dangling links are invisible to resolution).
+ * @param installAnchor - absolute path of the dsh app's package.json.
+ * @param home - the Harness home; defaults to {@link resolveDshHome}.
  */
-function linkedProfileRoots(profile: Profile, profilesDir: string): LinkedRoot[] {
-  const modules = join(profile.dir, 'node_modules')
-  const links = symlinksUnder(modules)
-  if (links.length === 0) return []
-  let tree: string
-  try {
-    tree = realModuleDirectory(profilesDir) + sep
-  } catch (error) {
-    // A profiles tree that is not materialized yet holds no links.
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-    tree = resolve(profilesDir) + sep
-  }
-  const excludedTrees = [tree, realModuleDirectory(profile.dir) + sep]
-  const roots: LinkedRoot[] = []
-  for (const linkPath of links) {
-    let realPath: string
-    try {
-      realPath = realModuleDirectory(linkPath)
-    } catch (error) {
-      // A dangling link is not a package Node can load from the profile.
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-      continue
-    }
-    if (excludedTrees.some(prefix => realPath + sep === prefix || realPath.startsWith(prefix))
-      || !statSync(realPath).isDirectory()) continue
-    roots.push({ name: relative(modules, linkPath).split(sep).join('/'), realPath })
-  }
-  return roots.sort((left, right) => left.name.localeCompare(right.name))
-}
-
-/** Whether a symlink's target directory is `root` or lies below it. */
-function pointsInto(link: string, root: string): boolean {
-  try {
-    const target = resolve(dirname(link), readlinkSync(link))
-    const parent = realpathSync.native(dirname(target))
-    const rootPath = realpathSync.native(root)
-    return parent === rootPath || parent.startsWith(rootPath + sep)
-  } catch (error) {
-    // A target whose parent no longer exists cannot be one of the projections this launch owns.
-    /* v8 ignore next 2 -- a non-ENOENT realpath failure requires a host filesystem fault */
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
-    /* v8 ignore next -- see the host-filesystem exception above */
-    throw error
-  }
-}
-
-/** Read one package manifest while traversing a dependency graph. */
-function readPackageManifest(anchor: string): ProfileManifest {
-  return JSON.parse(readFileSync(anchor, 'utf8')) as ProfileManifest
-}
-
-/** Return dependency names that may be imported by a loader-visible plugin. */
-function profileDependencyNames(manifest: ProfileManifest): string[] {
-  return [...Object.keys(manifest.dependencies ?? {}), ...Object.keys(manifest.peerDependencies ?? {}),
-    ...Object.keys(manifest.optionalDependencies ?? {})]
-}
-
-/** Resolve the installation packages that the runtime resolver supplies to every profile. */
-function collectInstallationScopePackages(
-  installAnchor: string, skippedBundles: ReadonlySet<string>,
-): {
-  packageNames: ReadonlySet<string>
-  packageDirs: ReadonlyMap<string, string>
-  declarers: ReadonlyMap<string, string>
-  versions: ReadonlyMap<string, string | undefined>
-} {
-  // Real declaring paths keep workspace symlinks under node_modules from disabling tsx path mappings.
-  const canonicalAnchor = join(realModuleDirectory(dirname(installAnchor)), basename(installAnchor))
-  const appManifest = readPackageManifest(canonicalAnchor)
+export function healProfilesModuleFallback(installAnchor: string, home: string = resolveDshHome()): void {
+  const profilesDir = join(home, PROFILES_DIR)
+  const modulesDir = join(profilesDir, 'node_modules')
+  mkdirSync(modulesDir, { recursive: true })
+  const appManifest = parseManifest(readFileSync(installAnchor, 'utf8'), installAnchor)
   const links = new Map<string, string>()
-  const declarers = new Map<string, string>()
-  const versions = new Map<string, string | undefined>()
   /* v8 ignore next -- a real app manifest always declares its name */
-  if (appManifest.name !== undefined) {
-    // The CLI derives the installation anchor from import.meta.url (already real) and the Desktop Host from its
-    // runtime directory (not a symlink); the directory is kept as given rather than canonicalized here.
-    links.set(appManifest.name, dirname(installAnchor))
-    declarers.set(appManifest.name, canonicalAnchor)
-    versions.set(appManifest.name, appManifest.version)
-  }
+  if (appManifest.name !== undefined) links.set(appManifest.name, dirname(installAnchor))
   // BFS over the resolvable dependency graph; the visited set is the link
   // map itself (first resolution wins, matching Node's own nearest-wins).
-  const queue: { anchor: string; manifest: ProfileManifest }[] = [{ anchor: canonicalAnchor, manifest: appManifest }]
+  const queue: { anchor: string; manifest: ProfileManifest }[] = [{ anchor: installAnchor, manifest: appManifest }]
   for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
     // Peer dependencies participate: Service Definition packages (dsh-subprocess,
     // dsh-compaction, ...) are peers of their implementations, never plain
     // dependencies, yet out-of-tree plugins import them directly.
     /* v8 ignore next -- a real app manifest always declares dependencies */
-    for (const dep of profileDependencyNames(next.manifest)) {
+    for (const dep of [...Object.keys(next.manifest.dependencies ?? {}), ...Object.keys(next.manifest.peerDependencies ?? {})]) {
       if (links.has(dep)) continue
       const dir = packageDirFromAnchor(next.anchor, dep)
       // A declared-but-uninstalled dependency cannot be a loader-visible
       // plugin; skip it rather than fail the whole boot.
       if (dir === undefined) continue
-      const manifestPath = join(realModuleDirectory(dir), 'package.json')
-      let manifest: ProfileManifest
-      try {
-        manifest = skippedBundles.has(dep) ? readProfileManifest('dsh', dir) : readPackageManifest(manifestPath)
-      } catch (error) {
-        if (!skippedBundles.has(dep)) throw error
-        continue
-      }
       links.set(dep, dir)
-      declarers.set(dep, next.anchor)
-      versions.set(dep, manifest.version)
-      queue.push({ anchor: manifestPath, manifest })
+      const manifestPath = join(dir, 'package.json')
+      queue.push({ anchor: manifestPath, manifest: parseManifest(readFileSync(manifestPath, 'utf8'), manifestPath) })
     }
   }
-  return { packageNames: new Set(links.keys()), packageDirs: links, declarers, versions }
-}
-
-/** Inputs for {@link createRuntimeResolution}. */
-export interface RuntimeResolutionOptions {
-  /** Absolute package.json path of the running dsh installation. */
-  installAnchor: string
-  /** Loaded profile whose selected bundles may carry profile-local plugins. */
-  profile?: Profile
-  /** Harness home; defaults to {@link resolveDshHome}. */
-  home?: string
-}
-
-/**
- * Compute the runtime resolution without writing module-resolution files.
- * @param options - installation anchor, optional loaded profile, and Harness home.
- * @returns the complete immutable runtime resolution.
- */
-export async function createRuntimeResolution(
-  options: RuntimeResolutionOptions,
-): Promise<ProfileRuntimeResolution> {
-  const { installAnchor, profile, home = resolveDshHome() } = options
-  const profilesDir = join(home, PROFILES_DIR)
-  const manifest = readOptionalProfileManifest(profile)
-  const { packageNames, packageDirs, declarers, versions } = collectInstallationScopePackages(
-    installAnchor, new Set(profile?.skippedBundles.map(skipped => skipped.packageName)),
-  )
-  const profileDeclarers = new Map<string, string>()
-  const profileVersions = new Map<string, string | undefined>()
-  const localPackageNames = profile === undefined ? [] : installedProfilePackageNames(profile, manifest)
-  const profilePackages: ReadonlyMap<string, string> = profile === undefined
-    ? new Map<string, string>()
-    : collectProfileScopePackages(profile, packageNames, profileDeclarers, profileVersions)
-  const linkedRoots = profile === undefined ? [] : linkedProfileRoots(profile, profilesDir)
-  const bundlePlugins = profile === undefined ? { plugins: [], warnings: [] } : mergeBundlePlugins(profile)
-  // The Promise return type is the pre-stable API; construction has no asynchronous step.
-  return await Promise.resolve(new ProfileRuntimeResolution({ installAnchor, profileDir: profile?.dir, home }, {
-    profilesDir,
-    profileDir: profile?.dir,
-    localPackageNames: Object.freeze(localPackageNames),
-    linkedRoots: Object.freeze(linkedRoots.map(root => Object.freeze(root))),
-    entries: Object.freeze([
-      ...[...packageDirs].map(([name, packageDir]) => Object.freeze({
-        name, packageDir, version: versions.get(name),
-        declarer: declarers.get(name) as string, scope: 'installation' as const,
-      })),
-      ...[...profilePackages].map(([name, packageDir]) => Object.freeze({
-        name, packageDir, version: profileVersions.get(name),
-        declarer: profileDeclarers.get(name) as string, scope: 'profile' as const,
-      })),
-    ]),
-    bundlePlugins: Object.freeze(bundlePlugins.plugins),
-  }, Object.freeze(bundlePlugins.warnings)))
-}
-
-/**
- * Bare package names of the rows a patch list inserts, each once, in the order the configuration first names them:
- * the inserted rows, the rows of inserted groups, and the rows an inserted row lists under `config.plugins`, as an
- * agent preset does.
- */
-function insertedPackageNames(patches: readonly PatchOptions[]): Set<string> {
-  const names = new Set<string>()
-  // The patch parser accepts a row whose name is not a string, and a `plugins` list need not hold rows.
-  const visit = (entry: EntryOptions | null | undefined): void => {
-    const name = typeof entry?.name === 'string' ? barePackageName(entry.name) : undefined
-    if (name !== undefined) names.add(name)
-    const config: unknown = entry?.config
-    // The group plugin mounts its configuration as rows with or without the `group` marker.
-    const group = entry?.group || entry?.name === 'cordis:group' || entry?.name === '@deepseek-ai/cordis-plugin-group'
-    const rows = group ? config : (config as { plugins?: unknown } | null | undefined)?.plugins
-    if (Array.isArray(rows)) rows.forEach(visit)
+  for (const [packageName, target] of links) {
+    const link = join(modulesDir, packageName)
+    mkdirSync(dirname(link), { recursive: true })
+    ensureSymlink(link, target)
   }
-  for (const patch of patches) patch.insert?.forEach(visit)
-  return names
-}
-
-/**
- * Bind each plugin package name that the bundle layers insert as rows to the first layer that inserts it and declares
- * the package as its own dependency. A name the bundle does not declare, or declares only as a peer or a development
- * dependency, is not bound by that bundle: its directory does not say which copy the row uses. No package is looked
- * up, except to describe two layers that bind the same name and declare different ranges for it.
- */
-function mergeBundlePlugins(profile: Profile): { plugins: BundlePlugin[]; warnings: string[] } {
-  const selected = new Map<string, { layer: ProfileLayer; range: string }>()
-  const warnings: string[] = []
-  for (const layer of profile.layers) {
-    const manifest = readPackageManifest(join(layer.packageDir, 'package.json'))
-    const declared = { ...manifest.optionalDependencies, ...manifest.dependencies }
-    for (const name of insertedPackageNames(layer.patches)) {
-      const range = Object.hasOwn(declared, name) ? declared[name] : undefined
-      if (range === undefined) continue
-      const first = selected.get(name)
-      if (first === undefined) selected.set(name, { layer, range })
-      // Bundles that declare the same range are taken to reach the same copy, without reading the disk.
-      else if (first.range !== range) warnings.push(...bundlePluginConflict(name, first.layer, layer))
-    }
-  }
-  return {
-    plugins: Array.from(selected, ([name, { layer }]) => Object.freeze({ name, bundleDir: layer.packageDir })),
-    warnings,
-  }
-}
-
-/** Describe two layers that bind one name and reach different copies of the package; none when they agree. */
-function bundlePluginConflict(name: string, first: ProfileLayer, later: ProfileLayer): string[] {
-  const copy = (layer: ProfileLayer): string | undefined => {
-    const dir = packageDirFromAnchor(join(layer.packageDir, 'package.json'), name)
-    return dir === undefined ? undefined : realModuleDirectory(dir)
-  }
-  const kept = copy(first)
-  const other = copy(later)
-  if (kept === undefined || other === undefined || kept === other) return []
-  const version = (dir: string): string => String(readPackageManifest(join(dir, 'package.json')).version)
-  return [
-    `bundle ${JSON.stringify(later.packageName)} resolves plugin ${JSON.stringify(name)} to ${other} (version ${version(other)}), `
-    + `but bundle ${JSON.stringify(first.packageName)} already resolved it to ${kept} (version ${version(kept)}); `
-    + `every ${JSON.stringify(name)} row loads ${kept}`,
-  ]
-}
-
-/** Inputs a {@link ProfileRuntimeResolution} reuses to compute its successor. */
-interface ResolutionSource {
-  installAnchor: string
-  home: string
-  profileDir: string | undefined
-}
-
-/**
- * A runtime resolution that remembers the inputs it was computed from. Worker environment data carries only its
- * fields; the inputs stay private to the thread that computed it.
- */
-export class ProfileRuntimeResolution implements RuntimeResolution {
-  readonly profilesDir: string
-  readonly profileDir: string | undefined
-  readonly localPackageNames: readonly string[]
-  readonly entries: readonly RuntimeResolutionEntry[]
-  readonly bundlePlugins: readonly BundlePlugin[]
-  readonly linkedRoots: readonly LinkedRoot[]
-  /** One line per later bundle that binds a name another bundle holds, declares another range, and reaches another copy. */
-  readonly bundlePluginWarnings: readonly string[]
-  readonly #source: ResolutionSource
-
-  /**
-   * @param source - inputs of {@link createRuntimeResolution}, reused by {@link computeLatestResolution}.
-   * @param table - the computed package table.
-   * @param bundlePluginWarnings - the warnings recorded while `table.bundlePlugins` was bound.
-   */
-  constructor(source: ResolutionSource, table: RuntimeResolution, bundlePluginWarnings: readonly string[] = []) {
-    this.#source = source
-    this.profilesDir = table.profilesDir
-    this.profileDir = table.profileDir
-    this.localPackageNames = table.localPackageNames
-    this.entries = table.entries
-    this.bundlePlugins = table.bundlePlugins ?? []
-    this.linkedRoots = table.linkedRoots
-    this.bundlePluginWarnings = bundlePluginWarnings
-    Object.freeze(this)
-  }
-
-  /**
-   * Compute the latest generation from the same installation, profile directory, and Harness home, rereading the
-   * profile's manifest, bundle selection, and installed packages from disk, without retaining synthetic layers.
-   * With no profile directory, only installation packages are recomputed. This instance is unchanged.
-   * @returns a new resolution for the latest generation.
-   */
-  computeLatestResolution(): Promise<ProfileRuntimeResolution> {
-    const { installAnchor, home, profileDir } = this.#source
-    return createRuntimeResolution({
-      installAnchor, home,
-      ...profileDir === undefined ? {} : { profile: loadProfileDirectory('dsh', profileDir, installAnchor) },
-    })
-  }
-}
-
-/** Synthetic profiles used by direct callers may have no on-disk manifest. */
-function readOptionalProfileManifest(profile: Profile | undefined): ProfileManifest | undefined {
-  if (profile === undefined) return undefined
-  try {
-    return readPackageManifest(join(profile.dir, 'package.json'))
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
-    throw error
-  }
-}
-
-/** Return installed direct dependencies that Node resolves before profile fallback. */
-function installedProfilePackageNames(profile: Profile, manifest: ProfileManifest | undefined): string[] {
-  if (manifest === undefined) return []
-  return profileDependencyNames(manifest)
-    .filter(name => existsSync(join(profile.dir, 'node_modules', name, 'package.json')))
-}
-
-/** Collect the first resolvable package directory for each dependency name. */
-function dependencyClosure(
-  anchors: readonly string[], reserved: ReadonlySet<string>,
-  declarers?: Map<string, string>,
-  versions?: Map<string, string | undefined>,
-): Map<string, string> {
-  const links = new Map<string, string>()
-  const visited = new Set(reserved)
-  for (const anchor of anchors) {
-    const canonicalAnchor = join(realModuleDirectory(dirname(anchor)), basename(anchor))
-    const manifest = readPackageManifest(canonicalAnchor)
-    /* v8 ignore next -- an installable package manifest always declares its name */
-    if (manifest.name === undefined) continue
-    if (!visited.has(manifest.name)) {
-      visited.add(manifest.name)
-      links.set(manifest.name, dirname(canonicalAnchor))
-      declarers?.set(manifest.name, canonicalAnchor)
-      versions?.set(manifest.name, manifest.version)
-    }
-    const queue: { anchor: string; manifest: ProfileManifest }[] = [{ anchor: canonicalAnchor, manifest }]
-    for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
-      // Service Provider packages commonly expose Service Definitions as peers.
-      /* v8 ignore next -- an installable package manifest always declares dependencies or peers */
-      for (const dep of profileDependencyNames(next.manifest)) {
-        if (visited.has(dep)) continue
-        const dir = packageDirFromAnchor(next.anchor, dep)
-        // A declared-but-uninstalled dependency cannot be loader-visible.
-        if (dir === undefined) continue
-        visited.add(dep)
-        links.set(dep, dir)
-        declarers?.set(dep, next.anchor)
-        const manifestPath = join(realModuleDirectory(dir), 'package.json')
-        const dependencyManifest = readPackageManifest(manifestPath)
-        versions?.set(dep, dependencyManifest.version)
-        queue.push({ anchor: manifestPath, manifest: dependencyManifest })
-      }
-    }
-  }
-  return links
-}
-
-/** Collect packages carried by the profile's selected bundles that the installation does not supply. */
-function collectProfileScopePackages(
-  profile: Profile, installationPackageNames: ReadonlySet<string>,
-  declarers?: Map<string, string>,
-  versions?: Map<string, string | undefined>,
-): Map<string, string> {
-  const bundleAnchors = profile.layers
-    .filter(layer => !installationPackageNames.has(layer.packageName))
-    .map(layer => join(layer.packageDir, 'package.json'))
-  const bundleLinks = dependencyClosure(bundleAnchors, installationPackageNames, declarers, versions)
-  for (const layer of profile.layers) bundleLinks.delete(layer.packageName)
-  return bundleLinks
 }
 
 /**
@@ -642,7 +304,7 @@ export function readProfileManifest(binName: string, dir: string): ProfileManife
     throw new Error(`${binName}: failed to read profile manifest ${path}: ${String(error)}`)
   }
   // The field checks below validate the file data before trusting the parse type.
-  const parsed = JSON.parse(raw) as ProfileManifest | null
+  const parsed = parseManifest(raw, path) as ProfileManifest | null
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error(`${binName}: profile manifest ${path} must hold a JSON object`)
   }
@@ -658,52 +320,191 @@ export function writeProfileManifest(dir: string, manifest: ProfileManifest): vo
   writeFileSync(join(dir, 'package.json'), JSON.stringify(manifest, undefined, 2) + '\n')
 }
 
-/** Return whether two bundle lists have the same values in the same order. */
-function sameBundles(left: readonly string[], right: readonly string[]): boolean {
-  return left.length === right.length && left.every((value, index) => value === right[index])
+/**
+ * Read the two Profile-owned Bundle lists and reject ambiguous composition state.
+ * @param manifest - The Profile manifest that owns the Bundle composition.
+ * @returns The validated active and disabled Bundle lists.
+ */
+export function readProfileBundleState(manifest: ProfileManifest): ProfileBundleState {
+  const bundles = [...manifest.dsh?.profile?.bundles ?? []]
+  const disabledBundles = [...manifest.dsh?.profile?.disabledBundles ?? []]
+  for (const [label, values] of [['bundles', bundles], ['disabledBundles', disabledBundles]] as const) {
+    if (values.some(value => typeof value !== 'string' || value.length === 0)) {
+      throw new Error(`dsh: dsh.profile.${label} must contain non-empty package names`)
+    }
+    if (new Set(values).size !== values.length) {
+      throw new Error(`dsh: dsh.profile.${label} must not contain duplicates`)
+    }
+  }
+  const disabled = new Set(disabledBundles)
+  const overlap = bundles.find(packageName => disabled.has(packageName))
+  if (overlap !== undefined) {
+    throw new Error(`dsh: profile Bundle ${JSON.stringify(overlap)} cannot be both active and disabled`)
+  }
+  return { bundles, disabledBundles }
 }
 
-/** Return `manifest` with `dsh.profile.bundles` replaced, preserving all other fields. */
-function withBundles(manifest: ProfileManifest, bundles: readonly string[]): ProfileManifest {
+/**
+ * Atomically express the user's active/disabled intent without changing package installation.
+ * @param manifest - The Profile manifest to update immutably.
+ * @param packageName - The installed Profile Bundle package to update.
+ * @param enabled - Whether the Bundle should be active in the next Host generation.
+ * @returns The original manifest for an idempotent request, otherwise an updated manifest.
+ */
+export function setProfileBundleEnabled(
+  manifest: ProfileManifest,
+  packageName: string,
+  enabled: boolean,
+): ProfileManifest {
+  if (!(packageName in (manifest.dependencies ?? {}))) {
+    throw new Error(`dsh: cannot change uninstalled Profile Bundle ${JSON.stringify(packageName)}`)
+  }
+  const state = readProfileBundleState(manifest)
+  if (!state.bundles.includes(packageName) && !state.disabledBundles.includes(packageName)) {
+    throw new Error(`dsh: cannot change dependency ${JSON.stringify(packageName)} because it is not a Profile Bundle`)
+  }
+  if (enabled === state.bundles.includes(packageName)) return manifest
+  const bundles = state.bundles.filter(value => value !== packageName)
+  const disabledBundles = state.disabledBundles.filter(value => value !== packageName)
+  if (enabled) bundles.push(packageName)
+  else disabledBundles.push(packageName)
   return {
     ...manifest,
     dsh: {
       ...manifest.dsh,
-      profile: {
-        ...manifest.dsh?.profile,
-        bundles: [...bundles],
-      },
+      profile: { ...manifest.dsh?.profile, bundles, disabledBundles },
     },
   }
 }
 
 /**
- * Normalize an exact installation-owned bundle tuple to its shipped template,
- * preserving all other manifest fields. Other bundle lists remain untouched.
+ * Reconcile the ordered profile bundle list after a package-manager mutation.
+ *
+ * Only dependency-managed entries are added or removed. Shipped template and
+ * other user-managed bundles that were never dependencies remain untouched.
+ * Package inspection is supplied by the caller so CLI and Desktop mutations
+ * share the same deterministic state transition without sharing resolution or
+ * filesystem policy.
+ *
+ * @param before - Profile manifest captured before the package-manager mutation.
+ * @param after - Profile manifest written by the successful mutation.
+ * @param exportsBundle - Inspect one currently installed dependency for `dsh.bundle`.
+ * @returns The immutable reconciliation result and change details for caller diagnostics.
  */
-function normalizeShippedProfile(name: string, dir: string, manifest: ProfileManifest): ProfileManifest {
-  const installationOwned = INSTALLATION_OWNED_PROFILE_TUPLES[name]
-  const template = Object.hasOwn(PROFILE_TEMPLATES, name)
-    ? PROFILE_TEMPLATES[name as keyof typeof PROFILE_TEMPLATES]
-    : undefined
-  const bundles = manifest.dsh?.profile?.bundles
-  if (template === undefined || bundles === undefined) return manifest
-  const isRetiredTuple = installationOwned !== undefined && sameBundles(bundles, installationOwned)
-  if (!isRetiredTuple) return manifest
-  const normalized = withBundles(manifest, template.bundles)
-  writeProfileManifest(dir, normalized)
-  return normalized
+export function reconcileProfileBundles(
+  before: ProfileManifest,
+  after: ProfileManifest,
+  exportsBundle: (packageName: string) => boolean,
+): ProfileBundleReconciliation {
+  const beforeDependencies = new Set(Object.keys(before.dependencies ?? {}))
+  const dependencies = Object.keys(after.dependencies ?? {})
+  const dependencySet = new Set(dependencies)
+  const bundleStatus = new Map(dependencies.map(packageName => [packageName, exportsBundle(packageName)]))
+  const beforeState = readProfileBundleState(before)
+  const afterState = readProfileBundleState(after)
+  const bundles = [...afterState.bundles]
+  const disabledBundles = [...afterState.disabledBundles]
+  const addedBundles: string[] = []
+  const removedBundles: string[] = []
+  const addedPlainDependencies: string[] = []
+  const addedDisabledBundles: string[] = []
+  const removedDisabledBundles: string[] = []
+
+  // pnpm preserves the dsh section today, but the previous manifest is the
+  // user-intent authority if another package-manager version rewrites it.
+  for (const packageName of beforeState.disabledBundles) {
+    if (dependencySet.has(packageName) && bundleStatus.get(packageName) === true
+      && !disabledBundles.includes(packageName)) {
+      disabledBundles.push(packageName)
+      addedDisabledBundles.push(packageName)
+      const activeIndex = bundles.indexOf(packageName)
+      if (activeIndex !== -1) bundles.splice(activeIndex, 1)
+    }
+  }
+
+  for (const packageName of dependencies) {
+    if (bundleStatus.get(packageName) === true) {
+      const newlyInstalled = !beforeDependencies.has(packageName)
+      const intentionallyDisabled = !newlyInstalled && disabledBundles.includes(packageName)
+      if (newlyInstalled && disabledBundles.includes(packageName)) {
+        disabledBundles.splice(disabledBundles.indexOf(packageName), 1)
+        removedDisabledBundles.push(packageName)
+      }
+      if (!intentionallyDisabled && !bundles.includes(packageName)) {
+        bundles.push(packageName)
+        addedBundles.push(packageName)
+      }
+    } else if (!beforeDependencies.has(packageName)) {
+      addedPlainDependencies.push(packageName)
+    }
+  }
+
+  const reconciledBundles = bundles.filter((packageName) => {
+    const dependencyManaged = beforeDependencies.has(packageName) || dependencySet.has(packageName)
+    const remainsBundle = dependencySet.has(packageName) && bundleStatus.get(packageName) === true
+    if (!dependencyManaged || remainsBundle) return true
+    removedBundles.push(packageName)
+    return false
+  })
+  const reconciledDisabled = disabledBundles.filter((packageName) => {
+    const remainsBundle = dependencySet.has(packageName) && bundleStatus.get(packageName) === true
+    if (remainsBundle) return true
+    removedDisabledBundles.push(packageName)
+    return false
+  })
+  const active = new Set(reconciledBundles)
+  const overlapping = reconciledDisabled.find(packageName => active.has(packageName))
+  if (overlapping !== undefined) {
+    throw new Error(`dsh: profile Bundle ${JSON.stringify(overlapping)} cannot be both active and disabled`)
+  }
+  const changed = !sameBundles(afterState.bundles, reconciledBundles)
+    || !sameBundles(afterState.disabledBundles, reconciledDisabled)
+  const manifest = changed
+    ? {
+      ...after,
+      dsh: {
+        ...after.dsh,
+        profile: {
+          ...after.dsh?.profile,
+          bundles: reconciledBundles,
+          disabledBundles: reconciledDisabled,
+        },
+      },
+    }
+    : after
+  return {
+    manifest,
+    changed,
+    addedBundles,
+    removedBundles,
+    addedPlainDependencies,
+    addedDisabledBundles,
+    removedDisabledBundles,
+  }
+}
+
+/** Return whether two bundle lists have the same values in the same order. */
+function sameBundles(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((value, index) => value === right[index])
 }
 
 /**
- * Remove {@link RETIRED_BUNDLES} from a profile's bundle list, writing the
- * manifest back only when it listed one.
+ * Normalize an exact installation-owned bundle tuple to its shipped template
+ * while preserving every other manifest field. Any other list is user-owned.
  */
-function dropRetiredBundles(dir: string, manifest: ProfileManifest): ProfileManifest {
-  const bundles = manifest.dsh?.profile?.bundles ?? []
-  const kept = bundles.filter(bundle => !RETIRED_BUNDLES.has(bundle))
-  if (kept.length === bundles.length) return manifest
-  const normalized = withBundles(manifest, kept)
+function normalizeShippedProfile(name: string, dir: string, manifest: ProfileManifest): ProfileManifest {
+  const installationOwned = INSTALLATION_OWNED_PROFILE_TUPLES[name]
+  const current = PROFILE_TEMPLATES[name]
+  const bundles = manifest.dsh?.profile?.bundles
+  if (installationOwned === undefined || current === undefined || bundles === undefined
+    || !sameBundles(bundles, installationOwned)) return manifest
+  const normalized: ProfileManifest = {
+    ...manifest,
+    dsh: {
+      ...manifest.dsh,
+      profile: { ...manifest.dsh?.profile, bundles: [...current] },
+    },
+  }
   writeProfileManifest(dir, normalized)
   return normalized
 }
@@ -752,61 +553,10 @@ export function resolveBundleDir(
 }
 
 /**
- * Load an already initialized profile directory without resolving it through
- * the shared Harness home. This is used by application-owned profiles whose
- * package project and lifecycle belong to that application.
- * Retired bundles are removed from the stored bundle list first, rewriting the
- * manifest when it listed one. Unreadable bundles, unsupported Host platforms, and bundles whose own dsh requirements
- * the profile does not exempt are skipped
- * without changing the manifest and listed in `skippedBundles`; nothing is printed.
- * @param binName - the diagnostic prefix on thrown errors.
- * @param dir - absolute profile package directory.
- * @param installAnchor - absolute path of the owning dsh app's package.json.
- * @param options - `userLayer: false` skips reading `cordis.patch.yml`.
- * @returns the successfully loaded bundle layers and optional user patch layer.
- */
-export function loadProfileDirectory(
-  binName: string,
-  dir: string,
-  installAnchor: string,
-  options: { userLayer?: boolean } = {},
-): Profile {
-  const manifest = dropRetiredBundles(dir, migrateCuaBundle(dir, readProfileManifest(binName, dir),
-    () => resolveBundleDir(binName, '@deepseek-ai/dsh-web-app', installAnchor, dir)))
-  const bundles = manifest.dsh?.profile?.bundles ?? []
-  const layers: ProfileLayer[] = []
-  const skippedBundles: SkippedBundle[] = []
-  const exemptions = bundles.length === 0 ? {} : readProfileVersionExemptions(dir)
-  for (const packageName of bundles) {
-    try {
-      const packageDir = resolveBundleDir(binName, packageName, installAnchor, dir)
-      const bundleManifest = readProfileManifest(binName, packageDir)
-      const bundle = bundleManifest.dsh?.bundle
-      if (bundle === undefined) {
-        throw new Error(`${binName}: profile bundle ${JSON.stringify(packageName)} declares no dsh.bundle in its package.json`)
-      }
-      assertBundlePlatform(bundle.platforms, process.platform)
-      // A bundle is not a plugin row, so row admission never reads its own dsh requirements.
-      const issue = evaluatePluginCompatibility(bundleManifest, exemptions)
-      if (issue !== undefined && !issue.exempted) throw new Error(pluginCompatibilityWarning(issue))
-      const patchPaths = bundlePatchPaths(packageDir, bundle)
-      const patches = patchPaths.flatMap(patchPath => loadOverlayPatches(binName, patchPath))
-      layers.push({ packageName, packageDir, patchPaths, patches })
-    } catch (error) {
-      skippedBundles.push({ packageName, reason: String(error) })
-    }
-  }
-  const patchPath = join(dir, PROFILE_PATCH_FILENAME)
-  const patches = options.userLayer !== false && existsSync(patchPath)
-    ? loadOverlayPatches(binName, patchPath)
-    : []
-  return { name: basename(dir), dir, layers, patchPath, patches, skippedBundles }
-}
-
-/**
  * Load a profile: resolve every `dsh.profile.bundles` entry to its patch
- * layer and parse the profile's own patch file. Unreadable bundles, unsupported Host platforms,
- * and incompatible bundles are skipped and listed in `skippedBundles`; profile manifest and user patch errors still throw.
+ * layer and parse the profile's own patch file. A listed bundle without a
+ * `dsh.bundle` manifest fails loud — naming a bundle-less package as a layer
+ * is a misconfiguration, not "no patches".
  * @param binName - the diagnostic prefix on thrown errors.
  * @param name - the profile name.
  * @param installAnchor - absolute path of the dsh app's package.json (first resolution anchor).
@@ -822,19 +572,33 @@ export function loadProfile(
 ): Profile {
   const dir = resolveProfileDir(name, home)
   if (!existsSync(join(dir, 'package.json'))) {
-    const template = Object.hasOwn(PROFILE_TEMPLATES, name)
-      ? PROFILE_TEMPLATES[name as keyof typeof PROFILE_TEMPLATES]
-      : undefined
+    const template = PROFILE_TEMPLATES[name]
     if (template === undefined) {
       throw new Error(
         `${binName}: profile ${JSON.stringify(name)} does not exist; create it with 'dsh plugin --profile ${name} add <package>'`,
       )
     }
-    initProfile(dir, template.bundles)
+    initProfile(dir, template)
   }
-  removeLinkProjections(dir)
-  normalizeShippedProfile(name, dir, readProfileManifest(binName, dir))
-  return loadProfileDirectory(binName, dir, installAnchor, options)
+  const manifest = normalizeShippedProfile(name, dir, readProfileManifest(binName, dir))
+  // A hand-written profile manifest may omit the dsh section entirely.
+  const bundles = readProfileBundleState(manifest).bundles
+  const layers = bundles.map((packageName): ProfileLayer => {
+    const packageDir = resolveBundleDir(binName, packageName, installAnchor, dir)
+    const manifestPath = join(packageDir, 'package.json')
+    const bundleManifest = parseManifest(readFileSync(manifestPath, 'utf8'), manifestPath)
+    const declared = bundleManifest.dsh?.bundle?.patch
+    if (declared === undefined) {
+      throw new Error(`${binName}: profile bundle ${JSON.stringify(packageName)} declares no dsh.bundle in its package.json`)
+    }
+    const patchPath = join(packageDir, declared)
+    return { packageName, packageDir, patchPath, patches: loadOverlayPatches(binName, patchPath) }
+  })
+  const patchPath = join(dir, PROFILE_PATCH_FILENAME)
+  const patches = options.userLayer !== false && existsSync(patchPath)
+    ? loadOverlayPatches(binName, patchPath)
+    : []
+  return { name, dir, layers, patchPath, patches }
 }
 
 /**
@@ -851,5 +615,5 @@ export function composeEntries(
   return applyEntryPatches([], structuredClone(layers.flat()), (message: string, ...args: unknown[]) => {
     let index = 0
     warn(message.replace(/%C/g, () => JSON.stringify(args[index++])))
-  }).data
+  })
 }

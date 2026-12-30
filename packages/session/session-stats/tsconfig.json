@@ -15,13 +15,13 @@
       "path": "../../../vendor/cordis"
     },
     {
+      "path": "../../runtime-diagnostics/invariants"
+    },
+    {
       "path": "../../llm/llm"
     },
     {
       "path": "../../core/session"
-    },
-    {
-      "path": "../../core/session-store"
     },
     {
       "path": "../session-projection"

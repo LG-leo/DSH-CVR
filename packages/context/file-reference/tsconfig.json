@@ -1,11 +1,21 @@
 {
-  "files": [],
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": [
+    "src"
+  ],
   "references": [
     {
-      "path": "./tsconfig.host.json"
+      "path": "../../../vendor/cordis"
     },
     {
-      "path": "./tsconfig.client.json"
+      "path": "../../core/agent"
+    },
+    {
+      "path": "../../runtime-diagnostics/invariants"
     }
   ]
 }

@@ -1,12 +1,8 @@
-import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
-import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
-import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { MemorySessionDataService, createUnpublishedSession, unsupportedModel, provideWorkingDirectoryFixture, unsupportedInbox, registerTestAgent } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import type { ToolCallId } from '@deepseek-ai/dsh-llm'
-import { SESSION_FORMAT_VERSION, type SessionId } from '@deepseek-ai/dsh-session'
-import AgentRegistry from '@deepseek-ai/dsh-agent'
+import { CallId } from '@deepseek-ai/dsh-llm'
+import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import AgentRegistry, { Inbox } from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import TerminalSessionService from '@deepseek-ai/dsh-terminal'
 import type {
@@ -22,46 +18,39 @@ import type {
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRegistry from '@deepseek-ai/dsh-tools'
 import * as ToolPwshPersistent from '@deepseek-ai/dsh-tool-pwsh-persistent'
-import { brandString } from '@deepseek-ai/dsh-brand'
 
 const contexts: Context[] = []
 let callNumber = 0
 
 afterEach(async () => {
   for (const ctx of contexts.splice(0)) await ctx.fiber.dispose()
-  vi.restoreAllMocks()
 })
 
-async function agent(ctx: Context, cwd: string | undefined): Promise<Agent> {
-  const id = brandString<SessionId>(`persistent-pwsh-owner-${callNumber}`)
+function agent(ctx: Context, cwd: string | undefined): Agent {
+  const id = SessionId(`persistent-pwsh-owner-${callNumber}`)
   const scope = ctx.plugin(() => {})
-  const session = await createUnpublishedSession(ctx, {
-    id, seed: [], header: {
-      version: SESSION_FORMAT_VERSION,
-      id,
-      createdAt: 0,
-      isSeeded: false,
-      ...cwd === undefined ? {} : { cwd },
-    },
+  const session = Session.create(id, [], {
+    version: 0,
+    id,
+    createdAt: 0,
+    ...cwd === undefined ? {} : { cwd },
   })
   const value: Agent = {
     id,
     options: {},
     session,
-    model: unsupportedModel(),
-    inbox: unsupportedInbox(),
+    inbox: new Inbox(session, { inserted: () => {}, discarded: () => {}, claimed: () => {} }),
     status: 'idle',
     ctx: scope.ctx,
     send: () => {},
     followup: () => {},
-    wake: () => {},
     steer: () => ({ outcome: Promise.resolve({ status: 'rejected' as const }) }),
     inject: () => {},
     cancel() {},
     runMaintenance: task => task(new AbortController().signal),
     whenIdle: () => Promise.resolve(),
   }
-  await registerTestAgent(ctx, value)
+  ctx.agents.register(value)
   return value
 }
 
@@ -75,9 +64,9 @@ function call(
   command: string,
   signal = new AbortController().signal,
 ) {
-  return executeToolFixture(ctx, {
+  return ctx.tools.execute({
     signal,
-    callId: brandString<ToolCallId>(`persistent-pwsh-${++callNumber}`),
+    callId: CallId(`persistent-pwsh-${++callNumber}`),
     name: 'pwsh',
     arguments: { command },
     ...owner === undefined ? {} : { agent: owner },
@@ -100,9 +89,9 @@ type StubMode =
   | 'nonzero'
   | 'torn-status'
   | 'finish-torn-status'
-  | 'status-tail'
-  | 'continue-status-tail'
   | 'end-only'
+  | 'init-exit'
+  | 'init-timeout'
   | 'spawn-error'
   | 'send-error'
   | 'prompt-after-idle'
@@ -117,7 +106,7 @@ const START_PATTERN = /__DSH_PERSISTENT_PWSH_START_[^_]+(?:-[^_]+)*__/
 const END_PATTERN = /__DSH_PERSISTENT_PWSH_END_[^:]+:/
 
 class StubTerminalSession implements TerminalBackendSession {
-  readonly motd = 'stub> '
+  readonly motd = '__DSH_PERSISTENT_PWSH_PROMPT__ '
   readonly pid = 123
   statusValue: TerminalSessionStatus = { kind: 'running' }
   scrollback = this.motd
@@ -127,8 +116,6 @@ class StubTerminalSession implements TerminalBackendSession {
   pendingText = ''
   historyTruncated = false
   throwOnSend = false
-  largeOutput = 'x'.repeat(100)
-  statusChunks: string[] = []
 
   constructor(mode: StubMode) {
     this.mode = mode
@@ -136,6 +123,16 @@ class StubTerminalSession implements TerminalBackendSession {
 
   startSend(request: TerminalSendRequest): TerminalSendOperation {
     this.sends += 1
+    if (request.text.startsWith('function prompt')) {
+      if (this.mode === 'init-exit') {
+        this.statusValue = { kind: 'exited', exitCode: 1, signal: null }
+        return this.operation(Promise.resolve(this.result('', 'session_exit')))
+      }
+      if (this.mode === 'init-timeout') {
+        return this.operation(Promise.resolve(this.result('', 'timeout')))
+      }
+      return this.operation(Promise.resolve(this.result(this.motd, 'stdin_read')))
+    }
     if (this.mode === 'send-error') throw new Error('stub send failed')
     if (this.throwOnSend) throw new Error('PTY session has exited')
     if (this.mode === 'wait-for-abort' || this.mode === 'end-on-abort') {
@@ -201,15 +198,6 @@ class StubTerminalSession implements TerminalBackendSession {
       const incremental = `${start ?? ''}\nincrement\n${this.motd}`
       return this.operation(Promise.resolve(this.result(this.motd, 'stdin_read')), incremental)
     }
-    if (this.mode === 'status-tail' || this.mode === 'continue-status-tail') {
-      const prefix = this.mode === 'status-tail' ? `${start ?? ''}\nkept  \ndsh> \n${end ?? ''}` : ''
-      const fragment = this.statusChunks.shift()
-      if (fragment === undefined) throw new Error('missing scripted completion fragment')
-      const output = prefix + fragment
-      this.mode = this.statusChunks.length > 0 ? 'continue-status-tail' : 'send-error'
-      this.scrollback += output
-      return this.operation(Promise.resolve(this.result(output, 'inferred_idle')))
-    }
     if (this.mode === 'torn-status') {
       const output = `${start ?? ''}\nhello from stub\n${end ?? ''}`
       this.scrollback += output
@@ -227,7 +215,7 @@ class StubTerminalSession implements TerminalBackendSession {
       return this.operation(Promise.resolve(this.result(output, 'stdin_read')))
     }
     const commandOutput = this.mode === 'large'
-      ? this.largeOutput
+      ? 'x'.repeat(100)
       : this.mode === 'nonzero' ? ''
         : this.mode === 'prompt-collision' ? this.motd
           : 'hello from stub'
@@ -325,19 +313,15 @@ async function setup(
   initialMode: StubMode = 'normal',
 ) {
   const ctx = new Context()
-  provideWorkingDirectoryFixture(ctx)
   contexts.push(ctx)
-  await ctx.plugin(MemorySessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRegistry)
-  await ctx.plugin(NativeToolRegistry)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(TerminalSessionService)
   const stub = stubBackend(initialMode)
   ctx.terminals.registerBackend(stub.backend)
   const fiber = await ctx.plugin(ToolPwshPersistent, config)
-  return { ctx, stub, fiber, owner: await agent(ctx, '/workspace') }
+  return { ctx, stub, fiber, owner: agent(ctx, '/workspace') }
 }
 
 describe('tool-pwsh-persistent', () => {
@@ -346,8 +330,8 @@ describe('tool-pwsh-persistent', () => {
       backendType: 'stub',
       description: 'deployment-specific persistent shell',
     })
-    const schema = ctx.tools.getAll()[0]
-    expect(ctx.tools.getAll().map(item => item.name)).toEqual(['pwsh'])
+    const schema = ctx.tools.schemas()[0]
+    expect(ctx.tools.schemas().map(item => item.name)).toEqual(['pwsh'])
     expect(schema?.description).toBe('deployment-specific persistent shell')
     expect(schema?.parameters).toMatchObject({
       required: ['command'],
@@ -359,14 +343,14 @@ describe('tool-pwsh-persistent', () => {
     expect(text(await call(ctx, owner, 'Write-Output one'))).toBe('hello from stub')
     expect(text(await call(ctx, owner, 'Write-Output two'))).toBe('hello from stub')
     expect(stub.sessions).toHaveLength(1)
-    expect(stub.sessions[0]?.sends).toBe(2)
+    expect(stub.sessions[0]?.sends).toBe(3)
 
-    const ownerWithoutCwd = await agent(ctx, undefined)
+    const ownerWithoutCwd = agent(ctx, undefined)
     expect(text(await call(ctx, ownerWithoutCwd, 'pwd'))).toBe('hello from stub')
     expect(stub.sessions).toHaveLength(2)
 
     await fiber.dispose()
-    expect(ctx.tools.getAll()).toEqual([])
+    expect(ctx.tools.schemas()).toEqual([])
     expect(ctx.tools.get('pwsh')).toBeUndefined()
   })
 
@@ -381,7 +365,7 @@ describe('tool-pwsh-persistent', () => {
     expect(result).not.toContain('Invoke-Expression')
   })
 
-  it("preserves command output that equals the backend's prompt text", async () => {
+  it('preserves command output that equals the private shell prompt', async () => {
     const { ctx, owner, stub } = await setup({ backendType: 'stub' })
     await call(ctx, owner, 'warm up')
     const session = stub.sessions[0]!
@@ -389,53 +373,6 @@ describe('tool-pwsh-persistent', () => {
     session.mode = 'prompt-collision'
     expect(text(await call(ctx, owner, 'complete prompt collision'))).toBe(session.motd)
   })
-
-  it.each([
-    ['0  \r\n', 0],
-    ['7  \r\n', 7],
-    ['0 \n', 0],
-    ['7    \n', 7],
-  ] as const)('accepts ASCII-padded completion status %j without changing output', async (tail, exitCode) => {
-    const { ctx, owner, stub } = await setup({ backendType: 'stub' })
-    await call(ctx, owner, 'warm up')
-    const session = stub.sessions[0]!
-    session.mode = 'status-tail'
-    session.statusChunks = [tail]
-
-    const result = await call(ctx, owner, 'padded completion')
-    expect(result.isError).not.toBe(true)
-    expect(text(result)).toBe('kept  \ndsh> ' + (exitCode === 0 ? '' : `\n[exit code: ${exitCode}]`))
-    expect(session.sends).toBe(2)
-  })
-
-  it.each([0, 1, 2, 3, 4])('waits for the complete padded status newline at split %i', async (split) => {
-    const { ctx, owner, stub } = await setup({ backendType: 'stub' })
-    await call(ctx, owner, 'warm up')
-    const session = stub.sessions[0]!
-    session.mode = 'status-tail'
-    const tail = '7  \r\n'
-    session.statusChunks = [tail.slice(0, split), tail.slice(split)]
-    const send = vi.spyOn(session, 'startSend')
-
-    expect(text(await call(ctx, owner, 'split completion'))).toBe('kept  \ndsh> \n[exit code: 7]')
-    expect(send).toHaveBeenCalledTimes(2)
-    expect(send.mock.calls[1]?.[0]).toMatchObject({ text: '', submit: false })
-  })
-
-  it.each(['0\t\n', '0\u00a0\n', '0\v\n', '0  ', '0  \r', '0junk\n', ' 0\n', '-1\n', '+1\n', "' + $__s)\n"])(
-    'does not accept unsupported completion status %j', async (tail) => {
-      const { ctx, owner, stub } = await setup({ backendType: 'stub' })
-      await call(ctx, owner, 'warm up')
-      const session = stub.sessions[0]!
-      session.mode = 'status-tail'
-      session.statusChunks = [tail]
-
-      const result = await call(ctx, owner, 'invalid completion')
-      expect(result.isError).toBe(true)
-      expect(text(result)).toContain('stub send failed')
-      expect(session.sends).toBe(3)
-    },
-  )
 
   it('reports the exit path when the shell exits between send settlement and the next poll', async () => {
     const { ctx, owner, stub } = await setup({ backendType: 'stub' })
@@ -452,7 +389,7 @@ describe('tool-pwsh-persistent', () => {
     expect(stub.sessions).toHaveLength(2)
   })
 
-  it('handles inferred idle, stdin_read fallback, shell exit, clipping, and cleanup', async () => {
+  it('handles inferred idle, prompt fallback, shell exit, clipping, and cleanup', async () => {
     const { ctx, owner, stub, fiber } = await setup({
       backendType: 'stub',
       maxOutputChars: 10,
@@ -465,22 +402,18 @@ describe('tool-pwsh-persistent', () => {
 
     session.mode = 'incremental-fallback'
     session.scrollback = ''
-    expect(text(await call(ctx, owner, 'incremental fallback'))).toContain('increment')
+    expect(text(await call(ctx, owner, 'incremental fallback'))).toBe('increment')
 
     session.mode = 'prompt-only'
     const promptFallback = text(await call(ctx, owner, 'bad {'))
     expect(promptFallback).toContain('pwsh: synt')
+    expect(promptFallback).not.toContain('DSH_PERSISTENT_PWSH_PROMPT')
 
     session.mode = 'prompt-crlf'
     session.scrollback = ''
     const crlfPromptFallback = text(await call(ctx, owner, 'bad {'))
     expect(crlfPromptFallback).toContain('pwsh: synt')
-
-    // The stdin_read fallback returns captured output without resetting the
-    // shell, so later calls keep the same session; the README names the
-    // interactive-child consequence of that retention.
-    expect(session.closed).toEqual([])
-    expect(stub.sessions).toHaveLength(1)
+    expect(crlfPromptFallback).not.toContain('DSH_PERSISTENT_PWSH_PROMPT')
 
     session.mode = 'end-only'
     session.scrollback = ''
@@ -517,20 +450,6 @@ describe('tool-pwsh-persistent', () => {
     await ctx.terminals.kill(owner, externallyClosed!, 'external cleanup')
     await fiber.dispose()
     expect(stub.sessions[2]?.closed).toEqual(['external cleanup'])
-  })
-
-  it('clips a split surrogate pair instead of leaving a lone half', async () => {
-    const { ctx, owner, stub } = await setup({ backendType: 'stub', maxOutputChars: 10 })
-    await call(ctx, owner, 'warm up')
-    const session = stub.sessions[0]!
-    session.mode = 'large'
-    // The tenth code unit is the emoji's high surrogate.
-    session.largeOutput = `${'x'.repeat(9)}😀tail`
-
-    const rendered = text(await call(ctx, owner, 'emoji'))
-
-    expect(rendered.startsWith(`${'x'.repeat(9)}<response clipped>`)).toBe(true)
-    expect(rendered).not.toContain('\uD83D')
   })
 
   it('waits for status digits after a torn completion marker', async () => {
@@ -580,7 +499,7 @@ describe('tool-pwsh-persistent', () => {
     expect(text(await call(ctx, owner, 'paged output'))).toBe('hello from stub')
   })
 
-  it('returns a stdin_read fallback reached after multiple polling rounds', async () => {
+  it('sanitizes a prompt fallback reached after multiple polling rounds', async () => {
     const { ctx, owner, stub } = await setup({ backendType: 'stub', maxOutputChars: 1_000 })
     await call(ctx, owner, 'warm up')
     const session = stub.sessions[0]!
@@ -589,8 +508,7 @@ describe('tool-pwsh-persistent', () => {
     const result = text(await call(ctx, owner, 'bad {'))
     expect(result).toContain('partial syntax output')
     expect(result).toContain('pwsh: syntax error')
-    // The backend owns the prompt text, so the fallback retains it verbatim.
-    expect(result.endsWith('stub> ')).toBe(true)
+    expect(result).not.toContain('DSH_PERSISTENT_PWSH_PROMPT')
     expect(result).not.toContain('DSH_PERSISTENT_PWSH_START')
   })
 
@@ -624,162 +542,25 @@ describe('tool-pwsh-persistent', () => {
       const controller = new AbortController()
       const cancelled = call(ctx, owner, 'hang', controller.signal)
       const queued = call(ctx, owner, 'after cancellation')
-      try {
-        await expect.poll(() => stub.sessions[0]!.sends).toBe(2)
-        controller.abort({ kind: 'user' })
+      setTimeout(() => {
+        controller.abort(new Error('caller stopped'))
+      }, 5)
 
-        const result = await cancelled
-        expect(result).toMatchObject({
-          isError: true,
-          error: { message: 'tool call aborted', info: { name: 'AbortError', code: 'ABORTED' } },
-        })
-        expect(text(result)).toBe('Error: tool call aborted')
-        expect(text(await queued)).toBe('hello from stub')
-        expect(stub.sessions[0]?.closed).toContain('persistent pwsh command aborted')
-        expect(stub.sessions).toHaveLength(2)
-      } finally {
-        controller.abort({ kind: 'user' })
-        await Promise.all([cancelled, queued])
-      }
+      expect((await cancelled).isError).toBe(true)
+      expect(text(await queued)).toBe('hello from stub')
+      expect(stub.sessions[0]?.closed).toContain('persistent pwsh command aborted')
+      expect(stub.sessions).toHaveLength(2)
     },
   )
 
-  it('settles an aborted queued call without sending it to a replacement shell', async () => {
-    const { ctx, owner, stub } = await setup({ backendType: 'stub' })
-    await call(ctx, owner, 'warm up')
-    const session = stub.sessions[0]!
-    session.mode = 'wait-for-abort'
-    const runningController = new AbortController()
-    // Dispatch observation distinguishes the tool's queue from cancellation before tool entry.
-    const execute = vi.spyOn(ctx.tools.get('pwsh', owner)!, 'execute')
-    const queuedController = new AbortController()
-    const running = call(ctx, owner, 'hang', runningController.signal)
-    const queued = call(ctx, owner, 'never sent', queuedController.signal)
-    try {
-      await expect.poll(() => session.sends).toBe(2)
-      await expect.poll(() => execute.mock.calls.length).toBe(2)
-      queuedController.abort({ kind: 'user' })
-      runningController.abort({ kind: 'user' })
-      const result = await queued
-      expect(text(result)).toBe('Error: tool call aborted')
-      expect(result.error?.info).toEqual({ name: 'AbortError', code: 'ABORTED' })
-      expect(session.sends).toBe(2)
-      expect(stub.sessions).toHaveLength(1)
-      expect(session.closed).toContain('persistent pwsh command aborted')
-    } finally {
-      runningController.abort({ kind: 'user' })
-      queuedController.abort({ kind: 'user' })
-      await Promise.all([running, queued])
-    }
-  })
-
-
-  it('settles cancellation during the first spawn and releases queued work', async () => {
-    const { ctx, owner, stub } = await setup()
-    const started = Promise.withResolvers<undefined>()
-    const finishSpawn = Promise.withResolvers<undefined>()
-    const spawn = stub.backend.spawn.bind(stub.backend)
-    vi.spyOn(stub.backend, 'spawn').mockImplementationOnce(async (spec) => {
-      started.resolve(undefined)
-      await finishSpawn.promise
-      spec.signal?.throwIfAborted()
-      return spawn(spec)
-    })
-    const controller = new AbortController()
-    const cancelled = call(ctx, owner, 'never started', controller.signal)
-    const queued = call(ctx, owner, 'after cancellation')
-    try {
-      await started.promise
-      controller.abort({ kind: 'user' })
-      finishSpawn.resolve(undefined)
-      const result = await cancelled
-      expect(text(result)).toBe('Error: tool call aborted')
-      expect(result.error?.info).toEqual({ name: 'AbortError', code: 'ABORTED' })
-      expect(text(await queued)).toBe('hello from stub')
-      expect(stub.sessions).toHaveLength(1)
-    } finally {
-      controller.abort({ kind: 'user' })
-      finishSpawn.resolve(undefined)
-      await Promise.all([cancelled, queued])
-    }
-  })
-
-  it('waits for rollback when a cancelled spawn returns a shell', async () => {
-    const { ctx, owner, stub } = await setup()
-    const started = Promise.withResolvers<undefined>()
-    const finishSpawn = Promise.withResolvers<TerminalBackendSession>()
-    const closing = Promise.withResolvers<undefined>()
-    const finishClose = Promise.withResolvers<undefined>()
-    const session = new StubTerminalSession('normal')
-    const close = session.close.bind(session)
-    vi.spyOn(session, 'close').mockImplementation(async (reason) => {
-      closing.resolve(undefined)
-      await finishClose.promise
-      await close(reason)
-    })
-    vi.spyOn(stub.backend, 'spawn').mockImplementationOnce(() => {
-      started.resolve(undefined)
-      return finishSpawn.promise
-    })
-    const controller = new AbortController()
-    let settled = false
-    const cancelled = call(ctx, owner, 'never initialized', controller.signal).then((result) => {
-      settled = true
-      return result
-    })
-    try {
-      await started.promise
-      controller.abort({ kind: 'user' })
-      finishSpawn.resolve(session)
-      await closing.promise
-      expect(settled).toBe(false)
-      expect(session.sends).toBe(0)
-      finishClose.resolve(undefined)
-      const result = await cancelled
-      expect(text(result)).toBe('Error: tool call aborted')
-      expect(result.error?.info?.code).toBe('ABORTED')
-      expect(session.closed).toContain('PTY spawn rolled back')
-      expect(ctx.terminals.list(owner)).toEqual([])
-    } finally {
-      controller.abort({ kind: 'user' })
-      finishSpawn.resolve(session)
-      finishClose.resolve(undefined)
-      await cancelled
-    }
-  })
-
-  it.each(['command', 'cleanup'] as const)('preserves a distinct %s failure during cancellation', async (phase) => {
-    const { ctx, owner } = await setup()
-    await call(ctx, owner, 'warm up')
-    const controller = new AbortController()
-    const failure = new Error(`${phase} failed`)
-    vi.spyOn(ctx.terminals, 'startSend').mockImplementationOnce(() => {
-      controller.abort({ kind: 'user' })
-      throw phase === 'cleanup' ? new Error('send failed') : failure
-    })
-    if (phase === 'cleanup') vi.spyOn(ctx.terminals, 'kill').mockRejectedValueOnce(failure)
-    const result = await call(ctx, owner, 'fails', controller.signal)
-    expect(result.isError).toBe(true)
-    expect(text(result)).toBe(`Error: ${phase} failed`)
-    expect(result.error?.info?.code).not.toBe('ABORTED')
-  })
-
-  it('keeps a spawn deadline failure distinct from caller cancellation', async () => {
-    const { ctx, owner, stub } = await setup({ backendType: 'stub', timeoutMs: 10 })
-    const spawn = stub.backend.spawn.bind(stub.backend)
-    vi.spyOn(stub.backend, 'spawn').mockImplementationOnce(async (spec) => {
-      await new Promise<void>((resolve) => { spec.signal!.addEventListener('abort', () => { resolve() }, { once: true }) })
-      spec.signal?.throwIfAborted()
-      return spawn(spec)
-    })
-    const controller = new AbortController()
-    const result = await call(ctx, owner, 'never started', controller.signal)
-    expect(controller.signal.aborted).toBe(false)
-    expect(result.isError).toBe(true)
-    expect(text(result)).toContain('PERSISTENT_PWSH_TIMEOUT')
-    expect(result.error?.info?.code).not.toBe('ABORTED')
-    expect(stub.sessions).toEqual([])
-  })
+  it.each(['init-exit', 'init-timeout'] as const)(
+    'fails initialization and closes the unusable shell for %s',
+    async (mode) => {
+      const { ctx, owner, stub } = await setup({ backendType: 'stub' }, mode)
+      expect((await call(ctx, owner, 'pwd')).isError).toBe(true)
+      expect(stub.sessions[0]?.closed).toContain('persistent pwsh initialization failed')
+    },
+  )
 
   it('clears a failed spawn without trying to close an unpublished shell', async () => {
     const { ctx, owner, stub } = await setup({ backendType: 'stub' }, 'spawn-error')
@@ -799,13 +580,9 @@ describe('tool-pwsh-persistent', () => {
 
   it('cancels and awaits a pending shell spawn when the plugin is disposed', async () => {
     const ctx = new Context()
-    provideWorkingDirectoryFixture(ctx)
     contexts.push(ctx)
-    await ctx.plugin(MemorySessionDataService)
-    await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRegistry)
-    await ctx.plugin(NativeToolRegistry)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(TerminalSessionService)
     const spawnStarted = Promise.withResolvers<undefined>()
@@ -824,7 +601,7 @@ describe('tool-pwsh-persistent', () => {
       }),
     })
     const fiber = await ctx.plugin(ToolPwshPersistent, { backendType: 'slow' })
-    const owner = await agent(ctx, '/workspace')
+    const owner = agent(ctx, '/workspace')
     const running = call(ctx, owner, 'pwd')
     await spawnStarted.promise
     await fiber.dispose()
@@ -835,13 +612,8 @@ describe('tool-pwsh-persistent', () => {
 
   it('rejects invalid config and invalid calls', async () => {
     const { ctx, owner, stub } = await setup()
-    expect(await call(ctx, undefined, 'pwd')).toMatchObject({
-      isError: true,
-      error: { info: { name: 'ToolContextUnavailableError', code: 'TOOL_CONTEXT_UNAVAILABLE' } },
-    })
-    const blank = await call(ctx, owner, ' ')
-    expect(text(blank)).toContain('command must be a non-empty string')
-    expect(blank).toMatchObject({ isError: true, error: { info: { name: 'ToolArgsError', code: 'INVALID_ARGS' } } })
+    expect((await call(ctx, undefined, 'pwd')).isError).toBe(true)
+    expect(text(await call(ctx, owner, ' '))).toContain('command must be a non-empty string')
 
     const controller = new AbortController()
     controller.abort(new Error('caller stopped'))

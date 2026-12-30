@@ -1,43 +1,21 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {
-  ConversationMatch, ConversationNodeContext, ConversationNodeDefinition, StartedToolCall,
-  ToolResultNode,
-} from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type {} from '@deepseek-ai/dsh-tool-registry-ptc/client'
-import { PartialArguments } from '@deepseek-ai/dsh-util-values'
+  ConversationMatch, ConversationNodeContext, ConversationNodeDefinition,
+  RunningToolCall, ToolCallBlock, ToolResultNode,
+} from '@deepseek-ai/dsh-client-runtime/client'
+import type {} from '@deepseek-ai/dsh-tools/types'
 import { trajectoryNode } from './trajectory-definition-common.ts'
 
 /* jscpd:ignore-start -- Target-owned Definitions intentionally keep their event
- * state machines independent. See ../../../../../docs/subsystems/conversation.md. */
+ * state machines independent; see ../../../../../.agents/notes/implemented/
+ * architecture/2026-08-09-client-conversation-node-assembly.md. */
 const MAX_DEPTH = 256
 
-type ToolCallBlock = StartedToolCall | ToolResultNode
-
-/**
- * Fold State of one root Tool call. Dispatch and root-result updates mutate it in place and return the same
- * object, as the Assembler update rule in the Note above permits.
- */
 interface ToolState {
-  rootId: string
-  /** Root and dispatch calls accumulated by incremental updates. */
-  tree: DispatchTree
-}
-
-/**
- * Root and nested dispatch calls, mutated in place
- * ([rationale](../../../../../.agents/notes/archived/bug-fix/2026-11-27-ptc-dispatch-fold-quadratic.md)).
- * Published Tool call blocks carry their own arrays and never alias this tree.
- */
-interface DispatchTree {
-  /** Latest block of the root and of each accepted child, keyed by call id. */
-  calls: Map<string, ToolCallBlock>
-  /** Child call ids of each parent, in first-attachment order. */
-  children: Map<string, string[]>
-  parents: Map<string, string>
-}
-
-function dispatchTree(root: ToolCallBlock): DispatchTree {
-  return { calls: new Map([[root.callId, root]]), children: new Map(), parents: new Map() }
+  readonly rootId: string
+  readonly calls: ReadonlyMap<string, ToolCallBlock>
+  readonly children: ReadonlyMap<string, readonly string[]>
+  readonly parents: ReadonlyMap<string, string>
 }
 
 interface DispatchData {
@@ -46,47 +24,44 @@ interface DispatchData {
   readonly name: string
   readonly arguments: unknown
   readonly isError?: boolean
-  readonly error?: ToolResultNode['error']
   readonly content?: ToolResultNode['content']
-  readonly meta?: ToolResultNode['meta']
 }
 
-function rootCall(match: ConversationMatch): StartedToolCall {
+function rootCall(match: ConversationMatch): RunningToolCall {
   if (match.event.type !== 'tool/call') {
     throw new Error('trajectory-tool-call start requires tool/call')
   }
   return {
-    phase: 'start',
     callId: String(match.event.data.callId),
     name: match.event.data.name,
     argsRaw: match.event.data.arguments,
-    args: PartialArguments.fromText(match.event.data.arguments),
     turn: match.event.data.turn,
     step: match.event.data.step,
     time: match.event.time,
+    callView: match.view?.for === 'call' ? match.view.view : null,
     subCalls: [],
   }
 }
 
 function rootResult(
   match: ConversationMatch,
-  previous?: StartedToolCall,
+  previous?: RunningToolCall,
 ): ToolResultNode | undefined {
   if (match.event.type !== 'tool/result') return undefined
-  const message = match.event.data.message
+  const result = match.event.data.message.content[0]
   return {
     kind: 'tool-result',
     seq: match.event.seq,
     time: match.event.time,
-    callId: String(message.source.callId),
-    name: previous?.name ?? '',
-    args: previous?.args ?? PartialArguments.EMPTY,
+    callId: String(match.event.data.message.source.callId),
     call: previous === undefined ? null : { name: previous.name, argsRaw: previous.argsRaw },
     callTime: previous?.time ?? null,
-    content: message.content,
-    isError: message.isError === true,
+    content: result.content,
+    isError: result.isError === true,
     ...(match.event.data.error === undefined ? {} : { error: match.event.data.error }),
     meta: match.event.data.meta,
+    callView: previous?.callView ?? null,
+    resultView: match.view?.for === 'result' ? match.view.view : null,
     subCalls: [],
   }
 }
@@ -101,17 +76,15 @@ function locationStep(match: ConversationMatch): number {
   return match.location.kind === 'step' ? match.location.step.step : 0
 }
 
-function childCall(match: ConversationMatch, data: DispatchData): StartedToolCall {
+function childCall(match: ConversationMatch, data: DispatchData): RunningToolCall {
   return {
-    phase: 'start',
     callId: data.subCallId,
-    parentCallId: data.parentCallId,
     name: data.name,
     argsRaw: JSON.stringify(data.arguments),
-    args: PartialArguments.fromObject(data.arguments),
     turn: locationTurn(match),
     step: locationStep(match),
     time: match.event.time,
+    callView: null,
     subCalls: [],
   }
 }
@@ -126,22 +99,18 @@ function childResult(
     seq: match.event.seq,
     time: match.event.time,
     callId: data.subCallId,
-    parentCallId: data.parentCallId,
-    name: data.name,
-    args: previous?.args ?? PartialArguments.fromObject(data.arguments),
     call: { name: data.name, argsRaw: JSON.stringify(data.arguments) },
     callTime: previous === undefined || 'kind' in previous ? null : previous.time,
     content: data.content ?? [],
-    meta: data.meta,
     isError: data.isError === true,
-    ...(data.error === undefined ? {} : { error: data.error }),
+    callView: null,
+    resultView: null,
     subCalls: [],
   }
 }
 
 function acceptsEdge(state: ToolState, parent: string, child: string): boolean {
-  const tree = state.tree
-  if (parent === child || tree.parents.has(child)) return false
+  if (parent === child || state.parents.has(child)) return false
   let cursor: string | undefined = parent
   let parentDepth = 0
   const ancestors = new Set<string>()
@@ -149,7 +118,7 @@ function acceptsEdge(state: ToolState, parent: string, child: string): boolean {
     if (cursor === child || ancestors.has(cursor)) return false
     ancestors.add(cursor)
     parentDepth++
-    cursor = tree.parents.get(cursor)
+    cursor = state.parents.get(cursor)
   }
   const pending = [{ callId: child, depth: 1 }]
   const descendants = new Set<string>()
@@ -158,7 +127,7 @@ function acceptsEdge(state: ToolState, parent: string, child: string): boolean {
     if (descendants.has(candidate.callId)) return false
     descendants.add(candidate.callId)
     subtreeDepth = Math.max(subtreeDepth, candidate.depth)
-    for (const nested of tree.children.get(candidate.callId) ?? []) {
+    for (const nested of state.children.get(candidate.callId) ?? []) {
       pending.push({ callId: nested, depth: candidate.depth + 1 })
     }
   }
@@ -167,25 +136,25 @@ function acceptsEdge(state: ToolState, parent: string, child: string): boolean {
 
 function updateDispatch(state: ToolState, match: ConversationMatch): ToolState {
   const event = match.event
-  if (event.type !== 'tool/ptc-dispatch-start' && event.type !== 'tool/ptc-dispatch') return state
+  if (event.type !== 'tool/code-dispatch-start' && event.type !== 'tool/code-dispatch') return state
   const data = event.data
   const parentId = String(data.parentCallId)
   const childId = String(data.subCallId)
-  const tree = state.tree
-  // A child has at most one parent, so this edge exists exactly when the parent map names it.
-  const attached = tree.parents.get(childId) === parentId
-  if (!attached && !acceptsEdge(state, parentId, childId)) return state
-  if (event.type === 'tool/ptc-dispatch-start' && attached) return state
-  tree.calls.set(childId, event.type === 'tool/ptc-dispatch-start'
+  const siblings = state.children.get(parentId) ?? []
+  const index = siblings.indexOf(childId)
+  if (index < 0 && !acceptsEdge(state, parentId, childId)) return state
+  if (event.type === 'tool/code-dispatch-start' && index >= 0) return state
+
+  const calls = new Map(state.calls)
+  calls.set(childId, event.type === 'tool/code-dispatch-start'
     ? childCall(match, data)
-    : childResult(match, data, tree.calls.get(childId)))
-  if (!attached) {
-    const siblings = tree.children.get(parentId)
-    if (siblings === undefined) tree.children.set(parentId, [childId])
-    else siblings.push(childId)
-    tree.parents.set(childId, parentId)
-  }
-  return state
+    : childResult(match, data, calls.get(childId)))
+  if (index >= 0) return { ...state, calls }
+  const children = new Map(state.children)
+  children.set(parentId, [...siblings, childId])
+  const parents = new Map(state.parents)
+  parents.set(childId, parentId)
+  return { ...state, calls, children, parents }
 }
 
 function interruption(
@@ -205,12 +174,12 @@ function projectCall(
   visited = new Set<string>(),
   depth = 1,
 ): ToolCallBlock | undefined {
-  const block = state.tree.calls.get(callId)
+  const block = state.calls.get(callId)
   if (block === undefined) return undefined
   if (visited.has(callId) || depth > MAX_DEPTH) return { ...block, subCalls: [] }
   const nextVisited = new Set(visited)
   nextVisited.add(callId)
-  const subCalls = (state.tree.children.get(callId) ?? [])
+  const subCalls = (state.children.get(callId) ?? [])
     .flatMap((childId) => {
       const child = projectCall(state, childId, interruptedAt, nextVisited, depth + 1)
       return child === undefined ? [] : [child]
@@ -221,14 +190,13 @@ function projectCall(
     seq: interruptedAt.seq - 0.8,
     time: interruptedAt.time,
     callId: block.callId,
-    ...block.parentCallId === undefined ? {} : { parentCallId: block.parentCallId },
-    name: block.name,
-    args: block.args,
     call: { name: block.name, argsRaw: block.argsRaw },
     callTime: block.time,
     content: [],
     isError: true,
     error: { name: 'Interrupted', code: 'interrupted' },
+    callView: block.callView,
+    resultView: null,
     subCalls,
   }
 }
@@ -239,13 +207,15 @@ function fallbackState(context: ConversationNodeContext<ToolState>): ToolState |
   if (root === undefined) return undefined
   let state: ToolState = {
     rootId: root.callId,
-    tree: dispatchTree(root),
+    calls: new Map([[root.callId, root]]),
+    children: new Map(),
+    parents: new Map(),
   }
   for (const match of context.matches) state = updateDispatch(state, match)
   return state
 }
 
-/** Trajectory-owned root Tool lifecycle with nested PTC dispatch calls. */
+/** Trajectory-owned root Tool lifecycle with nested Code Dispatch calls. */
 const trajectoryToolDefinition: ConversationNodeDefinition<ToolState> = {
   kind: 'trajectory-tool-call',
   target: 'trajectory',
@@ -254,7 +224,7 @@ const trajectoryToolDefinition: ConversationNodeDefinition<ToolState> = {
     if (event.type === 'tool/result') {
       return { id: String(event.data.message.source.callId), role: 'update' }
     }
-    if (event.type === 'tool/ptc-dispatch-start' || event.type === 'tool/ptc-dispatch') {
+    if (event.type === 'tool/code-dispatch-start' || event.type === 'tool/code-dispatch') {
       const rootCallId: unknown = event.data.rootCallId
       return typeof rootCallId === 'string' && rootCallId !== ''
         ? { id: rootCallId, role: 'update' }
@@ -264,16 +234,22 @@ const trajectoryToolDefinition: ConversationNodeDefinition<ToolState> = {
   },
   start: (_context, match) => {
     const root = rootCall(match)
-    return { rootId: root.callId, tree: dispatchTree(root) }
+    return {
+      rootId: root.callId,
+      calls: new Map([[root.callId, root]]),
+      children: new Map(),
+      parents: new Map(),
+    }
   },
   update: (context, match) => {
     if (match.event.type !== 'tool/result') return updateDispatch(context.state, match)
-    const previous = context.state.tree.calls.get(context.state.rootId)
+    const previous = context.state.calls.get(context.state.rootId)
     const running = previous !== undefined && !('kind' in previous) ? previous : undefined
     const result = rootResult(match, running)
     if (result === undefined) return context.state
-    context.state.tree.calls.set(context.state.rootId, result)
-    return context.state
+    const calls = new Map(context.state.calls)
+    calls.set(context.state.rootId, result)
+    return { ...context.state, calls }
   },
   buildViewNode: (context) => {
     const state = context.state ?? fallbackState(context)
@@ -288,10 +264,10 @@ const trajectoryToolDefinition: ConversationNodeDefinition<ToolState> = {
 /* jscpd:ignore-end */
 
 /**
- * Register the Trajectory Tool lifecycle with raw native and PTC error details.
+ * Register the Trajectory Tool lifecycle.
  *
  * @param ctx - Plugin context receiving the Definition.
  */
 export function registerTrajectoryToolDefinition(ctx: Context): void {
-  ctx.uiConversation.events.register(trajectoryToolDefinition)
+  ctx.conversationEvents.register(trajectoryToolDefinition)
 }

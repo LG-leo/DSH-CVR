@@ -71,27 +71,24 @@ export interface TypertPackageModel {
   readonly objects: readonly TypertObjectModel[]
 }
 
-/** One generated Zod schema factory. */
-export interface TypertSchemaFactory {
+/** One generated live Zod schema. */
+export interface TypertSchema {
   readonly name: string
-  /** Materialize and return the process-realm schema on first use. */
-  readonly create: () => z.ZodType
+  readonly schema: z.ZodType
 }
 
 /** One generated package contribution registered and withdrawn atomically. */
 export interface TypertContribution {
   readonly package: string
   readonly face: TypertFace
-  readonly schemas: readonly TypertSchemaFactory[]
+  readonly schemas: readonly TypertSchema[]
   readonly model: TypertPackageModel
   /** Host invocation definitions, empty when the package exports no Remote methods. */
   readonly invocations: readonly InvocationDescriptor[]
 }
 
 /** A live schema plus its contribution identity. */
-export interface TypertSchemaRecord {
-  readonly name: string
-  readonly schema: z.ZodType
+export interface TypertSchemaRecord extends TypertSchema {
   readonly package: string
   readonly face: TypertFace
   readonly key: string

@@ -1,11 +1,19 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { JsonBlock, MarkdownText } from './markdown-test-components.tsx'
-import { LinkIconMedium, MarkdownDelegateProvider } from '../src/client/index.ts'
-import { cjkFriendlyStrong } from '../src/client/markdown/cjkFriendlyStrong.ts'
+import { JsonBlock, MarkdownText, MessageText } from '@deepseek-ai/dsh-client-ui-primitives'
+import { cjkFriendlyStrong } from '../src/markdown/cjkFriendlyStrong.ts'
+import { mathCompatibility } from '../src/markdown/mathCompatibility.ts'
 
 afterEach(cleanup)
+
+describe('MessageText', () => {
+  it('renders the text verbatim', () => {
+    const { container } = render(<MessageText text={'# line1\n`line2`'} />)
+    expect(container.textContent).toBe('# line1\n`line2`')
+    expect(container.querySelector('h1')).toBeNull()
+  })
+})
 
 describe('MarkdownText', () => {
   it('renders CommonMark and GFM elements as semantic DOM', () => {
@@ -60,16 +68,6 @@ describe('MarkdownText', () => {
     expect(screen.getByRole('link', { name: 'https://deepseek.com' })).toBeTruthy()
   })
 
-  it('keeps single tildes literal and strikes only double-tilde runs', () => {
-    const source = '约 10~20 分钟，或 30~40 分钟，~~删除~~'
-    for (const streaming of [false, true]) {
-      const rendered = render(<MarkdownText text={source} streaming={streaming} />)
-      expect([...rendered.container.querySelectorAll('del')].map(node => node.textContent)).toEqual(['删除'])
-      expect(rendered.container.textContent).toContain('约 10~20 分钟，或 30~40 分钟')
-      rendered.unmount()
-    }
-  })
-
   it('closes punctuation-terminated strong emphasis before adjacent CJK text', () => {
     const cases = [
       ['**注意：**内容', '注意：'],
@@ -103,8 +101,6 @@ describe('MarkdownText', () => {
       '```',
       '**普通**内容',
       '*普通*内容',
-      'word**“引号”**word',
-      '词*“引号”*继续',
     ].join('\n\n')
     const { container } = render(<MarkdownText text={source} />)
 
@@ -116,29 +112,6 @@ describe('MarkdownText', () => {
     expect(container.textContent).toContain('**Notice:**text')
     expect(container.textContent).toContain('*提醒！*继续')
     expect(container.textContent).toContain('**注意：**内容')
-    expect(container.textContent).toContain('word**“引号”**word')
-    expect(container.textContent).toContain('词*“引号”*继续')
-  })
-
-  it('opens strong emphasis after CJK text when the span starts with punctuation', () => {
-    const cases = [
-      ['针对**“当键盘已经进入深睡眠（彻底断连）时的重连速度”**，继续', ['“当键盘已经进入深睡眠（彻底断连）时的重连速度”']],
-      ['一条**“N 小、D 大”**的路', ['“N 小、D 大”']],
-      ['是**“用大模型少训”与“用小模型多训”之间的抉择**。', ['“用大模型少训”与“用小模型多训”之间的抉择']],
-      ['采用**（实验性）**方案', ['（实验性）']],
-      ['导致了**“Wi-Fi 下收不到推送”**的现象，以及包含**（内容）**的列表。', ['“Wi-Fi 下收不到推送”', '（内容）']],
-      ['用户判定**「还是有点现代」**，根因是**走错了一代**，不是配色', ['「还是有点现代」', '走错了一代']],
-      ['执行**`bluetoothd`**进程，以及**“深睡眠”**测试', ['bluetoothd', '“深睡眠”']],
-    ] as const
-    const source = cases.map(([markdown]) => markdown).join('\n\n')
-
-    for (const streaming of [false, true]) {
-      const rendered = render(<MarkdownText text={source} streaming={streaming} />)
-      expect([...rendered.container.querySelectorAll('strong')].map(node => node.textContent))
-        .toEqual(cases.flatMap(([, strong]) => strong))
-      expect(rendered.container.textContent).not.toContain('**')
-      rendered.unmount()
-    }
   })
 
   it('links complete HTTP(S) inline code without promoting commands, unsafe schemes, or fences', () => {
@@ -173,57 +146,6 @@ describe('MarkdownText', () => {
       .find(code => code.textContent === ` ${localUrl} `)
     expect(paddedCode?.querySelector('a')).toBeNull()
     expect(container.querySelector('pre code a')).toBeNull()
-  })
-
-  it('delegates ordinary HTTP(S) clicks while preserving modified-click behavior', () => {
-    const openExternalLink = vi.fn<(href: string) => void>()
-    render(
-      <MarkdownDelegateProvider openExternalLink={openExternalLink}>
-        <MarkdownText text={'[secure](https://example.com/a) [plain](http://example.com/b) `https://example.com/code` [mail](mailto:dev@example.com)'} />
-      </MarkdownDelegateProvider>,
-    )
-
-    const secure = screen.getByRole('link', { name: 'secure' })
-    const plain = screen.getByRole('link', { name: 'plain' })
-    const code = screen.getByRole('link', { name: 'https://example.com/code' })
-    expect(fireEvent.click(secure)).toBe(false)
-    expect(fireEvent.click(plain)).toBe(false)
-    expect(fireEvent.click(code)).toBe(false)
-    expect(openExternalLink.mock.calls).toEqual([
-      ['https://example.com/a'],
-      ['http://example.com/b'],
-      ['https://example.com/code'],
-    ])
-
-    for (const modified of [
-      { button: 1 },
-      { metaKey: true },
-      { ctrlKey: true },
-      { shiftKey: true },
-      { altKey: true },
-    ]) expect(fireEvent.click(secure, modified)).toBe(true)
-    expect(openExternalLink).toHaveBeenCalledTimes(3)
-    expect(screen.getByRole('link', { name: 'mail' }).getAttribute('target')).toBeNull()
-  })
-
-  it('updates the delegated link handler while Markdown is streaming', () => {
-    const first = vi.fn<(href: string) => void>()
-    const second = vi.fn<(href: string) => void>()
-    const source = '[web](https://example.com/)'
-    const view = render(
-      <MarkdownDelegateProvider openExternalLink={first}>
-        <MarkdownText text={source} streaming />
-      </MarkdownDelegateProvider>,
-    )
-    fireEvent.click(screen.getByRole('link', { name: 'web' }))
-    view.rerender(
-      <MarkdownDelegateProvider openExternalLink={second}>
-        <MarkdownText text={source} streaming />
-      </MarkdownDelegateProvider>,
-    )
-    fireEvent.click(screen.getByRole('link', { name: 'web' }))
-    expect(first).toHaveBeenCalledOnce()
-    expect(second).toHaveBeenCalledOnce()
   })
 
   it('links inline code through the file-mention resolver: URL first, settled only, never inside links', () => {
@@ -301,46 +223,25 @@ describe('MarkdownText', () => {
     expect(plain.container.querySelector('pre code')?.textContent).toContain('no language here')
   })
 
-  it('streaming highlights a registered-grammar fence; the finalize swap keeps it highlighted', () => {
+  it('keeps growing fences uncopyable and copies the complete source after finalization', () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    const partial = '```ts\nconst answer'
     const fence = '```ts\nconst answer = 42\n```'
-    const live = render(<MarkdownText text={fence} streaming />)
-    const pre = live.container.querySelector('pre.shiki')
-    expect(pre).not.toBeNull()
-    expect(pre?.textContent).toContain('const answer = 42')
-    expect(pre?.querySelectorAll('span[style]').length).toBeGreaterThan(1)
+    const live = render(<MarkdownText text={partial} streaming />)
+    expect(live.container.querySelector('pre.shiki')).toBeNull()
+    expect(live.container.querySelector('pre code')?.textContent).toContain('const answer')
+    const disabledCopy = live.getByRole('button', { name: '复制' })
+    expect(disabledCopy.hasAttribute('disabled')).toBe(true)
+    fireEvent.click(disabledCopy)
+    expect(writeText).not.toHaveBeenCalled()
+
     live.rerender(<MarkdownText text={fence} />)
     expect(live.container.querySelector('pre.shiki')).not.toBeNull()
-  })
-
-  it('a growing unclosed fence extends highlighting; completed lines keep their DOM nodes', () => {
-    const live = render(<MarkdownText text={'```ts\nconst a = 1\nlet partial'} streaming />)
-    const lines = live.container.querySelectorAll('pre.shiki .line')
-    expect(lines).toHaveLength(2)
-    const firstLine = lines[0]
-    live.rerender(<MarkdownText text={'```ts\nconst a = 1\nlet partial = 2\n// tail\n```'} streaming />)
-    const grown = live.container.querySelectorAll('pre.shiki .line')
-    expect(grown).toHaveLength(3)
-    expect(grown[0]).toBe(firstLine)
-    expect(grown[2]?.textContent).toBe('// tail')
-    expect(live.container.querySelector('pre.shiki')?.textContent).toBe('const a = 1\nlet partial = 2\n// tail')
-  })
-
-  it('a fence whose info string is still mid-chunk has no content to color, so no wrong grammar ever paints', () => {
-    // '```t' could complete to ts, toml, … — but until its line ends, the
-    // fence has no content and keeps the stock empty pre.
-    const live = render(<MarkdownText text={'```t'} streaming />)
-    expect(live.container.querySelector('pre')?.outerHTML).toBe('<pre><code class="language-t"></code></pre>')
-    live.rerender(<MarkdownText text={'```ts\nconst answer = 42'} streaming />)
-    expect(live.container.querySelector('pre.shiki')?.textContent).toBe('const answer = 42')
-  })
-
-  it('streaming keeps unknown and language-less fences on the plain arm, and ```math literal until settle', () => {
-    const live = render(
-      <MarkdownText text={'```cobol\nDISPLAY "X".\n```\n\n```\nno language\n```\n\n```math\n\\sqrt{2}\n```'} streaming />,
-    )
-    expect(live.container.querySelector('pre.shiki')).toBeNull()
-    expect(live.container.querySelector('.katex')).toBeNull()
-    expect(live.container.textContent).toContain('\\sqrt{2}')
+    const enabledCopy = live.getByRole('button', { name: '复制' })
+    expect(enabledCopy.hasAttribute('disabled')).toBe(false)
+    fireEvent.click(enabledCopy)
+    expect(writeText).toHaveBeenCalledWith('const answer = 42')
   })
 
   it('forwards localized labels to fenced code blocks', () => {
@@ -364,17 +265,6 @@ describe('MarkdownText', () => {
       expect(image.getAttribute('decoding')).toBe('async')
       expect(image.getAttribute('referrerpolicy')).toBe('no-referrer')
     }
-  })
-
-  it('omits raw HTML when asked, in settled and streaming renders, and rebuilds the stream when the choice changes', () => {
-    const text = 'Before <b>bold</b> after\n\n<div align="center">block</div>\n\nTail'
-    const view = render(<MarkdownText text={text} omitHtml />)
-    expect(view.container.textContent).toBe('Before bold after\nTail')
-    expect(view.container.querySelector('div[align]')).toBeNull()
-    view.rerender(<MarkdownText text={text} streaming omitHtml />)
-    expect(view.container.textContent).toBe('Before bold after\nTail')
-    view.rerender(<MarkdownText text={text} streaming />)
-    expect(view.container.textContent).toContain('<div align="center">block</div>')
   })
 
   it('neutralizes raw HTML, unsafe or relative links, and unsupported images', () => {
@@ -406,15 +296,6 @@ describe('MarkdownText', () => {
     expect(screen.getByText('mail diagram')).toBeTruthy()
   })
 
-  it('leads a known site link with its own mark and an unknown host with the globe', () => {
-    const { container } = render(<MarkdownText text={'[repo](https://github.com/org/repo) [docs](https://example.com/a)'} />)
-    const pathsOf = (svg: SVGSVGElement): (string | null)[] => [...svg.querySelectorAll('path')].map(path => path.getAttribute('d'))
-    const marks = [...container.querySelectorAll<SVGSVGElement>('p a svg')].map(pathsOf)
-    const globe = pathsOf(render(<LinkIconMedium kind="url" />).container.querySelector('svg')!)
-    const github = pathsOf(render(<LinkIconMedium kind="url" href="https://github.com/a" />).container.querySelector('svg')!)
-    expect(marks).toEqual([github, globe])
-  })
-
   it('keeps incomplete streaming Markdown renderable', () => {
     const { container } = render(<MarkdownText text={'## Streaming\n\n- first\n- **unfinished'} />)
     expect(screen.getByRole('heading', { level: 2, name: 'Streaming' })).toBeTruthy()
@@ -440,7 +321,7 @@ describe('MarkdownText', () => {
     expect(container.querySelector('a')).toBeNull()
   })
 
-  it('renders dollar and backslash delimiters in prose, display blocks, and table cells', () => {
+  it('renders common TeX delimiters and same-line tagged display blocks after the reply settles', () => {
     const source = [
       'Inline dollar $\\theta$ and backslash \\(\\frac{1}{5}\\).',
       '',
@@ -463,64 +344,120 @@ describe('MarkdownText', () => {
     expect(container.querySelector('table .katex')).not.toBeNull()
   })
 
-  it('typesets a formula alone on its line as a block and one within a line inline', () => {
-    const { container } = render(<MarkdownText text={'Before\n$$a$$\nwith $$b$$ inside:\n$$\nc\n$$\n\n$$d$$ $$e$$\n\n$$f$$ starts a sentence'} />)
-    const display = [...container.querySelectorAll('.katex-display annotation')].map(node => node.textContent)
-    const all = [...container.querySelectorAll('annotation')].map(node => node.textContent)
+  it('keeps backslash delimiters correct across Markdown boundaries and malformed candidates', () => {
+    const cases = [
+      {
+        source: '\\(\\alpha \\, \\beta\\)',
+        math: 1,
+        display: 0,
+      },
+      {
+        source: String.raw`\\\(x\)`,
+        math: 1,
+        display: 0,
+        value: 'x',
+      },
+      {
+        source: '\\(\\frac{1}{5}\n+\\frac{1}{7}\\)',
+        math: 1,
+        display: 0,
+        value: '\\frac{1}{5}\n+\\frac{1}{7}',
+      },
+      {
+        source: '\\[a\\\\\nb\\]',
+        math: 1,
+        display: 1,
+        value: 'a\\\\\nb',
+      },
+      {
+        source: '> \\[\n> \\frac{1}{5}\n> \\]',
+        math: 1,
+        display: 1,
+      },
+      {
+        source: '- \\[\n  \\frac{1}{5}\n  \\]',
+        math: 1,
+        display: 1,
+      },
+    ]
 
-    expect(display).toEqual(['a', '\nc\n'])
-    expect(all).toEqual(['a', 'b', '\nc\n', 'd', 'e', 'f'])
-    expect(container.querySelector('p .katex-display')).toBeNull()
-    expect([...container.querySelectorAll('p')].at(-1)?.querySelector('.katex')).not.toBeNull()
+    for (const item of cases) {
+      const rendered = render(<MarkdownText text={item.source} />)
+      expect(rendered.container.querySelectorAll('.katex')).toHaveLength(item.math)
+      expect(rendered.container.querySelectorAll('.katex-display')).toHaveLength(item.display)
+      expect(rendered.container.querySelector('.katex-error')).toBeNull()
+      if ('value' in item) {
+        expect(rendered.container.querySelector('annotation')?.textContent).toBe(item.value)
+      }
+      rendered.unmount()
+    }
+
+    const literal = render(<MarkdownText text={'\\\\(x\\)\n\n\\[x'} />)
+    expect(literal.container.querySelectorAll('.katex')).toHaveLength(0)
+    expect(literal.container.querySelector('.katex-display')).toBeNull()
+    expect(literal.container.textContent).toContain('[x')
   })
 
-  it('keeps whitespace at the edges of a formula as TeX', () => {
-    const { container } = render(<MarkdownText text={'$a\\ $ and $\\ b$'} />)
+  it('keeps ordinary dollar blocks and incomplete delimiter candidates parseable', () => {
+    const cases = [
+      { source: '$$\n\\theta\n$$', math: 1, display: 1 },
+      { source: '$$$\\theta$$$', math: 1, display: 0 },
+      { source: '$$a$b\nc', math: 0, display: 0 },
+      { source: '  \\[\n  \\theta\n  \\]', math: 1, display: 1 },
+      { source: '\\(\\theta', math: 0, display: 0 },
+      { source: String.raw`\(a\\)`, math: 0, display: 0 },
+      { source: '\\[\n\\[', math: 0, display: 0 },
+      { source: '> \\[\nnot a quoted continuation\n\\]', math: 0, display: 0 },
+    ]
 
+    for (const item of cases) {
+      const rendered = render(<MarkdownText text={item.source} />)
+      expect(rendered.container.querySelectorAll('.katex')).toHaveLength(item.math)
+      expect(rendered.container.querySelectorAll('.katex-display')).toHaveLength(item.display)
+      expect(rendered.container.querySelector('.katex-error')).toBeNull()
+      rendered.unmount()
+    }
+  })
+
+  it('lets display math interrupt an open paragraph', () => {
+    for (const source of ['Prose line\n\\[x\\]', 'Prose line\n$$x$$']) {
+      const rendered = render(<MarkdownText text={source} />)
+      expect(rendered.container.querySelectorAll('p')).toHaveLength(1)
+      expect(rendered.container.querySelectorAll('.katex-display')).toHaveLength(1)
+      rendered.unmount()
+    }
+  })
+
+  it('leaves a dollar block with trailing text to upstream inline math', () => {
+    const { container } = render(<MarkdownText text="$$x$$ trailing" />)
+
+    expect(container.querySelectorAll('.katex')).toHaveLength(1)
+    expect(container.querySelector('.katex-display')).toBeNull()
+    expect(container.querySelector('annotation')?.textContent).toBe('x')
+    expect(container.textContent).toContain('trailing')
+  })
+
+  it('renders escaped dollars and even backslash pairs before closing fences', () => {
+    const source = [
+      String.raw`$$100\$$$`,
+      '',
+      String.raw`\(a\\\)`,
+      '',
+      String.raw`\[b\\\]`,
+    ].join('\n')
+    const { container } = render(<MarkdownText text={source} />)
+    const values = [...container.querySelectorAll('annotation')].map(node => node.textContent)
+
+    expect(values).toEqual([String.raw`100\$`, String.raw`a\\`, String.raw`b\\`])
     expect(container.querySelector('.katex-error')).toBeNull()
-    expect([...container.querySelectorAll('annotation')].map(node => node.textContent)).toEqual(['a\\ ', '\\ b'])
   })
 
-  it('keeps Markdown markers inside a formula as TeX', () => {
-    const { container } = render(<MarkdownText text={'$$`1`$$\n\nInline $$a*b*c$$ and $x_i + y_i$.\n\n$$\na\n- b\n$$'} />)
+  it('bounds fallback work for repeated unclosed backslash delimiters', () => {
+    const startedAt = performance.now()
+    const { container } = render(<MarkdownText text={'\\(x '.repeat(6_400)} />)
 
-    expect(container.querySelector('code, em, li')).toBeNull()
-    expect(container.querySelectorAll('.katex, .katex-error')).toHaveLength(4)
-    expect(container.textContent).not.toContain('$')
-  })
-
-  it('keeps currency amounts and shell variables as text', () => {
-    const source = ['预算 $2400，已用 $135。', 'US$ 12,60/mês ... US$ 18', 'Between $1-$2 dollars', 'export PATH=$HOME/bin:$PATH']
-    const { container } = render(<MarkdownText text={source.join('\n\n')} />)
-
-    expect(container.querySelector('.katex, .katex-error')).toBeNull()
-    expect([...container.querySelectorAll('p')].map(node => node.textContent)).toEqual(source)
-  })
-
-  it('typesets a fenced formula whose lines are separated by blank lines', () => {
-    const { container } = render(<MarkdownText text={'$$\n\\begin{aligned}\na &= b \\\\\n\nc &= d\n\\end{aligned}\n$$\n\nTail'} />)
-
-    expect(container.querySelectorAll('.katex-display')).toHaveLength(1)
-    expect(container.querySelector('.katex-error')).toBeNull()
-    expect(container.querySelector('p')?.textContent).toBe('Tail')
-  })
-
-  it('leaves a display delimiter without a closing delimiter as text and renders the Markdown after it', () => {
-    const { container } = render(<MarkdownText text={'$$\nx = 1\n\n- first\n- second\n\nTail \\(x and $y'} />)
-
-    expect(container.querySelector('.katex, .katex-error')).toBeNull()
-    expect(container.querySelector('p')?.textContent).toBe('$$\nx = 1')
-    expect(container.querySelector('p span')).toBeNull()
-    expect(container.querySelectorAll('li')).toHaveLength(2)
-    expect(container.textContent).toContain('Tail (x and $y')
-  })
-
-  it('typesets a formula that is the whole content of a heading as a block inside the heading', () => {
-    const { container } = render(<MarkdownText text={'## $$E = mc^2$$\n\n## Energy $$E$$'} />)
-    const headings = [...container.querySelectorAll('h2')]
-
-    expect(headings.map(heading => heading.querySelectorAll('.katex-display').length)).toEqual([1, 0])
-    expect(headings.map(heading => heading.querySelectorAll('.katex').length)).toEqual([1, 1])
+    expect(performance.now() - startedAt).toBeLessThan(3_000)
+    expect(container.querySelector('.katex')).toBeNull()
   })
 
   it('leaves TeX-looking fenced code literal', () => {
@@ -531,6 +468,14 @@ describe('MarkdownText', () => {
     expect(container.querySelector('pre code')?.textContent).toContain('\\[\\frac{1}{5}\\]')
     expect(container.querySelector('pre code')?.textContent).toContain('$$x \\tag{1}$$')
   })
+
+  it('exposes the compatibility syntax as a micromark extension', () => {
+    const extension = mathCompatibility()
+
+    expect(Object.keys(extension)).toEqual(['flow', 'text'])
+    expect(mathCompatibility()).toBe(extension)
+  })
+
   it('defers TeX rendering while streaming so incomplete formulas never flash KaTeX errors', () => {
     const partial = '$$\n\\frac{\\partial \\mathbf{u}}{\\partial'
     const complete = '$$\n\\frac{\\partial \\mathbf{u}}{\\partial t}\n$$'

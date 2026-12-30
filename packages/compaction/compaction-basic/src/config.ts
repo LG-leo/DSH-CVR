@@ -4,8 +4,8 @@
  * @module @deepseek-ai/dsh-compaction-basic/config
  */
 
+import { deepFreeze } from '@deepseek-ai/dsh-llm'
 import type { LlmCallConfig } from '@deepseek-ai/dsh-llm'
-import { deepFreeze } from '@deepseek-ai/dsh-util-values'
 import type {
   BasicCompactionConfig,
   CompactionPolicyConfig,
@@ -14,7 +14,6 @@ import type {
   ResolvedConfig,
   ResolvedRetention,
   ResolvedTargetPolicy,
-  ToolResultLimits,
 } from './types.ts'
 
 /** Default request-pressure fraction for every routed model. */
@@ -23,42 +22,15 @@ const DEFAULT_THRESHOLD_RATIO = 0.8
 /** Default verbatim-tail fraction for every routed model. */
 const DEFAULT_RETAIN_RATIO = 0.16
 
-/** Default window fraction capping a checkpoint's recent dialogue for every routed model. */
-const DEFAULT_QUOTE_RATIO = 0.16
-
-/** Default absolute cap on that dialogue for every routed model. */
-const DEFAULT_QUOTE_TOKENS = 32_768
-
-const DEFAULT_MIN_SUMMARY_TOKENS = 16_384
-const DEFAULT_SUMMARY_TOOL_RESULT_LIMITS = { thresholdChars: 2048, headChars: 1536, tailChars: 448 }
-
-/**
- * Code-point length of `PRUNE_MARKER` in `dsh-compaction-tool-result-pruner`,
- * `'\n\n[... tool result middle pruned ...]\n\n'`: 35 characters of text between two pairs of line breaks.
- * A cut tool result is its kept head, this marker, and its kept tail, so the marker counts toward
- * `thresholdChars`. The pruner is an optional peer that this package cannot import at runtime, so the
- * length is repeated here and must stay equal to the pruner's; a package test compares the two checks.
- */
-const PRUNE_MARKER_CHARS = 39
-
 /** Fields shared by top-level defaults and exact-target overrides. */
 const POLICY_CONFIG_KEYS = [
   'thresholdRatio',
-  'headroomTokens',
-  'retainTail',
   'retainRatio',
   'retainTokens',
-  'quoteRatio',
-  'quoteTokens',
-  'quoteBeforeSummary',
-  'includeFailedToolCalls',
   'summarizationProvider',
   'summarizationModel',
   'maxTokens',
-  'minSummaryTokens',
-  'maxSummaryOmissions',
-  'summaryToolResultLimits',
-  'maxPressureFailures',
+  'compactionRetries',
   'maxOverflowRetries',
 ] as const
 
@@ -99,62 +71,25 @@ export function resolveConfig(config: BasicCompactionConfig = {}): ResolvedConfi
     throw new Error('BasicCompactionConfig: auto must be a boolean')
   }
 
-  const headroomTokens = config.headroomTokens ?? 65_536
-  const maxTokens = config.maxTokens ?? headroomTokens
-  assertPositiveInteger('BasicCompactionConfig.maxTokens (explicit or from headroomTokens)', maxTokens)
   const thresholdRatio = config.thresholdRatio ?? DEFAULT_THRESHOLD_RATIO
-  const retainTail = config.retainTail ?? false
   const retention = resolveRetention(config, { retainRatio: DEFAULT_RETAIN_RATIO })
-  if (retainTail) validateRatioRetention(thresholdRatio, retention, 'BasicCompactionConfig')
-  const summaryToolResultLimits = mergeToolResultLimits(
-    DEFAULT_SUMMARY_TOOL_RESULT_LIMITS,
-    config.summaryToolResultLimits,
-  )
-  assertToolResultLimitsFit('BasicCompactionConfig', summaryToolResultLimits)
+  validateRatioRetention(thresholdRatio, retention, 'BasicCompactionConfig')
   const modelPolicies = resolveModelPolicies(config.modelPolicies)
   for (const [index, policy] of modelPolicies.entries()) {
-    if (policy.maxTokens === undefined && config.maxTokens === undefined
-      && policy.headroomTokens !== undefined) {
-      policy.maxTokens = policy.headroomTokens
-    }
-    assertPositiveInteger(
-      `BasicCompactionConfig: modelPolicies[${index}].maxTokens (explicit or from headroomTokens)`,
-      policy.maxTokens ?? maxTokens,
-    )
-    if (policy.retainTail ?? retainTail) {
-      validateRatioRetention(
-        policy.thresholdRatio ?? thresholdRatio,
-        resolveRetention(policy, retention),
-        `BasicCompactionConfig: modelPolicies[${index}]`,
-      )
-    }
-    policy.minSummaryTokens = resolveMinSummaryTokens(
+    validateRatioRetention(
+      policy.thresholdRatio ?? thresholdRatio,
+      resolveRetention(policy, retention),
       `BasicCompactionConfig: modelPolicies[${index}]`,
-      policy.minSummaryTokens ?? config.minSummaryTokens,
-      policy.maxTokens ?? maxTokens,
-    )
-    assertToolResultLimitsFit(
-      `BasicCompactionConfig: modelPolicies[${index}]`,
-      mergeToolResultLimits(summaryToolResultLimits, policy.summaryToolResultLimits),
     )
   }
 
   return deepFreeze({
     thresholdRatio,
-    headroomTokens,
-    retainTail,
     ...retention,
-    quoteRatio: config.quoteRatio ?? DEFAULT_QUOTE_RATIO,
-    quoteTokens: config.quoteTokens ?? DEFAULT_QUOTE_TOKENS,
-    quoteBeforeSummary: config.quoteBeforeSummary ?? false,
-    includeFailedToolCalls: config.includeFailedToolCalls ?? false,
     summarizationProvider: config.summarizationProvider ?? '',
     summarizationModel: config.summarizationModel ?? '',
-    maxTokens,
-    minSummaryTokens: resolveMinSummaryTokens('BasicCompactionConfig', config.minSummaryTokens, maxTokens),
-    maxSummaryOmissions: config.maxSummaryOmissions ?? 3,
-    summaryToolResultLimits,
-    maxPressureFailures: config.maxPressureFailures ?? 3,
+    maxTokens: config.maxTokens ?? 8192,
+    compactionRetries: config.compactionRetries ?? 1,
     maxOverflowRetries: config.maxOverflowRetries ?? 1,
     modelPolicies,
     auto: config.auto ?? true,
@@ -180,41 +115,24 @@ export function resolveTargetPolicy(
   return deepFreeze({
     target: { provider: target.provider, model: target.model },
     thresholdRatio: override?.thresholdRatio ?? config.thresholdRatio,
-    headroomTokens: override?.headroomTokens ?? config.headroomTokens,
-    retainTail: override?.retainTail ?? config.retainTail,
     ...resolveRetention(override ?? {}, inheritedRetention),
-    quoteRatio: override?.quoteRatio ?? config.quoteRatio,
-    quoteTokens: override?.quoteTokens ?? config.quoteTokens,
-    quoteBeforeSummary: override?.quoteBeforeSummary ?? config.quoteBeforeSummary,
-    includeFailedToolCalls: override?.includeFailedToolCalls ?? config.includeFailedToolCalls,
     summarizationProvider: override?.summarizationProvider ?? config.summarizationProvider,
     summarizationModel: override?.summarizationModel ?? config.summarizationModel,
     maxTokens: override?.maxTokens ?? config.maxTokens,
-    minSummaryTokens: override?.minSummaryTokens ?? config.minSummaryTokens,
-    maxSummaryOmissions: override?.maxSummaryOmissions ?? config.maxSummaryOmissions,
-    summaryToolResultLimits: mergeToolResultLimits(config.summaryToolResultLimits, override?.summaryToolResultLimits),
-    maxPressureFailures: override?.maxPressureFailures ?? config.maxPressureFailures,
+    compactionRetries: override?.compactionRetries ?? config.compactionRetries,
     maxOverflowRetries: override?.maxOverflowRetries ?? config.maxOverflowRetries,
   })
 }
 
 /**
  * Scale one routed policy into concrete token budgets for its model capacity.
- *
- * Pressure is capped by both the window fraction and the capacity remaining
- * after the routed output reservation plus compaction headroom. With
- * `retainTail` retention scales the message budget before headroom is deducted;
- * without it the recent-dialogue cap scales with the full window.
- *
  * @param policy - merged policy for the exact routed target.
  * @param contextWindow - positive adapter-owned capacity for that target.
- * @param reservedCompletionTokens - output tokens one routed request reserves.
- * @returns detached immutable pressure, retention, and recent-dialogue budgets.
+ * @returns detached immutable pressure and retention budgets.
  */
 export function resolveCompactSpec(
   policy: ResolvedTargetPolicy,
   contextWindow: number,
-  reservedCompletionTokens: number,
 ): ResolvedCompactSpec {
   const targetKey = `${policy.target.provider}/${policy.target.model}`
   if (!Number.isInteger(contextWindow) || contextWindow <= 0) {
@@ -223,66 +141,27 @@ export function resolveCompactSpec(
       `BasicCompactionConfig: contextWindow (${contextWindow}) must be a positive integer`,
     )
   }
-  if (!Number.isInteger(reservedCompletionTokens) || reservedCompletionTokens < 0) {
+  const thresholdTokens = Math.floor(contextWindow * policy.thresholdRatio)
+  const retainTokens = policy.retainTokens === undefined
+    ? Math.floor(contextWindow * policy.retainRatio)
+    : policy.retainTokens
+  if (retainTokens >= thresholdTokens) {
     throw new TargetPressureConfigError(
       targetKey,
-      `BasicCompactionConfig: reservedCompletionTokens (${reservedCompletionTokens}) `
-      + 'must be a non-negative integer',
+      `BasicCompactionConfig: ${policy.target.provider}/${policy.target.model} retainTokens `
+      + `(${retainTokens}) must be less than threshold tokens ${thresholdTokens}`,
     )
-  }
-  const messageBudgetTokens = contextWindow - reservedCompletionTokens
-  if (messageBudgetTokens <= 0) {
-    throw new TargetPressureConfigError(
-      targetKey,
-      `compaction-basic: ${targetKey} reserves ${reservedCompletionTokens} completion tokens `
-      + `of its ${contextWindow}-token context window, leaving no message budget; configure `
-      + "the adapter model's contextWindow above the effective request maxTokens",
-    )
-  }
-  const pressureBudgetTokens = messageBudgetTokens - policy.headroomTokens
-  if (pressureBudgetTokens <= 0) {
-    throw new TargetPressureConfigError(
-      targetKey,
-      `compaction-basic: ${targetKey} reserves ${reservedCompletionTokens} completion tokens `
-      + `and ${policy.headroomTokens} headroom tokens of its ${contextWindow}-token context `
-      + 'window, leaving no pressure budget; reduce the effective request maxTokens or '
-      + 'compaction headroomTokens, or configure a larger adapter model contextWindow',
-    )
-  }
-  const thresholdTokens = Math.floor(Math.min(
-    contextWindow * policy.thresholdRatio,
-    pressureBudgetTokens,
-  ))
-  let retainTokens = 0
-  if (policy.retainTail) {
-    retainTokens = policy.retainTokens === undefined
-      ? Math.floor(messageBudgetTokens * policy.retainRatio)
-      : policy.retainTokens
-    if (retainTokens >= thresholdTokens) {
-      throw new TargetPressureConfigError(
-        targetKey,
-        `BasicCompactionConfig: ${policy.target.provider}/${policy.target.model} retainTokens `
-        + `(${retainTokens}) must be less than threshold tokens ${thresholdTokens}`,
-      )
-    }
   }
   return deepFreeze({
     target: { ...policy.target },
     contextWindow,
-    retainTail: policy.retainTail,
     thresholdRatio: policy.thresholdRatio,
     thresholdTokens,
     retainTokens,
-    quoteTokens: resolveQuoteTokens(policy, contextWindow),
-    quoteBeforeSummary: policy.quoteBeforeSummary,
-    includeFailedToolCalls: policy.includeFailedToolCalls,
     summarizationProvider: policy.summarizationProvider,
     summarizationModel: policy.summarizationModel,
     maxTokens: policy.maxTokens,
-    minSummaryTokens: policy.minSummaryTokens,
-    maxSummaryOmissions: policy.maxSummaryOmissions,
-    summaryToolResultLimits: policy.summaryToolResultLimits,
-    maxPressureFailures: policy.maxPressureFailures,
+    compactionRetries: policy.compactionRetries,
     maxOverflowRetries: policy.maxOverflowRetries,
   })
 }
@@ -297,7 +176,7 @@ function resolveRetention(
   return fallback
 }
 
-/** Reject a capacity-independent `retainTail` retention conflict at plugin load. */
+/** Reject a capacity-independent retention conflict at plugin load. */
 function validateRatioRetention(
   thresholdRatio: number,
   retention: ResolvedRetention,
@@ -309,31 +188,6 @@ function validateRatioRetention(
       + `the resolved thresholdRatio (${thresholdRatio})`,
     )
   }
-}
-
-/**
- * Scale the recent-dialogue caps to one context window.
- * @param policy - validated retention form and its absolute and window-fraction caps.
- * @param contextWindow - positive capacity of the route that continues the conversation; `undefined` when unknown.
- * @returns the smaller cap in tokens, the absolute cap alone without a window, or `0` with `retainTail`.
- */
-export function resolveQuoteTokens(
-  policy: Pick<ResolvedConfig, 'retainTail' | 'quoteRatio' | 'quoteTokens'>,
-  contextWindow: number | undefined,
-): number {
-  if (policy.retainTail) return 0
-  if (contextWindow === undefined) return policy.quoteTokens
-  return Math.min(policy.quoteTokens, Math.floor(contextWindow * policy.quoteRatio))
-}
-
-function resolveMinSummaryTokens(name: string, configured: number | undefined, maxTokens: number): number {
-  if (configured === undefined) return Math.min(DEFAULT_MIN_SUMMARY_TOKENS, maxTokens)
-  if (configured > maxTokens) {
-    throw /* plain-error: Plugin load-time config validation matching sibling checks. */ new Error(
-      `${name}.minSummaryTokens (${configured}) must not exceed maxTokens (${maxTokens})`,
-    )
-  }
-  return configured
 }
 
 /** Validate, detach, and reject duplicate exact-target policies. */
@@ -375,51 +229,21 @@ function validatePolicy(
   name: string,
 ): void {
   const thresholdRatio = config.thresholdRatio
-  const headroomTokens = config.headroomTokens
-  const retainTail = config.retainTail
   const retainRatio = config.retainRatio
   const retainTokens = config.retainTokens
-  const quoteRatio = config.quoteRatio
-  const quoteTokens = config.quoteTokens
-  const quoteBeforeSummary = config.quoteBeforeSummary
-  const includeFailedToolCalls = config.includeFailedToolCalls
   const maxTokens = config.maxTokens
-  const minSummaryTokens = config.minSummaryTokens
-  const maxSummaryOmissions = config.maxSummaryOmissions
-  const summaryToolResultLimits = config.summaryToolResultLimits
-  const maxPressureFailures = config.maxPressureFailures
+  const compactionRetries = config.compactionRetries
   const maxOverflowRetries = config.maxOverflowRetries
   if (thresholdRatio !== undefined) assertRatio(`${name}.thresholdRatio`, thresholdRatio)
-  if (headroomTokens !== undefined) assertNonNegativeInteger(`${name}.headroomTokens`, headroomTokens)
-  if (retainTail !== undefined) assertBoolean(`${name}.retainTail`, retainTail)
   if (retainRatio !== undefined) assertRatio(`${name}.retainRatio`, retainRatio)
   if (retainTokens !== undefined) assertNonNegativeInteger(`${name}.retainTokens`, retainTokens)
   if (retainRatio !== undefined && retainTokens !== undefined) {
     throw new Error(`${name}: retainRatio and retainTokens are mutually exclusive`)
   }
-  if (quoteRatio !== undefined) assertRatio(`${name}.quoteRatio`, quoteRatio)
-  if (quoteTokens !== undefined) assertNonNegativeInteger(`${name}.quoteTokens`, quoteTokens)
-  if (quoteBeforeSummary !== undefined) assertBoolean(`${name}.quoteBeforeSummary`, quoteBeforeSummary)
-  if (includeFailedToolCalls !== undefined) assertBoolean(`${name}.includeFailedToolCalls`, includeFailedToolCalls)
   if (maxTokens !== undefined) assertPositiveInteger(`${name}.maxTokens`, maxTokens)
-  if (minSummaryTokens !== undefined) assertPositiveInteger(`${name}.minSummaryTokens`, minSummaryTokens)
-  if (maxSummaryOmissions !== undefined) {
-    assertNonNegativeInteger(`${name}.maxSummaryOmissions`, maxSummaryOmissions)
+  if (compactionRetries !== undefined) {
+    assertNonNegativeInteger(`${name}.compactionRetries`, compactionRetries)
   }
-  if (summaryToolResultLimits !== undefined) {
-    if (!isUnknownRecord(summaryToolResultLimits)) {
-      throw /* plain-error: Plugin load-time config validation matching sibling checks. */ new Error(
-        `${name}.summaryToolResultLimits must be an object`,
-      )
-    }
-    const { thresholdChars, headChars, tailChars } = summaryToolResultLimits
-    if (thresholdChars !== undefined) {
-      assertPositiveInteger(`${name}.summaryToolResultLimits.thresholdChars`, thresholdChars)
-    }
-    if (headChars !== undefined) assertNonNegativeInteger(`${name}.summaryToolResultLimits.headChars`, headChars)
-    if (tailChars !== undefined) assertNonNegativeInteger(`${name}.summaryToolResultLimits.tailChars`, tailChars)
-  }
-  if (maxPressureFailures !== undefined) assertPositiveInteger(`${name}.maxPressureFailures`, maxPressureFailures)
   if (maxOverflowRetries !== undefined) {
     assertNonNegativeInteger(`${name}.maxOverflowRetries`, maxOverflowRetries)
   }
@@ -457,28 +281,6 @@ function validateKeys(config: object, keys: ReadonlySet<string>, name: string): 
   }
 }
 
-/**
- * Reject budgets the pruner refuses when a summary request needs the cut: the kept head, the
- * marker, and the kept tail together must not exceed the threshold.
- */
-function assertToolResultLimitsFit(name: string, limits: ToolResultLimits): void {
-  const keptChars = limits.headChars + PRUNE_MARKER_CHARS + limits.tailChars
-  if (keptChars > limits.thresholdChars) {
-    throw /* plain-error: Plugin load-time config validation matching sibling checks. */ new Error(
-      `${name}.summaryToolResultLimits: headChars + marker + tailChars (${keptChars}) `
-      + `must be at most thresholdChars (${limits.thresholdChars})`,
-    )
-  }
-}
-
-function mergeToolResultLimits(base: ToolResultLimits, override: Partial<ToolResultLimits> | undefined): ToolResultLimits {
-  return {
-    thresholdChars: override?.thresholdChars ?? base.thresholdChars,
-    headChars: override?.headChars ?? base.headChars,
-    tailChars: override?.tailChars ?? base.tailChars,
-  }
-}
-
 function isUnknownRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -498,14 +300,6 @@ function assertPositiveInteger(name: string, value: unknown): asserts value is n
 function assertNonNegativeInteger(name: string, value: unknown): asserts value is number {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
     throw new Error(`${name} (${String(value)}) must be a non-negative integer`)
-  }
-}
-
-function assertBoolean(name: string, value: unknown): asserts value is boolean {
-  if (typeof value !== 'boolean') {
-    throw /* plain-error: plugin load-time config validation matching sibling checks. */ new Error(
-      `${name} (${String(value)}) must be a boolean`,
-    )
   }
 }
 

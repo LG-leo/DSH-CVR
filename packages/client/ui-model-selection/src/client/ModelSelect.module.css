@@ -3,42 +3,38 @@
   min-width: 0;
 }
 
-/* Figma 313:14108 ToggleButton: 13/20 regular secondary label, 4px gap,
+/* Figma 313:14108 ToggleButton: 13/20 medium secondary label, 4px gap,
    12px caption chevron; 28px chip height matches the sibling Plan /
    Read-only selects in the same tool row. */
 .trigger {
-  anchor-name: var(--dsh-model-anchor);
   display: flex;
   align-items: center;
   gap: 4px;
   min-width: 0;
-  /* Preferred width: the composer measures this expanded seat against the
-     space the other controls leave, so the cap must not shrink with the row.
-     A row-relative cap would let the measured demand fall with the available
-     width, and the expanded text would then always fit. */
-  max-width: 360px;
+  /* Legacy fallback, then a row-relative cap that grants long names more
+     room without letting this trailing control consume the composer. */
+  max-width: 220px;
+  max-width: min(360px, 45cqw);
   height: 28px;
   padding: 0 4px 0 8px;
   border: none;
   /* Rounded chip chrome, matching the sibling permission trigger. */
-  border-radius: var(--dsw-radius-sm);
+  border-radius: 24px;
   outline: none;
   background: transparent;
   color: var(--dsw-alias-label-secondary);
   font-size: 13px;
   line-height: 20px;
-  font-weight: 400;
+  font-weight: 500;
   cursor: pointer;
 }
 
-@media (hover: hover) {
-  .trigger:hover:not(:disabled) {
-    background: var(--dsw-alias-interactive-bg-hover);
-  }
+.trigger:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover);
 }
 
-.trigger:focus-visible:not([data-selection-focus]) {
-  box-shadow: 0 0 0 2px var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+.trigger:focus-visible {
+  box-shadow: 0 0 0 2px var(--dsw-alias-border-l3);
 }
 
 .trigger:disabled {
@@ -46,41 +42,17 @@
   cursor: default;
 }
 
-/* The composer hides both kinds of text when the controls no longer fit. */
-.triggerLabel,
-.triggerCaption {
-  display: var(--dsh-composer-model-text-display, block);
+.triggerLabel {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* Shorten the effort before the model name. */
-.trigger:not(.teamMode) .triggerCaption {
-  flex-shrink: 1000;
-  color: var(--dsw-alias-label-caption);
-}
-
-/* The compact glyph replaces the text when the composer row cannot fit it. */
-.triggerIcon {
-  display: var(--dsh-composer-model-icon-display, none);
+/* Selected reasoning or thinking value beside the model name. */
+.triggerEffort {
   flex: 0 0 auto;
-  line-height: 0;
-}
-
-/* Auto columns keep short labels and icons at their natural width. */
-.teamMode {
-  display: grid;
-  grid-auto-flow: column;
-}
-
-.teamIcon {
-  display: var(--dsh-composer-model-text-display, contents);
-}
-
-.teamMode:not(:disabled) :is(.teamIcon, .triggerCaption, .triggerIcon, .chevron) {
-  color: var(--dsw-alias-button-info-fill);
+  color: var(--dsw-alias-label-caption);
 }
 
 .chevron {
@@ -93,40 +65,33 @@
   transform: rotate(180deg);
 }
 
-/* The body portal escapes overflow ancestors. CSS anchors keep the card above
-   its trigger; layout viewport bounds do not shrink during pinch zoom. */
+.menuRegion {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 20;
+  width: min(240px, calc(100vw - 24px));
+}
+
 .menu {
+  position: relative;
   box-sizing: border-box;
-  position: fixed;
-  position-anchor: var(--dsh-model-anchor);
-  /* Insets stay auto and margins hold the 8px gap and the window edges: WebKit
-     keeps a card in a `display: contents` portal on a sticky trigger that moves
-     while the transcript grows only when position-area places it; anchor()
-     insets, with or without fallbacks, leave it behind. */
-  position-area: top span-left;
-  margin: max(12px, var(--dsh-frame-overlay-top, 12px)) 0 8px 12px;
-  align-self: safe end;
-  justify-self: safe end;
-  position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline, --dsh-model-tall, --dsh-model-viewport;
-  z-index: 1100;
   display: flex;
   flex-direction: column;
-  /* Rows size the card up to its visible bounds; longer names ellipsize. The
-     percentage bound keeps a wider row inside the placement area left of the
-     trigger's right edge: a row that overflowed it would select a fallback,
-     and Chromium keeps a selected fallback after the row narrows again. */
-  width: fit-content;
-  height: fit-content;
-  min-width: min(240px, calc(100vw - 24px));
-  max-width: min(420px, calc(100vw - 24px), calc(100% - 12px));
-  max-height: min(360px, calc(100dvh - 96px));
+  /* Let the visible pane's rows set the card width, but keep pathological ids
+     and narrow screens inside a bounded card where ellipsis remains. */
+  width: max-content;
+  min-width: min(240px, calc(100vw - 32px));
+  max-width: min(420px, calc(100vw - 32px));
+  max-height: min(360px, calc(100vh - 96px));
   overflow: hidden;
   padding: 4px;
   /* Surface tokens match the Menu primitive card (ui-primitives
    * Menu.module.css) so every dropdown reads as the same material. */
-  border: 0;
-  --dsw-elevation-stroke-color: var(--dsw-alias-border-l1);
-  box-shadow: var(--dsw-elevation-prominent);
+  border: 1px solid var(--dsw-alias-border-inverted);
+  border-radius: 12px;
+  background: var(--dsw-specific-menu);
+  box-shadow: var(--dsw-shadow-lv3);
   color: var(--dsw-alias-label-primary);
   /* Elevated surface: the scrollbar thumb takes the l2 elevation tokens.
      Declared here rather than on the scrolling `.groups` child so the
@@ -137,36 +102,34 @@
   --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
 }
 
-.settingsMenu {
-  width: min(240px, calc(100vw - 24px));
+/* The reference interaction keeps the root card fixed above its trigger and
+   opens the hovered/focused choice as a second, compact card on the right.
+   Absolute positioning keeps the root row under the pointer while the child
+   card appears. */
+.submenu {
+  position: absolute;
+  bottom: 0;
+  left: calc(100% + 8px);
+  width: min(220px, calc(100vw - 32px));
 }
 
-/* Fallbacks keep the card inside the window: above or below the trigger on its
-   right or left edge, then over it on its right edge, then anywhere in the
-   window. The last option always fits, so a resize never keeps an earlier
-   choice. Chromium stops trying after five fallbacks once it remembers an
-   earlier choice, so the list holds five. */
-@position-try --dsh-model-tall {
-  position-area: span-all span-left;
-  margin: max(12px, var(--dsh-frame-overlay-top, 12px)) 0 12px 12px;
-  align-self: safe start;
-  max-height: min(360px, calc(100dvh - 12px - max(12px, var(--dsh-frame-overlay-top, 12px))));
-}
-
-@position-try --dsh-model-viewport {
-  position-area: span-all;
-  margin: max(12px, var(--dsh-frame-overlay-top, 12px)) 12px 12px;
-  align-self: safe start;
-  justify-self: safe start;
-  max-height: min(360px, calc(100dvh - 12px - max(12px, var(--dsh-frame-overlay-top, 12px))));
+/* Keep the eight-pixel visual gutter pointer-safe. Without this bridge the
+   root receives mouseleave before the pointer can reach the side card. */
+.submenu::before {
+  position: absolute;
+  top: 0;
+  right: 100%;
+  bottom: 0;
+  width: 8px;
+  content: '';
 }
 
 .status,
 .empty {
-  padding: 8px;
+  padding: 10px;
   color: var(--dsw-alias-label-tertiary);
-  font-size: 12px;
-  line-height: 18px;
+  font-size: 13px;
+  line-height: 20px;
 }
 
 .error,
@@ -174,14 +137,14 @@
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 6px;
-  margin-bottom: 3px;
-  padding: 6px 7px;
-  border-radius: var(--dsw-radius-md);
+  gap: 8px;
+  margin-bottom: 4px;
+  padding: 7px 8px;
+  border-radius: 8px;
   background: var(--dsw-alias-interactive-bg-hover-danger);
   color: var(--dsw-alias-state-error-primary);
-  font-size: 11px;
-  line-height: 16px;
+  font-size: 12px;
+  line-height: 18px;
 }
 
 .warning {
@@ -200,93 +163,38 @@
   cursor: pointer;
 }
 
-.searchRow {
-  position: relative;
-  flex-shrink: 0;
-  margin: 2px 0 3px;
-}
-
-.searchRow .search {
-  display: flex;
-  height: auto;
-  padding: 5px 7px;
-  border: 0 solid transparent;
-  border-radius: var(--dsw-radius-md);
-  background: transparent;
-}
-
-.searchRow .searchWithQuery {
-  padding-right: 34px;
-}
-
-.searchClear {
-  position: absolute;
-  top: 50%;
-  right: 4px;
-  transform: translateY(-50%);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: none;
-  border-radius: 50%;
-  corner-shape: round;
-  background: transparent;
-  color: var(--dsw-alias-label-secondary);
-  cursor: pointer;
-}
-
-.searchClear:focus-visible {
-  outline: none;
-  background: var(--dsw-alias-interactive-bg-hover);
-}
-
-@media (hover: hover) {
-  .searchClear:hover {
-    outline: none;
-    background: var(--dsw-alias-interactive-bg-hover);
-  }
-}
-
-.searchRow .search:focus-within {
-  border-color: transparent;
-}
-
-.searchRow .search input {
-  padding: 0;
-  font-size: 12px;
-  line-height: normal;
-}
-
-@media (pointer: coarse) {
-  .searchRow .search input {
-    font-size: 16px;
-  }
-}
-
-.searchRow .search input::placeholder {
-  color: var(--dsw-alias-label-caption);
-}
-
-.groups:not([hidden]) {
+.groups {
   min-height: 0;
-  overflow-x: hidden;
   overflow-y: auto;
+}
+
+.group + .group {
+  margin-top: 4px;
+}
+
+.groupTitle {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 5px 8px 3px;
+  background: var(--dsw-specific-menu);
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
 }
 
 .option {
   box-sizing: border-box;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   width: auto;
   min-width: 100%;
-  min-height: 34px;
-  padding: 5px 7px;
+  min-height: 38px;
+  padding: 6px 8px;
   border: none;
-  border-radius: var(--dsw-radius-md);
+  border-radius: 10px;
   outline: none;
   background: transparent;
   color: inherit;
@@ -294,19 +202,9 @@
   cursor: pointer;
 }
 
-.option:focus-visible,
-.optionActive:not(:disabled) {
+.option:hover:not(:disabled),
+.option:focus-visible {
   background: var(--dsw-alias-interactive-bg-hover);
-}
-
-.modelOption {
-  max-width: 100%;
-}
-
-@media (hover: hover) {
-  .option:not(.modelOption):hover:not(:disabled) {
-    background: var(--dsw-alias-interactive-bg-hover);
-  }
 }
 
 /* Selection marker is the trailing check, not a fill — matches the Menu
@@ -327,76 +225,75 @@
   min-width: 0;
 }
 
-.modelName {
-  overflow: hidden;
-  color: inherit;
-  font-size: 13px;
-  line-height: 18px;
-  font-weight: 400;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.badgedName {
-  display: inline-flex;
+.modelTitle {
+  display: flex;
+  min-width: 0;
   align-items: center;
-  max-width: 100%;
-  gap: 4px;
-  vertical-align: baseline;
-  white-space: nowrap;
+  gap: 7px;
 }
 
-.badgedNameText {
+.modelName {
   min-width: 0;
   overflow: hidden;
+  color: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.badge {
-  flex: none;
+.nativeVisionBadge {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--dsw-alias-state-business-tertiary);
+  color: var(--dsw-alias-state-business-primary);
+  font-size: 10px;
+  line-height: 16px;
+  font-weight: 600;
+}
+
+.description {
+  overflow: hidden;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .check {
   display: grid;
   place-items: center;
-  flex: 0 0 14px;
+  flex: 0 0 18px;
   color: var(--dsw-alias-label-primary);
 }
 
-.check svg {
-  width: 14px;
-  height: 14px;
-}
-
-/* Two-level root cells use the same compact rhythm as the model rows. */
+/* Two-level root cells (figma 496:26454 .Menu_cell): 40px row, 10px side
+   padding, 8px gap, 10px radius; 14/22 label in primary, value in the
+   #81858C tertiary tone, right chevron drilling into the sub-list. */
 .cell {
   box-sizing: border-box;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   width: auto;
   min-width: 100%;
-  height: 34px;
-  padding: 0 8px;
+  height: 40px;
+  padding: 0 10px;
   border: none;
-  border-radius: var(--dsw-radius-md);
+  border-radius: 10px;
   background: transparent;
   color: var(--dsw-alias-label-primary);
-  font-size: 13px;
-  line-height: 20px;
+  font-size: 14px;
+  line-height: 22px;
   cursor: pointer;
   text-align: left;
-  outline: none;
 }
 
-.cell:focus-visible {
+.cell:hover {
   background: var(--dsw-alias-interactive-bg-hover);
-}
-
-@media (hover: hover) {
-  .cell:hover {
-    background: var(--dsw-alias-interactive-bg-hover);
-  }
 }
 
 .cellLabel {
@@ -416,7 +313,5 @@
 
 .cellChevron {
   flex: 0 0 auto;
-  width: 12px;
-  height: 12px;
   color: var(--dsw-alias-label-tertiary);
 }

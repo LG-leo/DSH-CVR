@@ -27,9 +27,6 @@
       "path": "../../core/agent"
     },
     {
-      "path": "../../api/gateway/tsconfig.host.json"
-    },
-    {
       "path": "../../core/scope"
     },
     {
@@ -42,16 +39,10 @@
       "path": "../../llm/llm"
     },
     {
-      "path": "../../util/error"
+      "path": "../../runtime-diagnostics/invariants"
     },
     {
       "path": "../../typert/protocol"
-    },
-    {
-      "path": "../../../vendor/loader"
-    },
-    {
-      "path": "../../boot/app-boot"
     }
   ]
 }

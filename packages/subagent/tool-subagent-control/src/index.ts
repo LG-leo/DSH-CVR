@@ -1,6 +1,7 @@
 /**
- * Shared messaging, inbox waiting, interruption, and child discovery tools.
- * They perform no lifecycle routing of their own —
+ * The globally named `send_message` and `interrupt_agent` tools: thin
+ * model-facing adapters over `ctx.subagents.followup()` and
+ * `ctx.subagents.interrupt()`. They perform no lifecycle routing of their own —
  * residency, cold resume, and interrupt authorization belong to the subagent
  * service — and they live apart from the provider-bound
  * `@deepseek-ai/dsh-tool-subagent` instances so multiple delegation tools share
@@ -9,54 +10,37 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import z from '@deepseek-ai/schemastery'
-import { defineTool, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
+import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
-import { ROOT_AGENT_NAME } from '@deepseek-ai/dsh-subagent'
-import type {} from '@deepseek-ai/dsh-system-prompt'
-import type {} from '@deepseek-ai/dsh-agent-team'
-import { registerListAgents } from './list-agents.ts'
-import { registerWaitAgent } from './wait-agent.ts'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-subagent'
 
 export const name = 'tool-subagent-control'
-export const inject = ['tools', 'subagents', 'agents', 'systemPrompt']
-
-/** Optional subagent control tools. */
-export interface Config {
-  /** Register `interrupt_agent`. Defaults to true; false leaves the service API available. */
-  interrupt?: boolean
-}
-
-/** Loader schema for optional subagent control tools. */
-export const Config: z<Config> = z.object({
-  interrupt: z.boolean().default(true),
-})
+export const inject = ['tools', 'subagents']
 
 /**
- * Register the shared subagent control and discovery tools.
- * @param ctx - context carrying tools, subagents, live Agents, and prompt assembly.
- * @param config - optional tool registration settings.
+ * Register the `send_message` and `interrupt_agent` tools.
+ * @param ctx - context carrying the tool registry and subagent service.
  */
-export function apply(ctx: Context, config: Config = {}): void {
-  const interrupt = config.interrupt !== false
-  registerListAgents(ctx)
-  registerWaitAgent(ctx)
-  const sendMessage = defineTool({
+export function apply(ctx: Context): void {
+  ctx.tools.register(defineTool({
     name: 'send_message',
-    host: 'independent',
     description:
-      'Send a message to an agent. A working agent receives it at its next step; an idle agent starts a new turn with it. '
-      + 'Returns delivery confirmation.',
+      'Send a message to a background subagent by its subagent id, continuing the same conversation. It '
+      + 'becomes the subagent\'s next turn: if it is still working, the message waits until its current turn '
+      + 'finishes, so it cannot redirect work already underway. This call returns no answer from the '
+      + 'subagent — only confirmation that the message was delivered — so use it to give it more work. A '
+      + 'failure means the message was NOT delivered.',
     parameters: {
-      agent: {
+      subagent_id: {
         type: 'string',
         required: true,
-        description: 'The name of another agent in your subagent tree, as shown by list_agents.',
+        description: 'The subagent id returned when the background subagent was started.',
       },
       message: {
         type: 'string',
         required: true,
-        description: 'The message to deliver to the agent.',
+        description: 'The message to deliver to the subagent.',
       },
     },
     output: {
@@ -69,67 +53,43 @@ export function apply(ctx: Context, config: Config = {}): void {
       },
       render: (args, _value) => [{
         type: 'text',
-        text: `message delivered to agent ${args.agent}`,
+        text: `message queued as the next turn for subagent ${args.subagent_id}`,
       }],
     },
     async execute(args, exec) {
-      const sender = exec.agent
-      if (!sender) {
-        throw new ToolContextUnavailableError('send_message requires a calling agent (exec.agent was undefined)')
+      const parent = exec.agent
+      if (!parent) {
+        // Parent authority requires an exact live calling agent.
+        throw new Error('send_message requires a calling agent (exec.agent was undefined)')
       }
       const message: ContentBlock[] = [{ type: 'text', text: args.message }]
-      const targetId = await ctx.subagents.resolveName(sender, args.agent, exec.signal)
-      const messageId = await ctx.subagents.sendMessage(sender, targetId, message, { signal: exec.signal })
+      const messageId = await ctx.subagents.followup(
+        parent,
+        SessionId(args.subagent_id),
+        message,
+        {
+          source: { kind: 'coordinator', form: 'relay', senderSessionId: parent.id },
+          signal: exec.signal,
+        },
+      )
       return { messageId }
     },
-  })
-  ctx.tools.register(sendMessage)
-  ctx.systemPrompt.context({
-    name: 'subagent:identity',
-    order: ctx.systemPrompt.getContextOrder('SUBAGENT_DELEGATION'),
-    required: true,
-    interpolate: false,
-    text: ({ agent }) => {
-      if (agent === undefined) return ''
-      try {
-        const names = ctx.subagents.namesOf(agent)
-        let identity = names.parent === undefined
-          ? `You are the root agent. Your name is ${JSON.stringify(names.self)}.`
-          : `You are a subagent delegated by agent ${JSON.stringify(names.parent)}.\n`
-            + `Your name is ${JSON.stringify(names.self)}.\n`
-            + `The root agent of your collaboration tree is ${JSON.stringify(ROOT_AGENT_NAME)}.`
-        const guidance = ['To message other agents, use send_message({ agent: "<agent-name>", message: "..." }).']
-        // Team mode coordinates results through shared tasks, so only plain delegation asks for a report.
-        if (names.parent !== undefined && ctx.get('agentTeams')?.isEnabled(agent) !== true) {
-          guidance.push('When you finish, use send_message to send a self-contained result to the agent that delegated you. '
-            + 'Message any agent as soon as a finding changes what it should do next; sending a message does not end your turn.')
-        }
-        guidance.push('Use list_agents({}) to find your collaborator agents and their names.')
-        identity += '\n\n' + guidance.join('\n')
-        return identity
-      } catch (error: unknown) {
-        const rootUnavailable = typeof error === 'object' && error !== null
-          && 'name' in error && error.name === 'SubagentError'
-          && 'code' in error && error.code === 'UNAUTHORIZED'
-        if (!rootUnavailable) throw error
-        return `Your agent id is ${JSON.stringify(agent.id)}. Your subagent tree root is unavailable. `
-          + 'Continue independent work; subagent discovery and messaging require an active root.'
-      }
-    },
-  })
-  if (!interrupt) return
+  }))
+
   ctx.tools.register(defineTool({
     name: 'interrupt_agent',
-    host: 'independent',
     description:
-      'Ask a subagent to stop its current work. This call returns without waiting for it to stop. '
-      + 'You can continue a local subagent\'s conversation later with send_message. '
-      + 'External executions stop permanently and cannot receive follow-ups. Subagents it started will keep running.',
+      'Request cancellation of a background agent\'s current turn by its agent id. The target may be your '
+      + 'direct child or a deeper agent created under you. Only the current turn stops: messages already '
+      + 'queued for the agent stay parked until a later send_message, agents it started keep running, and '
+      + 'the agent itself stays available for follow-ups. This call returns as soon as the stop request is '
+      + 'accepted, so the target may keep running briefly; interrupting an agent that already finished is '
+      + 'an accepted no-op.',
     parameters: {
-      agent: {
+      agent_id: {
         type: 'string',
         required: true,
-        description: 'The name of an agent created under you: your direct child or a deeper descendant.',
+        description: 'The agent id of the running agent to interrupt.',
       },
     },
     output: {
@@ -142,20 +102,19 @@ export function apply(ctx: Context, config: Config = {}): void {
       },
       render: (args, _value) => [{
         type: 'text',
-        text: `interrupt requested for agent ${args.agent}`,
+        text: `interrupt requested for agent ${args.agent_id}`,
       }],
     },
-    async execute(args, exec) {
+    execute(args, exec) {
       const caller = exec.agent
       if (!caller) {
         // Ancestor authority requires an exact live calling agent.
-        throw new ToolContextUnavailableError('interrupt_agent requires a calling agent (exec.agent was undefined)')
+        throw new Error('interrupt_agent requires a calling agent (exec.agent was undefined)')
       }
-      const targetId = await ctx.subagents.resolveName(caller, args.agent, exec.signal)
       // The service authorizes the exact live caller against the target's
       // recorded lineage; the tool adds no authority of its own.
-      ctx.subagents.interrupt(targetId, { kind: 'ancestor', agent: caller })
-      return { accepted: true }
+      ctx.subagents.interrupt(SessionId(args.agent_id), { kind: 'ancestor', agent: caller })
+      return Promise.resolve({ accepted: true })
     },
   }))
 }

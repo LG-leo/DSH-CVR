@@ -12,16 +12,13 @@
       "path": "../../core/session"
     },
     {
-      "path": "../../core/session-store"
+      "path": "../../code-runtime/code-runtime"
     },
     {
       "path": "../../../vendor/cosmokit"
     },
     {
       "path": "../../../vendor/cordis"
-    },
-    {
-      "path": "../../../vendor/schemastery"
     },
     {
       "path": "../../llm/llm"
@@ -37,6 +34,9 @@
     },
     {
       "path": "../../interaction/user-approval"
+    },
+    {
+      "path": "../../runtime-diagnostics/invariants"
     }
   ]
 }

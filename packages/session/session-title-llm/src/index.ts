@@ -1,42 +1,24 @@
 /**
- * Shared execution policy for model-backed session-title providers: route
- * preparation, input/token/time bounds, cancellation, exact auxiliary request
- * logging, and stream assembly. Each provider owns its title wording, length
- * targets and output interpretation.
+ * Shared route, framing, timeout, assembly, and validation policy for
+ * model-backed session-title providers.
  * @module @deepseek-ai/dsh-session-title-llm
  */
 
-declare module '@deepseek-ai/dsh-llm/types' {
-  interface LlmRequestPurposeMap {
-    'session-title': true
-  }
-}
-
-import { AuxiliaryModel, type AuxiliarySlot } from '@deepseek-ai/dsh-auxiliary-model'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { createUserMessage, BlockAssembler, HarnessError } from '@deepseek-ai/dsh-llm'
-import type { ContextFormed } from '@deepseek-ai/dsh-llm'
-declare module '@deepseek-ai/dsh-llm' {
-  interface MessageSourceMap {
-    'dsh-session-title-llm': { kind: 'dsh-session-title-llm' } & ContextFormed
-  }
-}
-
-import type {
-  ContentBlock,
-  FinishReason,
-  GenerateOptions,
-  Message,
-  ReasoningEffortId,
-} from '@deepseek-ai/dsh-llm'
+import { createUserMessage, BlockAssembler, deepFreeze } from '@deepseek-ai/dsh-llm'
+import type { FinishReason, GenerateOptions, Message } from '@deepseek-ai/dsh-llm'
 import { deadline, MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
-import { assertNever, deepFreeze } from '@deepseek-ai/dsh-util-values'
-import type { SessionSeq } from '@deepseek-ai/dsh-session'
-import type { SessionTitleProviderId } from '@deepseek-ai/dsh-session-title/types'
+import {
+  normalizeSessionTitle,
+  SessionTitleProviderId,
+} from '@deepseek-ai/dsh-session-title'
 import type {
-  SessionTitleModelIdentity,
+  SessionTitleAutomaticMode,
+  SessionTitleModelProvenance,
   SessionTitleProviderRequest,
+  SessionTitleProviderResult,
+  SessionTitleUserMessage,
 } from '@deepseek-ai/dsh-session-title'
 
 /** Exact model-visible request recorded before one auxiliary title dispatch. */
@@ -44,17 +26,15 @@ export interface SessionTitleLlmRequestEventData {
   /** Registered title-provider identity responsible for the request. */
   readonly titleProvider: SessionTitleProviderId
   /** Exact human `user/message` seqs represented in `messages`. */
-  readonly messageSeqs: SessionSeq[]
+  readonly messageSeqs: number[]
   /** Exact auxiliary LLM route. */
-  readonly route: SessionTitleModelIdentity
+  readonly route: SessionTitleModelProvenance
   /** Exact auxiliary system prompt. */
   readonly system: string
   /** Exact auxiliary message list. */
   readonly messages: Message[]
   /** Exact auxiliary output-token cap. */
   readonly maxTokens: number
-  /** Resolved reasoning effort when recorded; older requests can omit it. */
-  readonly reasoningEffort?: ReasoningEffortId
 }
 
 declare module '@deepseek-ai/dsh-session/types' {
@@ -67,34 +47,50 @@ declare module '@deepseek-ai/dsh-session/types' {
 /** Capability-owned timeout reason code for auxiliary title requests. */
 export const SESSION_TITLE_TIMEOUT_CODE = 'SESSION_TITLE_TIMEOUT'
 
-/** Required execution controls for one model-backed title request. */
+/** Required deployment policy for one model-backed title plugin. */
 export interface SessionTitleLlmConfig {
-  /** Maximum UTF-8 bytes in the provider-prepared user input. */
+  /** Target word count for non-CJK titles. */
+  readonly targetWords: number
+  /** Target character count for Chinese, Japanese, or Korean titles. */
+  readonly targetCjkCharacters: number
+  /** Maximum UTF-8 bytes in the final JSON-framed user prompt. */
   readonly maxInputBytes: number
-  /** Output-token cap for the title request, independent of conversation requests. */
+  /** Auxiliary generation output-token cap. */
   readonly maxOutputTokens: number
   /** End-to-end auxiliary request deadline in milliseconds. */
   readonly timeoutMs: number
+  /** Optional explicit provider route; must be paired with `model`. */
+  readonly provider?: string
+  /** Optional explicit model id; must be paired with `provider`. */
+  readonly model?: string
 }
 
-/** Validated immutable execution controls. */
+/** Validated immutable model-provider policy. */
 export interface ResolvedSessionTitleLlmConfig extends SessionTitleLlmConfig {}
 
 /** Shared Loader field schemas with no library defaults. */
 export const SessionTitleLlmConfigFields = {
+  targetWords: z.number().step(1).min(1).required(),
+  targetCjkCharacters: z.number().step(1).min(1).required(),
   maxInputBytes: z.number().step(1).min(1).required(),
   maxOutputTokens: z.number().step(1).min(1).required(),
   timeoutMs: z.number().step(1).min(1).max(MAX_TIMER_DELAY_MS).required(),
+  provider: z.string(),
+  model: z.string(),
 }
 
 /** Shared Loader schema with no library defaults. */
 export const SessionTitleLlmConfigSchema: z<SessionTitleLlmConfig> = z.object(SessionTitleLlmConfigFields)
 
-/** Complete execution-control key set for direct construction validation. */
+/** Complete configuration key set for direct construction validation. */
 const CONFIG_KEYS: ReadonlySet<string> = new Set([
+  'targetWords',
+  'targetCjkCharacters',
   'maxInputBytes',
   'maxOutputTokens',
   'timeoutMs',
+  'provider',
+  'model',
 ])
 
 /** Validate one positive integer limit. */
@@ -105,9 +101,9 @@ function assertPositiveInteger(name: string, value: number): void {
 }
 
 /**
- * Validate and detach required execution controls.
- * @param config - untrusted execution configuration.
- * @returns immutable execution controls.
+ * Validate and detach required model-provider configuration.
+ * @param config - untrusted plugin configuration.
+ * @returns immutable policy with optional route absence preserved.
  */
 export function resolveSessionTitleLlmConfig(
   config: SessionTitleLlmConfig,
@@ -118,148 +114,181 @@ export function resolveSessionTitleLlmConfig(
   }
   const value = candidate as SessionTitleLlmConfig
   for (const key of Object.keys(value)) {
-    if (key === 'provider' || key === 'model') {
-      throw new HarnessError('Move provider and model into config.model in the auxiliary-model-session-title entry.',
-        'SESSION_TITLE_INVALID_CONFIG')
-    }
     if (!CONFIG_KEYS.has(key)) throw new Error(`session-title-llm: unknown config key "${key}"`)
   }
+  assertPositiveInteger('targetWords', value.targetWords)
+  assertPositiveInteger('targetCjkCharacters', value.targetCjkCharacters)
   assertPositiveInteger('maxInputBytes', value.maxInputBytes)
   assertPositiveInteger('maxOutputTokens', value.maxOutputTokens)
   assertPositiveInteger('timeoutMs', value.timeoutMs)
   if (value.timeoutMs > MAX_TIMER_DELAY_MS) {
     throw new Error(`session-title-llm: timeoutMs must not exceed ${MAX_TIMER_DELAY_MS}`)
   }
+  const hasProvider = value.provider !== undefined
+  const hasModel = value.model !== undefined
+  if (hasProvider !== hasModel) {
+    throw new Error('session-title-llm: provider and model must be supplied together')
+  }
+  if (hasProvider
+    && (typeof value.provider !== 'string' || value.provider.length === 0
+      || typeof value.model !== 'string' || value.model.length === 0)) {
+    throw new Error('session-title-llm: provider and model overrides must be non-empty strings')
+  }
   return deepFreeze({ ...value })
 }
 
-/** The shared title slot and the provider's input and source-message attribution. */
-export interface SessionTitleLlmPreparedRequest {
-  /** Model preference shared by all title strategies. */
-  readonly slot: AuxiliarySlot
-  /** Exact system prompt supplied by the provider. */
-  readonly system: string
-  /** Exact user message text supplied by the provider, including any framing. */
-  readonly input: string
-  /** Exact human `user/message` seqs represented by `input`, in log order. */
-  readonly messageSeqs: readonly SessionSeq[]
-}
-
-/** Terminal finish kinds forwarded to a provider for its own interpretation. */
-export type SessionTitleLlmFinish = Extract<FinishReason, { kind: 'stop' | 'tool-calls' | 'max-tokens' }>
-
-/** Assembled auxiliary model response for one provider to interpret. */
-export interface SessionTitleLlmResponse {
-  /** Assembled content blocks in stream order; the provider rejects unwanted block types. */
-  readonly blocks: readonly ContentBlock[]
-  /** Terminal finish reason forwarded without title-output interpretation. */
-  readonly finish: SessionTitleLlmFinish
-  /** Exact auxiliary model route that produced the response. */
-  readonly model: SessionTitleModelIdentity
-}
+/** Select the provider-owned message subset from one fixed service revision. */
+export type SessionTitleLlmMessageSelector = (
+  messages: readonly SessionTitleUserMessage[],
+) => readonly SessionTitleUserMessage[]
 
 /**
- * Declare the title slot for the lifetime of the active title provider.
- * @param ctx - title provider's plugin context.
- * @param page - defaults to 'builtin' for clients that show title settings. Use 'bundle' for visible bundle rows.
- * @returns the slot to pass to each prepared title request.
+ * Register one model-backed provider through the shared configuration and call policy.
+ * @param ctx - context exposing the title and LLM services.
+ * @param config - untrusted required deployment policy.
+ * @param id - stable plugin id recorded with generated titles.
+ * @param automatic - provider-owned automatic generation cadence.
+ * @param selectMessages - exact source-message selection for one revision.
  */
-export function bindSessionTitleModel(ctx: Context, page: 'builtin' | 'bundle' = 'builtin'): AuxiliarySlot {
-  return AuxiliaryModel.bindSlot(ctx, {
-    id: 'session-title', defaultModel: 'auxiliary', defaultEffort: 'lowest', notice: 'sessionLog',
-    label: {
-      en: 'Session titles', zh: '会话标题', ja: 'セッションのタイトル', de: 'Sitzungstitel',
-      es: 'Títulos de sesión', fr: 'Titres de session', pt: 'Títulos de sessão', ru: 'Названия сессий',
+export function registerSessionTitleLlmProvider(
+  ctx: Context,
+  config: SessionTitleLlmConfig,
+  id: string,
+  automatic: SessionTitleAutomaticMode,
+  selectMessages: SessionTitleLlmMessageSelector,
+): void {
+  const resolved = resolveSessionTitleLlmConfig(config)
+  const titleProvider = SessionTitleProviderId(id)
+  ctx.sessionTitle.register({
+    id: titleProvider,
+    automatic,
+    async generate(request) {
+      return generateSessionTitleWithLlm(ctx, resolved, request, selectMessages(request.messages), titleProvider)
     },
-  }, page)
+  })
 }
 
-/**
- * Classify one terminal finish reason. Operational failures throw; every other
- * terminal kind is returned for the provider to accept or reject.
- * @param finish - terminal finish reason from the assembled stream.
- * @returns the provider-facing finish reason.
- * @throws {Error} on a provider or caller abort, or an impossible finish variant.
- */
-function terminalFinish(finish: FinishReason): SessionTitleLlmFinish {
+/** Resolve the explicit pair or the exact route captured from `request/header`. */
+function resolveRoute(
+  config: ResolvedSessionTitleLlmConfig,
+  request: SessionTitleProviderRequest,
+): SessionTitleModelProvenance {
+  if (config.provider !== undefined && config.model !== undefined) {
+    return { provider: config.provider, model: config.model }
+  }
+  if (request.route === undefined) {
+    throw new Error('session-title-llm: no logged request route is available; configure provider and model together')
+  }
+  return request.route
+}
+
+/** Stable language-aware system instruction shared by both provider plugins. */
+function systemPrompt(config: ResolvedSessionTitleLlmConfig): string {
+  return [
+    'Create a concise title for an AI coding-assistant session from the supplied human messages.',
+    'Return only the title on one line, **in plain text of natural language**, with no quotes, prefix, explanation, Markdown, XML, or terminal control codes. No code is allowed.',
+    'Use the language of the messages.',
+    `Aim for about ${config.targetWords} words in non-CJK languages or ${config.targetCjkCharacters} CJK characters.`,
+  ].join('\n')
+}
+
+/** Frame exact messages as JSON so user text cannot break structural delimiters. */
+function frameMessages(messages: readonly SessionTitleUserMessage[]): string {
+  return `Generate the session title from this JSON array of human messages:\n${JSON.stringify(messages)}`
+}
+
+/** Translate terminal finish reasons into an auxiliary-call failure. */
+function finishError(finish: FinishReason): Error | undefined {
   switch (finish.kind) {
     case 'stop':
-    case 'tool-calls':
-    case 'max-tokens':
-      return finish
+      return undefined
     case 'error':
     case 'aborted': {
       const error = new Error(finish.failure.message) as Error & { code?: string }
       error.code = finish.failure.code
-      throw error
+      return error
     }
-    /* v8 ignore next -- closed FinishReason union exhaustiveness guard */
-    default: return assertNever(finish, 'FinishReason')
+    case 'max-tokens':
+      return new Error('session-title-llm: title output reached maxOutputTokens')
+    case 'tool-calls':
+      return new Error('session-title-llm: title model unexpectedly requested a tool')
+    default:
+      return new Error(`session-title-llm: unsupported finish reason "${String((finish as { kind?: unknown }).kind)}"`)
   }
 }
 
 /**
- * Execute one prepared auxiliary title request.
- *
- * The provider owns the system prompt, user input and output interpretation.
- * The title slot selects the route and reasoning effort. This function owns the final input
- * byte limit, the output-token cap, the end-to-end deadline, cancellation, the
- * exact `session/title-llm-request` record, and stream assembly.
+ * Generate one title through the shared auxiliary LLM call.
  * @param ctx - context exposing the registered LLM service.
- * @param config - validated execution controls.
- * @param request - service-owned session, route, message snapshot, current title, and cancellation.
+ * @param config - validated model-provider policy.
+ * @param request - service-owned session, route, message snapshot, and cancellation.
+ * @param selectedMessages - exact provider-selected subset to frame and attribute.
  * @param titleProvider - registered title-provider identity recorded with the request.
- * @param prepared - title slot, system prompt, input and source-message seqs.
- * @returns assembled response blocks, terminal finish, and the exact route used.
- * @throws {Error} when input bounds, route preparation, the deadline, cancellation, or an operational finish failure occurs.
+ * @returns normalized non-empty title, exact source seqs, and used model route.
  */
-export async function executeSessionTitleLlm(
+export async function generateSessionTitleWithLlm(
   ctx: Context,
   config: ResolvedSessionTitleLlmConfig,
   request: SessionTitleProviderRequest,
+  selectedMessages: readonly SessionTitleUserMessage[],
   titleProvider: SessionTitleProviderId,
-  prepared: SessionTitleLlmPreparedRequest,
-): Promise<SessionTitleLlmResponse> {
+): Promise<SessionTitleProviderResult> {
   request.signal.throwIfAborted()
-  if (prepared.messageSeqs.length === 0) {
+  if (selectedMessages.length === 0) {
     throw new Error('session-title-llm: at least one source message is required')
   }
-  const inputBytes = Buffer.byteLength(prepared.input, 'utf8')
+  const framedInput = frameMessages(selectedMessages)
+  const inputBytes = Buffer.byteLength(framedInput, 'utf8')
   if (inputBytes > config.maxInputBytes) {
     throw new Error(`session-title-llm: input is ${inputBytes} bytes, exceeding maxInputBytes ${config.maxInputBytes}`)
   }
+  const route = resolveRoute(config, request)
   const messages: Message[] = [createUserMessage({
-    content: [{ type: 'text', text: prepared.input }],
-    source: { kind: 'dsh-session-title-llm' },
+    content: [{ type: 'text', text: framedInput }],
+    source: { kind: 'plugin', plugin: 'dsh-session-title-llm' },
   })]
+  const system = systemPrompt(config)
   using callDeadline = deadline(request.signal, config.timeoutMs, SESSION_TITLE_TIMEOUT_CODE)
-  const { route, configure } = await prepared.slot.resolve(request.route, callDeadline.signal)
-  const maxTokens = config.maxOutputTokens
-  const call = await ctx.llm.prepareCall({ ...route, maxTokens }, callDeadline.signal, configure)
   const options: GenerateOptions = deepFreeze({
-    ...call.config,
+    provider: route.provider,
+    model: route.model,
     messages,
-    system: prepared.system,
+    system,
+    maxTokens: config.maxOutputTokens,
     sessionId: request.session.id,
     purpose: 'session-title',
     signal: callDeadline.signal,
   })
   request.session.append('session/title-llm-request', {
     titleProvider,
-    messageSeqs: [...prepared.messageSeqs],
+    messageSeqs: selectedMessages.map(message => message.seq),
     route,
-    system: prepared.system,
+    system,
     messages,
-    maxTokens,
-    ...call.config.reasoningEffort === undefined ? {} : { reasoningEffort: call.config.reasoningEffort },
+    maxTokens: config.maxOutputTokens,
   })
   callDeadline.signal.throwIfAborted()
   const assembler = new BlockAssembler()
-  for await (const chunk of call.stream(options)) {
+  for await (const chunk of ctx.llm.stream(options)) {
     callDeadline.signal.throwIfAborted()
     assembler.push(chunk)
   }
   callDeadline.signal.throwIfAborted()
-  const finish = terminalFinish(assembler.finish)
-  return { blocks: assembler.blocks(), finish, model: route }
+  const terminalError = finishError(assembler.finish)
+  if (terminalError !== undefined) throw terminalError
+  const blocks = assembler.blocks()
+  if (blocks.some(block => block.type === 'tool-call')) {
+    throw new Error('session-title-llm: title output must contain text only')
+  }
+  const text = blocks
+    .filter((block): block is Extract<(typeof blocks)[number], { type: 'text' }> => block.type === 'text')
+    .map(block => block.text)
+    .join(' ')
+  const title = normalizeSessionTitle(text, Number.MAX_SAFE_INTEGER)
+  if (title.length === 0) throw new Error('session-title-llm: title model produced no text')
+  return {
+    title,
+    messageSeqs: selectedMessages.map(message => message.seq),
+    model: route,
+  }
 }

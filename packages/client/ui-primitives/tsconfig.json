@@ -12,16 +12,7 @@
   ],
   "references": [
     {
-      "path": "../store"
-    },
-    {
-      "path": "../../util/code-language"
-    },
-    {
-      "path": "../../util/workspace-path"
-    },
-    {
-      "path": "../../util/file-drag"
+      "path": "../../runtime-diagnostics/invariants"
     }
   ]
 }

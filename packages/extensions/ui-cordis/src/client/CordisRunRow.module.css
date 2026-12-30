@@ -5,33 +5,24 @@
 }
 
 .row {
+  display: flex;
+  align-items: center;
   min-height: 32px;
 }
 
-/* The header is a DisclosureRow. The `.card` prefix outranks that primitive's
-   single-class rules where both set a property. The inspect button ends the
-   line, so the line must not clip its focus ring. */
-.card .row {
-  overflow: visible;
-}
-
-.card .icon {
+.icon {
+  display: inline-flex;
+  flex: none;
+  margin-right: 8px;
   color: var(--dsw-alias-state-business-primary);
 }
 
-.card .title {
+.title {
   flex: none;
   color: var(--dsw-alias-state-business-primary);
   font-size: 14px;
   font-weight: 500;
   line-height: 24px;
-}
-
-/* The header text fills the line, so the summary absorbs the free width and
-   the state readout and inspect button stay at the line's end. */
-.content {
-  flex: 1;
-  min-width: 0;
 }
 
 .separator {
@@ -40,7 +31,6 @@
   height: 2px;
   margin: 0 8px;
   border-radius: 50%;
-  corner-shape: round;
   background: var(--dsw-alias-state-business-primary);
 }
 
@@ -91,25 +81,19 @@
   padding: 0;
   border: none;
   border-radius: 999px;
-  corner-shape: round;
   background: transparent;
   color: var(--dsw-alias-label-tertiary);
   cursor: pointer;
   opacity: 0;
 }
 
+.card:hover .inspect,
 .inspect:focus-visible {
   opacity: 1;
 }
 
-@media (hover: hover) {
-  .card:hover .inspect {
-    opacity: 1;
-  }
-
-  .inspect:hover {
-    background: var(--dsw-alias-interactive-bg-hover);
-  }
+.inspect:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
 }
 
 .message {
@@ -124,7 +108,7 @@
 .business {
   min-width: 0;
   overflow: hidden;
-  border: 0.5px solid var(--dsw-alias-border-l4);
+  border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 12px;
   background: var(--dsw-alias-bg-base);
 }
@@ -133,7 +117,7 @@
   margin: 0;
   padding: 10px 12px;
   overflow: auto;
-  border: 0.5px solid var(--dsw-alias-border-l4);
+  border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 8px;
   background: var(--dsw-alias-markdown-code-block);
   color: var(--dsw-alias-label-secondary);
@@ -145,10 +129,4 @@
 .business .output {
   border: none;
   border-radius: 0;
-}
-
-@media (hover: none) {
-  .inspect {
-    opacity: 1;
-  }
 }

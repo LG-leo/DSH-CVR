@@ -1,15 +1,8 @@
-/* oxlint-disable typescript/no-unsafe-assignment -- Vitest asymmetric matchers are typed as any. */
-
-import { bindSubagentActivation, dropActivation } from './manager-internals.ts'
-import { mountWorkingDirectoryFixture } from './working-directory-fixture.ts'
-import { describe, expect, expectTypeOf, it, onTestFinished, vi } from 'vitest'
+import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import AgentRegistry, { AgentModel, modelSelectionProjectionDefinition, type Agent } from '@deepseek-ai/dsh-agent'
-import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import { MemorySessionDataService, createUnpublishedSession, mountAgentLoopTestDependencies, unsupportedInbox, registerTestAgent } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { type Agent } from '@deepseek-ai/dsh-agent'
 
-import { brandString } from '@deepseek-ai/dsh-brand'
-import { HarnessError, type ReasoningEffortId } from '@deepseek-ai/dsh-llm'
+import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { carrierKeyOf } from '@deepseek-ai/dsh-scope'
 import SubagentRuntime, {
   foldSubagentDescriptor,
@@ -17,30 +10,22 @@ import SubagentRuntime, {
   SUBAGENT_DESCRIPTOR_VERSION,
   SubagentError,
   assertSubagentMaxDepth,
+  type ResolvedSubagentStartRequest,
   type SubagentCapabilities,
-  type SubagentActivation,
-  type SubagentActivationSpec,
   type SubagentProvider,
   type SubagentResult,
   type SubagentRun,
   type SubagentRunEndInfo,
   type SubagentStartRequest,
 } from '@deepseek-ai/dsh-subagent'
-import { type SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
-import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 
 function fakeParent(id = 'parent-1'): Agent {
-  return { id: brandString<SessionId>(id) } as Agent
+  return { id: SessionId(id) } as unknown as Agent
 }
 
-const ALL_CAPS: SubagentCapabilities = {
-  agentOptions: true, agentPreset: true,
-  depthLimit: true,
-}
-const NO_CAPS: SubagentCapabilities = {
-  agentOptions: false, agentPreset: false,
-  depthLimit: false,
-}
+const ALL_CAPS: SubagentCapabilities = { outputSchema: true, depthLimit: true, toolFilter: true, persona: true }
+const NO_CAPS: SubagentCapabilities = { outputSchema: false, depthLimit: false, toolFilter: false, persona: false }
 
 function baseRequest(overrides: Partial<SubagentStartRequest> = {}): SubagentStartRequest {
   return {
@@ -54,7 +39,7 @@ function baseRequest(overrides: Partial<SubagentStartRequest> = {}): SubagentSta
 class StubProvider implements SubagentProvider {
   readonly inheritsParentContext = false
   startCount = 0
-  lastRequest: SubagentStartRequest | undefined
+  lastRequest: ResolvedSubagentStartRequest | undefined
 
   constructor(
     readonly name: string,
@@ -65,142 +50,26 @@ class StubProvider implements SubagentProvider {
     },
   ) {}
 
-  async start(request: SubagentStartRequest): Promise<SubagentRun> {
+  async start(request: ResolvedSubagentStartRequest): Promise<SubagentRun> {
     this.startCount += 1
     this.lastRequest = request
     return {
-      id: brandString<SessionId>(`child:${this.name}:${request.parent.id}`),
+      id: SessionId(`child:${this.name}:${request.parent.id}`),
+      localAgent: undefined,
       result: Promise.resolve(this.outcome),
       async dispose() {},
     }
   }
 }
 
-const contexts = new WeakMap<SubagentRuntime, Context>()
-
-async function service(withAgents = true): Promise<{ ctx: Context; subagents: SubagentRuntime }> {
+async function service(): Promise<{ ctx: Context; subagents: SubagentRuntime }> {
   const ctx = new Context()
-  if (withAgents) {
-    await mountAgentLoopTestDependencies(ctx)
-    await ctx.plugin(AgentLoop, {})
-  } else {
-    await ctx.plugin(MemorySessionDataService)
-    await ctx.plugin(SessionProjectionRegistry)
-
-  }
-  await mountWorkingDirectoryFixture(ctx)
   await ctx.plugin(SubagentRuntime)
-  const subagents = ctx.subagents
-  contexts.set(subagents, ctx)
-  onTestFinished(() => ctx.fiber.dispose())
-  return { ctx, subagents }
-}
-
-/** Start through the managed API with a real parent owned by the fixture. */
-async function start(subagents: SubagentRuntime, provider: string, request: SubagentStartRequest, delivery: 'parent' | 'caller' = 'caller'): Promise<SubagentActivation> {
-  const ctx = contexts.get(subagents)!
-  const parent = ctx.agents.get(request.parent.id)
-    ?? (await ctx.agents.create({ sessionId: request.parent.id })).agent
-  const { label, signal, ...options } = request
-  return subagents.startActivation({
-    provider, label: label ?? provider, ...options, parent, signal, delivery,
-  })
+  return { ctx, subagents: ctx.subagents }
 }
 
 describe('SubagentRuntime', () => {
-  it('resolves Activation roots only for exact live child and root instances', async () => {
-    const { ctx, subagents } = await service()
-    const root = await ctx.agents.create({ sessionId: brandString<SessionId>('lineage-root') })
-    const child = await ctx.agents.create({ sessionId: brandString<SessionId>('lineage-child'), meta: { origin: 'subagent' } })
-    const fork = await ctx.agents.create({ sessionId: brandString<SessionId>('ordinary-fork'), meta: { parentSession: root.agent.id } })
-    expect(() => subagents.rootOf(child.agent)).toThrow('agent has no active runtime owner')
-    expect(subagents.rootOf(fork.agent)).toBe(fork.agent)
-    bindSubagentActivation(ctx, child.agent, root.agent)
-    expect(subagents.rootOf(child.agent)).toBe(root.agent)
-    expect(() => subagents.rootOf({ ...child.agent })).toThrow('exact live caller')
-    await root.dispose()
-    const replacementRoot = await ctx.agents.create({ sessionId: root.agent.id })
-    expect(() => subagents.rootOf(child.agent)).toThrow('agent has no active runtime owner')
-    await child.dispose()
-    const replacementChild = await ctx.agents.create({ sessionId: child.agent.id, meta: { origin: 'subagent' } })
-    expect(() => subagents.rootOf(child.agent)).toThrow('exact live caller')
-    expect(() => subagents.rootOf(replacementChild.agent)).toThrow('agent has no active runtime owner')
-    bindSubagentActivation(ctx, replacementChild.agent, replacementRoot.agent)
-    expect(subagents.rootOf(replacementChild.agent)).toBe(replacementRoot.agent)
-  })
-
-  it.each([
-    ['external', 'removed'], ['external', 'external'], ['external', 'local'],
-    ['local', 'removed'], ['local', 'external'], ['local', 'local'],
-  ] as const)('rejects a %s provider changed to %s during directory resolution', async (kind, replacementKind) => {
-    const { ctx, subagents } = await service()
-    const external = new StubProvider('changing')
-    const provider: SubagentProvider = kind === 'external' ? external : {
-      name: 'changing', inheritsParentContext: false, capabilities: ALL_CAPS, continuable: true,
-    }
-    const unregister = subagents.registerProvider(provider)
-    const parent = await ctx.agents.create({
-      sessionId: brandString<SessionId>('provider-owner'), agentOptions: { provider: 'mock', model: 'mock' },
-    })
-    const entered = Promise.withResolvers<undefined>()
-    const release = Promise.withResolvers<undefined>()
-    const ensure = ctx.workingDirectory.ensure.bind(ctx.workingDirectory)
-    const directory = vi.spyOn(ctx.workingDirectory, 'ensure').mockImplementation(async (...args) => {
-      entered.resolve(undefined)
-      await release.promise
-      return ensure(...args)
-    })
-    const replacement = new StubProvider('changing')
-    const pending = subagents.startActivation({
-      ...baseRequest(), provider: 'changing', parent: parent.agent, label: 'changing', delivery: 'caller',
-    })
-    const rejection = expect(pending).rejects.toMatchObject({ code: 'PROVIDER_CHANGED' })
-    try {
-      await entered.promise
-      unregister()
-      if (replacementKind !== 'removed') subagents.registerProvider(replacementKind === 'external' ? replacement : {
-        name: 'changing', inheritsParentContext: false, capabilities: ALL_CAPS, continuable: true,
-      })
-      release.resolve(undefined)
-      await rejection
-      expect(external.startCount).toBe(0)
-      expect(replacement.startCount).toBe(0)
-      expect(ctx.agents.list()).toEqual([parent.agent])
-      await expect(subagents.waitForTreeWork(parent.agent)).resolves.toBe(false)
-    } finally {
-      release.resolve(undefined)
-      await Promise.allSettled([pending])
-      directory.mockRestore()
-    }
-  })
-
-  it('has no owned child work before the Agent service is mounted', async () => {
-    const { subagents } = await service(false)
-    await expect(subagents.waitForTreeWork(fakeParent())).resolves.toBe(false)
-  })
-
-  it('releases its catalog projection binding with the service fiber', async () => {
-    const ctx = new Context()
-    await ctx.plugin(MemorySessionDataService)
-    await ctx.plugin(SessionProjectionRegistry)
-
-    await mountWorkingDirectoryFixture(ctx)
-    const fiber = await ctx.plugin(SubagentRuntime)
-    const parent = await createUnpublishedSession(ctx, { id: brandString<SessionId>('catalog-parent') })
-    parent.append('subagent/catalog', {
-      version: 0,
-      childId: brandString<SessionId>('catalog-child'),
-      childCreatedAt: 1,
-      mode: 'one-shot',
-    })
-    expect(ctx.sessionProjections.getProjections(parent).values.subagentCatalog).toHaveLength(1)
-
-    await fiber.dispose()
-
-    expect(ctx.sessionProjections.getProjections(parent).values.subagentCatalog).toBeUndefined()
-  })
-
-  it('registers, looks up, starts, and removes providers', async () => {
+  it('registers, lists, looks up, starts, and removes providers', async () => {
     const { ctx, subagents } = await service()
     const added: string[] = []
     const removed: string[] = []
@@ -209,8 +78,9 @@ describe('SubagentRuntime', () => {
     const provider = new StubProvider('alpha')
 
     const dispose = subagents.registerProvider(provider)
+    expect(subagents.list()).toEqual(['alpha'])
     expect(subagents.getProvider('alpha')).toBe(provider)
-    const run = await start(subagents, 'alpha', baseRequest())
+    const run = await subagents.start('alpha', baseRequest())
     await expect(run.result).resolves.toMatchObject({ stopReason: 'completed' })
     expect(provider.startCount).toBe(1)
 
@@ -223,9 +93,7 @@ describe('SubagentRuntime', () => {
   it('rolls registration back when provider-added throws', async () => {
     const { ctx, subagents } = await service()
     ctx.on('subagent/provider-added', () => { throw new Error('added boom') })
-    expect(() => { subagents.registerProvider(new StubProvider('alpha')) }).toThrow(expect.objectContaining({
-      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('added boom') })]),
-    }))
+    expect(() => { subagents.registerProvider(new StubProvider('alpha')) }).toThrow('added boom')
     expect(subagents.getProvider('alpha')).toBeUndefined()
   })
 
@@ -234,151 +102,92 @@ describe('SubagentRuntime', () => {
     subagents.registerProvider(new StubProvider('dup'))
     expect(() => { subagents.registerProvider(new StubProvider('dup')) })
       .toThrow(expect.objectContaining({ code: 'DUPLICATE_PROVIDER' }))
-    await expect(start(subagents, 'missing', baseRequest()))
+    await expect(subagents.start('missing', baseRequest()))
       .rejects.toMatchObject({ code: 'NO_PROVIDER' })
   })
 
-  it('forwards external execution options and exposes no provider continuation operations', async () => {
+  it('resolves the one-shot descriptor and exposes no provider continuation operations', async () => {
     const { subagents } = await service()
     const provider = new StubProvider('one-shot')
     subagents.registerProvider(provider)
     const request = baseRequest()
-    await start(subagents, 'one-shot', request)
+    await subagents.start('one-shot', request)
 
     expect(provider.lastRequest).toEqual({
       ...request,
-      cwd: process.cwd(),
-      label: 'one-shot',
-      parent: provider.lastRequest!.parent,
-      signal: provider.lastRequest!.signal,
+      descriptor: {
+        version: SUBAGENT_DESCRIPTOR_VERSION,
+        mode: 'one-shot',
+        provider: 'one-shot',
+      },
     })
     expect(provider.lastRequest).not.toBe(request)
-    expectTypeOf<Parameters<SubagentRuntime['startActivation']>[0]>().toEqualTypeOf<SubagentActivationSpec>()
+    expectTypeOf<Parameters<SubagentRuntime['start']>[1]>().toExtend<SubagentStartRequest>()
     expect('resume' in subagents).toBe(false)
     expect('resume' in provider).toBe(false)
   })
 
   it('does not expose manager teardown and treats public drains as no-ops when no manager was bound', async () => {
-    const { subagents } = await service(false)
+    const { subagents } = await service()
     // Without `ctx.agents` no manager exists, so nothing was ever materialized.
     expect('drainContinuable' in subagents).toBe(false)
-    await expect(subagents.drainDescendants([])).resolves.toBeUndefined()
+    await expect(subagents.drainContinuableDescendants([])).resolves.toBeUndefined()
+    await expect(subagents.drainContinuableChildren(fakeParent(), [SessionId('child')])).resolves.toBeUndefined()
   })
 
   it('treats interrupt as an accepted no-op when no manager was bound', async () => {
-    const { subagents } = await service(false)
+    const { subagents } = await service()
     // Without a continuation manager no live Activation can exist, so there is
     // nothing to stop and nothing to authorize against.
-    expect(() => { subagents.interrupt(brandString<SessionId>('child'), {
+    expect(() => { subagents.interrupt(SessionId('child'), {
       kind: 'user',
+      parentSessionId: SessionId('parent-1'),
     }) }).not.toThrow()
   })
 
   it('rejects continuable operations when their runtime services are absent', async () => {
-    const { subagents } = await service(false)
-    await expect(subagents.startActivation({
-      delivery: 'parent',
+    const { subagents } = await service()
+    await expect(subagents.startContinuable({
       provider: 'unused',
       label: 'unused child',
-      ...baseRequest(),
+      request: baseRequest(),
       signal: new AbortController().signal,
-    })).rejects.toMatchObject({ code: 'NO_PROVIDER' })
-    await expect(subagents.sendMessage(
+    })).rejects.toMatchObject({ code: 'CONTINUATION_UNAVAILABLE' })
+    await expect(subagents.followup(
       fakeParent(),
-      brandString<SessionId>('child'),
+      SessionId('child'),
       [{ type: 'text', text: 'hello' }],
-      { signal: new AbortController().signal },
+      { source: { kind: 'user' }, signal: new AbortController().signal },
     )).rejects.toMatchObject({ code: 'CONTINUATION_UNAVAILABLE' })
   })
 
-  it('keeps a local child selection unchanged when its runtime has no LLM service', async () => {
-    const { ctx, subagents } = await service(false)
-    await ctx.plugin(AgentRegistry)
-    const projection = await ctx.sessionProjections.register(modelSelectionProjectionDefinition)
-    const unused = (): never => { throw new Error('selection fixture does not drive the Agent') }
-    const idleAgent = async (id: string): Promise<Agent> => {
-      const session = await createUnpublishedSession(ctx, { id: brandString<SessionId>(id) })
-      const options = { provider: 'mock', model: 'initial' }
-      return {
-        id: session.id, session, ctx, options, status: 'idle',
-        model: new AgentModel(() => projection.stateOf(session), session, options),
-        inbox: unsupportedInbox(),
-        cancel() {}, whenIdle: async () => {}, runMaintenance: unused,
-        wake: () => {},
-        send: unused, followup: unused, steer: unused, inject: unused,
-      }
-    }
-    const root = await idleAgent('no-llm-root')
-    const child = await idleAgent('no-llm-child')
-    await registerTestAgent(ctx, root)
-    await registerTestAgent(ctx, child)
-    bindSubagentActivation(ctx, child, root)
-    try {
-      expect(ctx.get('llm')).toBeUndefined()
-      await expect(subagents.selectModel(child.id, { provider: 'mock', model: 'chosen' }, {
-        kind: 'user',
-      }, new AbortController().signal)).rejects.toMatchObject({ code: 'MODEL_UNAVAILABLE' })
-      expect(child.model.current()).toEqual({ provider: 'mock', model: 'initial' })
-      expect(child.session.snapshotEvents()).toEqual([])
-    } finally {
-      dropActivation(ctx, child.id)
-    }
-  })
-
-  it('reports an unavailable runtime before checking the parent of a registered provider', async () => {
-    const { subagents } = await service(false)
-    const provider = new StubProvider('external')
-    subagents.registerProvider(provider)
-    await expect(subagents.startActivation({
-      provider: provider.name,
-      label: 'Unavailable runtime',
-      ...baseRequest(),
-      signal: new AbortController().signal,
-      delivery: 'caller',
-    })).rejects.toMatchObject({ code: 'CONTINUATION_UNAVAILABLE' })
-    expect(provider.startCount).toBe(0)
-  })
-
   it.each([
-    ['agentOptions', { agentOptions: { model: 'child-model' } }],
+    ['outputSchema', { outputSchema: { type: 'object', properties: {} } }],
     ['depthLimit', { maxDepth: 1 }],
+    ['toolFilter', { toolFilter: { deny: ['bash'] } }],
+    ['persona', { persona: 'reviewer' }],
   ] as const)('rejects unsupported %s before provider startup', async (_capability, override) => {
     const { subagents } = await service()
     const provider = new StubProvider('weak', NO_CAPS)
     subagents.registerProvider(provider)
-    await expect(start(subagents, 'weak', baseRequest(override)))
+    await expect(subagents.start('weak', baseRequest(override)))
       .rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' })
     expect(provider.startCount).toBe(0)
   })
 
-  it('rejects a reserved child identity for an external backend before startup', async () => {
-    const { ctx, subagents } = await service()
-    const provider = new StubProvider('external')
-    subagents.registerProvider(provider)
-    const { agent: parent } = await ctx.agents.create({ sessionId: brandString<SessionId>('reserved-parent') })
-    await expect(subagents.startActivation({
-      provider: provider.name,
-      label: 'Reserved team child',
-      childId: brandString<SessionId>('reserved-child'),
-      parent, prompt: [{ type: 'text', text: 'Work' }],
-      signal: new AbortController().signal,
-      delivery: 'caller',
-    })).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' })
-    expect(provider.startCount).toBe(0)
-    expect(ctx.agents.get(brandString<SessionId>('reserved-child'))).toBeUndefined()
-  })
-
-  it('validates depth before provider startup', async () => {
+  it('validates depth and schema semantics before provider startup', async () => {
     const { subagents } = await service()
     const provider = new StubProvider('strong')
     subagents.registerProvider(provider)
-    await expect(start(subagents, 'strong', baseRequest({ maxDepth: -1 })))
+    await expect(subagents.start('strong', baseRequest({ maxDepth: -1 })))
       .rejects.toThrow('non-negative safe integer')
+    await expect(subagents.start('strong', baseRequest({ outputSchema: { type: 'string' } as never })))
+      .rejects.toThrow()
     expect(provider.startCount).toBe(0)
     expect(() => { assertSubagentMaxDepth(undefined) }).not.toThrow()
   })
 
-  it('publishes lifecycle only after async provider start and keeps root scope', async () => {
+  it('publishes lifecycle only after async provider start and keeps parent scope', async () => {
     const { ctx, subagents } = await service()
     const ready = Promise.withResolvers<SubagentRun>()
     const result = Promise.withResolvers<SubagentResult>()
@@ -388,27 +197,23 @@ describe('SubagentRuntime', () => {
       inheritsParentContext: false,
       start: () => ready.promise,
     })
-    const parent = (await ctx.agents.create({ sessionId: brandString<SessionId>('delegator') })).agent
+    const parent = fakeParent('delegator')
     const events: string[] = []
-    const scopedEvents: string[] = []
-    parent.ctx.on('subagent/start', () => { scopedEvents.push('start') })
-    parent.ctx.on('subagent/end', () => { scopedEvents.push('end') })
     const keys: unknown[] = []
     const runIds: string[] = []
     ctx.on('subagent/start', function (info) { events.push('start'); keys.push(carrierKeyOf(this)); runIds.push(info.runId) })
     ctx.on('subagent/end', function (info) { events.push('end'); keys.push(carrierKeyOf(this)); runIds.push(info.runId) })
 
-    const starting = start(subagents, 'deferred', baseRequest({ parent }))
+    const starting = subagents.start('deferred', baseRequest({ parent }))
     await Promise.resolve()
     expect(events).toEqual([])
-    ready.resolve({ id: brandString<SessionId>('child'), result: result.promise, async dispose() {} })
+    ready.resolve({ id: SessionId('child'), localAgent: undefined, result: result.promise, async dispose() {} })
     const run = await starting
     expect(events).toEqual(['start'])
     result.resolve({ output: [{ type: 'text', text: 'answer' }], stopReason: 'completed' })
     await run.result
-    await run.dispose()
+    await Promise.resolve()
     expect(events).toEqual(['start', 'end'])
-    expect(scopedEvents).toEqual(['start', 'end'])
     expect(keys).toEqual([parent, parent])
     expect(runIds[0]).toBe(runIds[1])
   })
@@ -419,10 +224,8 @@ describe('SubagentRuntime', () => {
     const runIds: string[] = []
     ctx.on('subagent/start', info => void runIds.push(info.runId))
 
-    const first = await start(subagents, 'reused', baseRequest())
-    await first.result
-    await first.dispose()
-    const second = await start(subagents, 'reused', baseRequest())
+    const first = await subagents.start('reused', baseRequest())
+    const second = await subagents.start('reused', baseRequest())
     await Promise.all([first.result, second.result])
 
     expect(runIds).toHaveLength(2)
@@ -440,46 +243,8 @@ describe('SubagentRuntime', () => {
     const lifecycle = vi.fn()
     ctx.on('subagent/start', lifecycle)
     ctx.on('subagent/end', lifecycle)
-    await expect(start(subagents, 'failed', baseRequest())).rejects.toThrow('setup rolled back')
+    await expect(subagents.start('failed', baseRequest())).rejects.toThrow('setup rolled back')
     expect(lifecycle).not.toHaveBeenCalled()
-  })
-
-  it.each([false, true])('handles a rejected external result after catalog failure (disposal fails: %s)', async (failsDisposal) => {
-    const { ctx, subagents } = await service()
-    const parent = (await ctx.agents.create({ sessionId: brandString<SessionId>('catalog-parent') })).agent
-    const parentSession = parent.session
-    const childId = brandString<SessionId>('catalog-child')
-    const result = Promise.withResolvers<SubagentResult>()
-    const cleanupFailure = new Error('dispose also failed')
-    const warnings = vi.spyOn(ctx.logger, 'warn')
-    const dispose = vi.fn(async () => {
-      result.reject(new Error('run infrastructure failed'))
-      // Cross Node's unhandled-rejection checkpoint while disposal is pending.
-      await new Promise<void>(resolve => setImmediate(resolve))
-      if (failsDisposal) throw cleanupFailure
-    })
-    subagents.registerProvider({
-      name: 'catalog-failure',
-      capabilities: NO_CAPS,
-      inheritsParentContext: false,
-      start: () => Promise.resolve({
-        id: childId,
-        result: result.promise,
-        dispose,
-      }),
-    })
-    const catalogFailure = new Error('catalog unavailable')
-    const append = vi.spyOn(parentSession, 'append').mockImplementation(() => {
-      throw catalogFailure
-    })
-
-    await expect(start(subagents, 'catalog-failure', baseRequest({ parent }), 'parent'))
-      .rejects.toBe(catalogFailure)
-    expect(append).toHaveBeenCalledOnce()
-    expect(dispose).toHaveBeenCalledOnce()
-    expect(warnings).toHaveBeenCalledOnce()
-    expect(warnings.mock.calls[0]![0]).toContain('run infrastructure failed')
-    if (failsDisposal) expect(warnings.mock.calls[0]![0]).toContain('dispose also failed')
   })
 
   it('emits an enriched end event and maps result rejection to error telemetry', async () => {
@@ -491,9 +256,9 @@ describe('SubagentRuntime', () => {
     subagents.registerProvider(completed)
     const ended = vi.fn()
     ctx.on('subagent/end', ended)
-    const run = await start(subagents, 'completed', baseRequest())
+    const run = await subagents.start('completed', baseRequest())
     await run.result
-    await run.dispose()
+    await Promise.resolve()
     expect(ended).toHaveBeenCalledWith(expect.objectContaining({
       provider: 'completed',
       lastAssistantMessage: [{ type: 'text', text: 'answer' }],
@@ -504,9 +269,9 @@ describe('SubagentRuntime', () => {
     // matching the continuable epoch event.
     const silent = new StubProvider('silent', NO_CAPS, { output: [], stopReason: 'completed' })
     subagents.registerProvider(silent)
-    const silentRun = await start(subagents, 'silent', baseRequest())
+    const silentRun = await subagents.start('silent', baseRequest())
     await silentRun.result
-    await silentRun.dispose()
+    await Promise.resolve()
     const silentEnd = ended.mock.calls.map(call => call[0] as SubagentRunEndInfo).find(info => info.provider === 'silent')
     expect(silentEnd).toBeDefined()
     expect('lastAssistantMessage' in silentEnd!).toBe(false)
@@ -517,13 +282,13 @@ describe('SubagentRuntime', () => {
       capabilities: NO_CAPS,
       inheritsParentContext: false,
       async start() {
-        return { id: brandString<SessionId>('infra-child'), result: failure.promise, async dispose() {} }
+        return { id: SessionId('infra-child'), localAgent: undefined, result: failure.promise, async dispose() {} }
       },
     })
-    const failedRun = await start(subagents, 'infra', baseRequest())
+    const failedRun = await subagents.start('infra', baseRequest())
     failure.reject(new Error('transport'))
     await expect(failedRun.result).rejects.toThrow('transport')
-    await expect(failedRun.dispose()).rejects.toMatchObject({ code: 'ACTIVATION_TEARDOWN_FAILED' })
+    await Promise.resolve()
     expect(ended).toHaveBeenCalledWith(expect.objectContaining({ provider: 'infra', stopReason: 'error' }))
   })
 
@@ -564,40 +329,65 @@ describe('subagent descriptors', () => {
 
   it('omits absent fields, recovers a complete payload, and rejects unsupported versions', () => {
     expect(foldSubagentDescriptor([])).toBeUndefined()
-    const minimal = {
+    const minimal = snapshotSubagentDescriptor({ mode: 'one-shot', provider: 'spawn' })
+    expect(minimal).toEqual({
       version: SUBAGENT_DESCRIPTOR_VERSION,
-      mode: 'one-shot' as const,
+      mode: 'one-shot',
       provider: 'spawn',
-    }
+    })
     expect(foldSubagentDescriptor([event(minimal)])).toEqual(minimal)
-    expect(foldSubagentDescriptor([event({ ...minimal, label: 'child work' })]))
-      .toEqual({ ...minimal, label: 'child work' })
     expect(snapshotSubagentDescriptor({
-      mode: 'continuable', provider: 'spawn', label: 'child',
-    })).toEqual({ version: SUBAGENT_DESCRIPTOR_VERSION, mode: 'continuable', provider: 'spawn', label: 'child' })
-    expect(foldSubagentDescriptor([event({ version: SUBAGENT_DESCRIPTOR_VERSION + 1, provider: 'spawn' })]))
-      .toBeUndefined()
-  })
-
-  it('preserves historical composition fields and the first descriptor', () => {
-    const historical = {
+      mode: 'one-shot',
+      provider: 'spawn',
+      label: 'child work',
+    })).toEqual({ ...minimal, label: 'child work' })
+    const complete = {
       version: SUBAGENT_DESCRIPTOR_VERSION,
-      mode: 'continuable',
-      provider: 'fork',
-      label: 'historical child',
+      mode: 'continuable' as const,
+      provider: 'spawn',
+      label: 'complete child',
       agentProvider: 'deepseek',
       agentModel: 'chat',
-      agentReasoningEffort: brandString<ReasoningEffortId>('high'),
       persona: 'reviewer',
-      toolFilter: { allow: ['read'] },
+      toolFilter: { allow: ['read'], deny: ['bash'] },
     }
-    const current = snapshotSubagentDescriptor({ mode: 'continuable', provider: 'spawn', label: 'current child' })
-    expect(foldSubagentDescriptor([event(historical), event(current)])).toEqual(historical)
-    expect(foldSubagentDescriptor([event(current), event(historical)])).toEqual(current)
-    expect(foldSubagentDescriptor([event({ ...historical, toolFilter: { deny: ['bash'] } })]))
-      .toMatchObject({ toolFilter: { deny: ['bash'] } })
-    expect(foldSubagentDescriptor([event({ ...current, version: SUBAGENT_DESCRIPTOR_VERSION + 1 }), event(historical)]))
-      .toBeUndefined()
+    expect(snapshotSubagentDescriptor({
+      mode: 'continuable',
+      provider: complete.provider,
+      label: complete.label,
+      agentProvider: complete.agentProvider,
+      agentModel: complete.agentModel,
+      persona: complete.persona,
+      toolFilter: complete.toolFilter,
+    })).toEqual(complete)
+    expect(foldSubagentDescriptor([event(complete)])).toEqual(complete)
+    expect(foldSubagentDescriptor([
+      event({
+        version: SUBAGENT_DESCRIPTOR_VERSION,
+        mode: 'continuable',
+        provider: 'spawn',
+        label: 'l',
+        toolFilter: { allow: ['read'] },
+      }),
+    ])).toMatchObject({ toolFilter: { allow: ['read'] } })
+    expect(foldSubagentDescriptor([
+      event({
+        version: SUBAGENT_DESCRIPTOR_VERSION,
+        mode: 'continuable',
+        provider: 'spawn',
+        label: 'l',
+        toolFilter: { deny: ['bash'] },
+      }),
+    ])).toMatchObject({ toolFilter: { deny: ['bash'] } })
+    expect(foldSubagentDescriptor([
+      event({ version: SUBAGENT_DESCRIPTOR_VERSION + 1, provider: 'spawn' }),
+    ])).toBeUndefined()
+    expect(() => snapshotSubagentDescriptor({
+      mode: 'continuable',
+      provider: 'spawn',
+      label: 'bad',
+      toolFilter: { deny: [Symbol('not-json')] as unknown as string[] },
+    })).toThrow('not losslessly JSON-serializable')
   })
 
   it.each([
@@ -658,13 +448,6 @@ describe('subagent descriptors', () => {
       label: 'l',
       agentModel: [],
     }, 'agentModel must be a string'],
-    ['invalid agent reasoning effort', {
-      version: SUBAGENT_DESCRIPTOR_VERSION,
-      mode: 'continuable',
-      provider: 'spawn',
-      label: 'l',
-      agentReasoningEffort: 7,
-    }, 'agentReasoningEffort must be a string'],
     ['invalid persona', {
       version: SUBAGENT_DESCRIPTOR_VERSION,
       mode: 'continuable',
@@ -710,27 +493,4 @@ describe('subagent descriptors', () => {
   ])('rejects a malformed persisted descriptor: %s', (_case, data, detail) => {
     expect(() => foldSubagentDescriptor([event(data)])).toThrow(detail)
   })
-})
-
-it('rejects registration when a provider implements neither execution method', async () => {
-  const { ctx, subagents } = await service()
-  const added = vi.fn()
-  ctx.on('subagent/provider-added', added)
-  expect(() => subagents.registerProvider({ name: 'empty', capabilities: NO_CAPS, inheritsParentContext: false }))
-    .toThrow(expect.objectContaining({ code: 'UNSUPPORTED_CAPABILITY' }))
-  expect(subagents.getProvider('empty')).toBeUndefined()
-  expect(added).not.toHaveBeenCalled()
-})
-
-it('rejects a disposed parent before starting provider execution', async () => {
-  const { ctx, subagents } = await service()
-  const provider = new StubProvider('external')
-  subagents.registerProvider(provider)
-  const handle = await ctx.agents.create({ sessionId: brandString<SessionId>('disposed-parent') })
-  await handle.dispose()
-  await expect(subagents.startActivation({
-    provider: provider.name, label: 'work', delivery: 'caller', signal: new AbortController().signal,
-    parent: handle.agent, prompt: [],
-  })).rejects.toMatchObject({ code: 'UNAUTHORIZED' })
-  expect(provider.startCount).toBe(0)
 })

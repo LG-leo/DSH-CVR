@@ -6,38 +6,23 @@
 import { Context, FiberState, Service, type Fiber } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { z as zod } from 'zod'
-import type { ZodType } from 'zod'
 import type { Branded } from '@deepseek-ai/dsh-brand'
-import { extractTextContent } from '@deepseek-ai/dsh-llm/message'
-import { isAgentLoopRequest } from '@deepseek-ai/dsh-llm'
+import { assertNever, deepFreeze, isAgentLoopRequest } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
-import { assertNever, deepFreeze } from '@deepseek-ai/dsh-util-values'
 import type {
   Session,
   SessionEvent,
 } from '@deepseek-ai/dsh-session'
-import { SessionSeq } from '@deepseek-ai/dsh-session'
+// Type-only: resolves ctx.sessionProjections for the optional unit child.
 import type {} from '@deepseek-ai/dsh-session-projection'
-import type { ProjectionDefinition, ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
-import type {} from '@deepseek-ai/dsh-agent'
-export type {
-  SessionTitleEventData,
-  SessionTitleModelIdentity,
-  SessionTitleSnapshot,
-  SessionTitleSource,
-  SessionTitleUserMessage,
-  TitleProjection,
-} from './types.ts'
+// The `title` projection-key declaration lives in src/types.ts (its one home);
+// this re-export projects the type face onto the package root AND keeps the
+// module edge in the emitted index.d.ts, so aggregate programs consuming the
+// declarations still receive the SessionProjectionMap merge.
+export type * from './types.ts'
 import { fallbackSessionTitle, normalizeSessionTitle } from './normalize.ts'
-import type {
-  SessionTitleEventData,
-  SessionTitleModelIdentity,
-  SessionTitleSnapshot,
-  SessionTitleSource,
-  SessionTitleUserMessage,
-  TitleInputState,
-  TitleProjection,
-} from './types.ts'
+
+export { fallbackSessionTitle, normalizeSessionTitle, truncateTitleUtf8 } from './normalize.ts'
 
 /** Identifies one session-title provider registration. */
 export type SessionTitleProviderId = Branded<'SessionTitleProviderId'>
@@ -51,7 +36,44 @@ export function SessionTitleProviderId(id: string): SessionTitleProviderId {
   return id as SessionTitleProviderId
 }
 
-export { fallbackSessionTitle, normalizeSessionTitle, truncateTitleUtf8 } from './normalize.ts'
+/** Exact auxiliary model route that produced a title. */
+export interface SessionTitleModelProvenance {
+  /** Registered LLM provider route. */
+  readonly provider: string
+  /** Provider model id. */
+  readonly model: string
+}
+
+/** Durable ownership record for an accepted session title. */
+export type SessionTitleSource =
+  | { readonly kind: 'fallback' }
+  | {
+    readonly kind: 'provider'
+    readonly provider: SessionTitleProviderId
+    readonly model?: SessionTitleModelProvenance
+  }
+  | {
+    /** Explicit user rename: pins the title — automatic generation stops scheduling. */
+    readonly kind: 'user'
+  }
+
+/** Payload of the log-only `session/title` event. */
+export interface SessionTitleEventData {
+  /** Normalized non-empty title text. */
+  readonly title: string
+  /** Exact human `user/message` seqs used to derive this title; empty for an explicit user rename. */
+  readonly messageSeqs: number[]
+  /** Whether the built-in fallback, a registered provider, or the user supplied the title. */
+  readonly source: SessionTitleSource
+}
+
+/** Latest folded title plus the title event's durable envelope facts. */
+export interface SessionTitleSnapshot extends SessionTitleEventData {
+  /** Seq of the latest `session/title` event. */
+  readonly eventSeq: number
+  /** Timestamp of the latest `session/title` event. */
+  readonly updatedAt: number
+}
 
 /** Required deterministic fallback and accepted-title limits. */
 export interface Config {
@@ -89,6 +111,14 @@ export class SessionTitleInvalidError extends Error {
   override readonly name = 'SessionTitleInvalidError'
 }
 
+/** One eligible human text message exposed to title providers. */
+export interface SessionTitleUserMessage {
+  /** Source `user/message` event seq. */
+  readonly seq: number
+  /** Exact concatenated text-block content. */
+  readonly text: string
+}
+
 /** Automatic generation cadence owned by a registered provider. */
 export type SessionTitleAutomaticMode = 'first-prompt' | 'all-prompts'
 
@@ -99,13 +129,7 @@ export interface SessionTitleProviderRequest {
   /** All eligible human messages through this generation revision. */
   readonly messages: readonly SessionTitleUserMessage[]
   /** Exact current logged main-request route, when one has been recorded. */
-  readonly route?: SessionTitleModelIdentity
-  /**
-   * Latest accepted title captured at invocation, including an accepted
-   * fallback whose event may follow the last eligible message. Absent before
-   * any title is accepted. The provider decides whether and how to use it.
-   */
-  readonly currentTitle?: SessionTitleSnapshot
+  readonly route?: SessionTitleModelProvenance
   /** Cancellation for supersession, disposal, timeout composition, or the explicit caller. */
   readonly signal: AbortSignal
 }
@@ -115,9 +139,9 @@ export interface SessionTitleProviderResult {
   /** Proposed title text. */
   readonly title: string
   /** Exact seqs from `request.messages` used by this result. */
-  readonly messageSeqs: readonly SessionSeq[]
+  readonly messageSeqs: readonly number[]
   /** Auxiliary LLM route, when generation used a model. */
-  readonly model?: SessionTitleModelIdentity
+  readonly model?: SessionTitleModelProvenance
 }
 
 /** One optional asynchronous title implementation registered with the service. */
@@ -128,20 +152,54 @@ export interface SessionTitleProvider {
   readonly automatic: SessionTitleAutomaticMode
   /**
    * Produce one title revision.
-   * @param request - message snapshot, current title, current route, session, and cancellation.
+   * @param request - message snapshot, current route, session, and cancellation.
    * @returns proposed title plus exact input seqs and the optional provider/model route used to generate it.
    */
   generate(request: SessionTitleProviderRequest): Promise<SessionTitleProviderResult>
 }
 
-/** Extract one eligible human text message from a session event. */
-function sessionTitleUserMessageOf(event: SessionEvent): SessionTitleUserMessage | undefined {
-  if (event.type !== 'user/message' || event.data.source.kind !== 'user') return undefined
-  const content = event.data.content
-  const text = extractTextContent(content, { separator: '\n' })
-  if (normalizeSessionTitle(text, Number.MAX_SAFE_INTEGER).length === 0) return undefined
-  return { seq: event.seq, text }
+/**
+ * Collect human text-bearing user messages in log order.
+ * @param events - session log or persisted replay.
+ * @param throughSeq - optional inclusive event boundary.
+ * @returns eligible messages with exact source seqs.
+ */
+export function collectSessionTitleMessages(
+  events: readonly SessionEvent[],
+  throughSeq?: number,
+): SessionTitleUserMessage[] {
+  const messages: SessionTitleUserMessage[] = []
+  for (const event of events) {
+    if (throughSeq !== undefined && event.seq > throughSeq) break
+    if (event.type !== 'user/message' || event.data.source.kind !== 'user') continue
+    const content = event.data.content
+    const text = content
+      .filter((block): block is Extract<(typeof content)[number], { type: 'text' }> => block.type === 'text')
+      .map(block => block.text)
+      .join('\n')
+    if (normalizeSessionTitle(text, Number.MAX_SAFE_INTEGER).length === 0) continue
+    messages.push({ seq: event.seq, text })
+  }
+  return messages
 }
+
+/**
+ * Fold the latest logged title without consulting mutable metadata.
+ * @param events - live or persisted session log.
+ * @returns the latest immutable title snapshot, or `undefined`.
+ */
+export function foldSessionTitle(events: readonly SessionEvent[]): SessionTitleSnapshot | undefined {
+  const event = events.findLast(item => item.type === 'session/title')
+  if (event === undefined) return undefined
+  return deepFreeze({
+    title: event.data.title,
+    messageSeqs: [...event.data.messageSeqs],
+    source: copySessionTitleSource(event.data.source),
+    eventSeq: event.seq,
+    updatedAt: event.time,
+  })
+}
+
 /** Defensive copy of a logged title source (the snapshot must not alias log-owned objects). */
 function copySessionTitleSource(source: SessionTitleSource): SessionTitleSource {
   switch (source.kind) {
@@ -175,7 +233,7 @@ interface ProviderRegistration {
 interface PendingAutomaticWork {
   readonly registration: ProviderRegistration
   readonly revision: number
-  readonly throughSeq: SessionSeq
+  readonly throughSeq: number
 }
 
 /** Provider call currently allowed to commit for one session. */
@@ -199,159 +257,15 @@ function assertPositiveInteger(name: keyof Config, value: number): void {
   }
 }
 
-/**
- * Convert title projection state into an immutable snapshot.
- * @param state - the title unit's folded state.
- * @returns the immutable snapshot.
- */
-function titleSnapshotFromState(state: TitleProjection): SessionTitleSnapshot {
-  return deepFreeze({
-    title: state.title,
-    messageSeqs: [...state.messageSeqs],
-    source: copySessionTitleSource(state.source),
-    eventSeq: state.eventSeq,
-    updatedAt: state.updatedAt,
-  })
-}
-
-const EMPTY_TITLE_INPUT: TitleInputState = { first: null, count: 0, lastSeq: null }
-
-const sessionSeqSchema: ZodType<SessionSeq> = zod.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).transform(SessionSeq)
-
-const sessionTitleUserMessageSchema: ZodType<SessionTitleUserMessage> = zod.object({
-  seq: sessionSeqSchema,
-  text: zod.string(),
-}).strict()
-
-const titleInputStateSchema: ZodType<TitleInputState> = zod.object({
-  first: sessionTitleUserMessageSchema.nullable(),
-  count: zod.number().int().nonnegative(),
-  lastSeq: sessionSeqSchema.nullable(),
-}).strict().superRefine((state, context) => {
-  const empty = state.first === null && state.lastSeq === null && state.count === 0
-  const populated = state.first !== null
-    && state.lastSeq !== null
-    && state.count > 0
-    && state.first.seq <= state.lastSeq
-  if (!empty && !populated) {
-    context.addIssue({
-      code: 'custom',
-      message: 'title input state must pair its count with first and last message seqs',
-    })
-  }
-})
-
-/**
- * Collect eligible human text messages from a session log, in seq order.
- * The full eligible prefix is only materialized for one provider generation,
- * so it is scanned from the log at execution time rather than retained by
- * the O(1) `titleInput` projection.
- * @param events - the session event log.
- * @param throughSeq - optional inclusive upper seq bound.
- * @returns eligible messages with exact source seqs.
- */
-function collectSessionTitleMessages(
-  events: readonly SessionEvent[],
-  throughSeq?: SessionSeq,
-): SessionTitleUserMessage[] {
-  const messages: SessionTitleUserMessage[] = []
-  for (const event of events) {
-    if (throughSeq !== undefined && event.seq > throughSeq) break
-    const message = sessionTitleUserMessageOf(event)
-    if (message !== undefined) messages.push(message)
-  }
-  return messages
-}
-
-const titleViewSchema: ZodType<string | null> = zod.string().min(1).nullable()
-
-const sessionTitleModelIdentitySchema: ZodType<SessionTitleModelIdentity> = zod.object({
-  provider: zod.string().min(1),
-  model: zod.string().min(1),
-}).strict()
-
-const sessionTitleSourceSchema: ZodType<SessionTitleSource> = zod.discriminatedUnion('kind', [
-  zod.object({ kind: zod.literal('fallback') }).strict(),
-  zod.object({
-    kind: zod.literal('provider'),
-    provider: zod.string().min(1).transform(SessionTitleProviderId),
-    model: sessionTitleModelIdentitySchema.optional(),
-  }).strict().transform(({ kind, provider, model }): SessionTitleSource => ({
-    kind,
-    provider,
-    ...(model === undefined ? {} : { model }),
-  })),
-  zod.object({ kind: zod.literal('user') }).strict(),
-])
-
-const sessionTitleSnapshotSchema: ZodType<SessionTitleSnapshot | null> = zod.object({
-  title: zod.string().min(1),
-  messageSeqs: zod.array(sessionSeqSchema),
-  source: sessionTitleSourceSchema,
-  eventSeq: sessionSeqSchema,
-  updatedAt: zod.number(),
-}).strict().nullable().transform(snapshot => (snapshot === null ? null : titleSnapshotFromState(snapshot)))
-
-/** Latest logged title text and its client view. */
-export const titleProjectionDefinition = {
-  key: 'title',
-  stateVersion: 1,
-  stateSchema: titleViewSchema,
-  init: () => null,
-  apply: (state, event) => (event.type === 'session/title'
-    ? event.data.title
-    : state),
-  wire: {
-    viewSchema: titleViewSchema,
-    view: state => state,
-  },
-} satisfies ProjectionDefinition<'title', string | null>
-
-/** Host-only latest title snapshot, kept current without rescanning the session log. */
-const titleSnapshotProjectionDefinition = {
-  key: 'titleSnapshot',
-  stateVersion: 1,
-  stateSchema: sessionTitleSnapshotSchema,
-  init: () => null,
-  apply: (state, event) => (event.type === 'session/title'
-    ? titleSnapshotFromState({
-      title: event.data.title,
-      messageSeqs: event.data.messageSeqs,
-      source: event.data.source,
-      eventSeq: event.seq,
-      updatedAt: event.time,
-    })
-    : state),
-} satisfies ProjectionDefinition<'titleSnapshot', SessionTitleSnapshot | null>
-
-/**
- * Fold the latest logged title without consulting mutable metadata.
- * @param events - live or persisted session log.
- * @returns the latest immutable title snapshot, or `undefined`.
- */
-export function foldSessionTitle(events: readonly SessionEvent[]): SessionTitleSnapshot | undefined {
-  const event = events.findLast(item => item.type === 'session/title')
-  if (event === undefined) return undefined
-  return titleSnapshotFromState({
-    title: event.data.title,
-    messageSeqs: event.data.messageSeqs,
-    source: event.data.source,
-    eventSeq: event.seq,
-    updatedAt: event.time,
-  })
-}
-
 /** Log-backed title fold plus asynchronous fallback generation. */
 export class SessionTitleService extends Service {
-  static inject = ['sessions', 'sessionProjections', 'agents']
+  static inject = ['sessions']
   static Config: z<Config> = z.object({
     fallbackMaxWords: z.number().step(1).min(1).required(),
     fallbackMaxBytes: z.number().step(1).min(1).required(),
     maxTitleBytes: z.number().step(1).min(1).required(),
   })
 
-  private titleInputProjectionHandle!: ProjectionHandle<TitleInputState>
-  private titleSnapshotProjectionHandle!: ProjectionHandle<SessionTitleSnapshot | null>
   private readonly config: ResolvedConfig
   private readonly ownerFiber: Fiber
   private registration: ProviderRegistration | undefined
@@ -374,10 +288,7 @@ export class SessionTitleService extends Service {
       throw new Error('session-title: fallbackMaxBytes must not exceed maxTitleBytes')
     }
     this.config = deepFreeze({ ...value })
-  }
 
-  protected async [Service.init](): Promise<void> {
-    const ctx = this.ctx
     ctx.effect(() => async () => {
       this.lifetime.abort(new Error('session-title service disposed'))
       if (this.registration !== undefined) this.registration.closing = true
@@ -390,11 +301,27 @@ export class SessionTitleService extends Service {
       this.work.clear()
     }, 'sessionTitle lifecycle')
 
-    // oxlint-disable-next-line typescript/no-misused-promises -- session/event reports rejected observer promises without awaiting them.
+    // The title projection unit: pure last-wins fold of session/title events
+    // (the same events foldSessionTitle consumes), serving the plain title
+    // string clients list rows read. The unit child activates only when a
+    // projection registry is composed (headless assemblies stay unaffected).
+    ctx.inject(['sessionProjections'], (projectionCtx) => {
+      const titleSchema = zod.union([zod.string().min(1), zod.null()])
+      projectionCtx.sessionProjections.register<'title', string | null>({
+        key: 'title',
+        stateSchema: titleSchema,
+        init: () => null,
+        apply: (state, event) => (event.type === 'session/title' ? event.data.title : state),
+        wire: { viewSchema: titleSchema, view: state => state },
+        stateVersion: 1,
+      })
+    })
+
     ctx.on('session/event', (session, event) => {
       switch (event.type) {
         case 'user/message':
-          return this.onUserMessage(session, event)
+          this.onUserMessage(session, event)
+          break
         case 'request/header':
           this.onRequestHeader(session, event)
           break
@@ -412,35 +339,15 @@ export class SessionTitleService extends Service {
       state.active?.controller.abort(new Error('session disposed during title generation'))
       this.work.delete(session)
     })
-
-    await ctx.sessionProjections.register(titleProjectionDefinition)
-
-    this.titleInputProjectionHandle = await ctx.sessionProjections.register<'titleInput', TitleInputState>({
-      key: 'titleInput',
-      stateVersion: 3,
-      stateSchema: titleInputStateSchema,
-      init: () => EMPTY_TITLE_INPUT,
-      apply: (state, event) => {
-        const message = sessionTitleUserMessageOf(event)
-        if (message === undefined) return state
-        return {
-          first: state.first ?? message,
-          count: state.count + 1,
-          lastSeq: message.seq,
-        }
-      },
-    })
-    this.titleSnapshotProjectionHandle = await ctx.sessionProjections.register(titleSnapshotProjectionDefinition)
   }
 
   /**
-   * Read the latest folded title from one live or replayed session through
-   * the host-only snapshot projection.
+   * Read the latest folded title from one live or replayed session.
    * @param session - session whose log is the title source of truth.
-   * @returns latest immutable title snapshot, or `undefined` before the first accepted title.
+   * @returns latest title snapshot, or `undefined` before eligible input.
    */
   get(session: Session): SessionTitleSnapshot | undefined {
-    return this.titleSnapshotProjectionHandle.stateOf(session) ?? undefined
+    return foldSessionTitle(session.events)
   }
 
   /**
@@ -490,14 +397,15 @@ export class SessionTitleService extends Service {
       throw new Error(`session "${session.id}" is not live in this store`)
     }
     const registration = this.registration
-    const input = this.titleInputOf(session)
-    if (registration === undefined || registration.closing || input.lastSeq === null) {
+    const messages = collectSessionTitleMessages(session.events)
+    const latest = messages.at(-1)
+    if (registration === undefined || registration.closing || latest === undefined) {
       // Explicit refresh is the unpin even without a provider: a standing
       // user title must not short-circuit ensureFallback into a no-op, so
       // re-derive and append the fallback over it when one is derivable.
       const current = this.get(session)
-      const first = input.first
-      if (current?.source.kind === 'user' && first !== null) {
+      const [first] = messages
+      if (current?.source.kind === 'user' && first !== undefined) {
         this.appendFallback(session, first)
         signal?.throwIfAborted()
         return this.get(session)
@@ -511,7 +419,7 @@ export class SessionTitleService extends Service {
     const work = this.activate({
       registration,
       revision,
-      throughSeq: input.lastSeq,
+      throughSeq: latest.seq,
     }, state, signal)
     const config = session.requestHeader()?.config
     const route = config === undefined ? undefined : { provider: config.provider, model: config.model }
@@ -520,14 +428,13 @@ export class SessionTitleService extends Service {
 
   /**
    * Register the sole optional title provider. Disposal aborts its pending and
-   * active work; a replacement may register once disposal has started, and the
-   * closing provider's late results never commit.
+   * active work before another provider may register.
    * @param provider - provider identity, cadence, and generation function.
    * @returns exact Cordis effect disposer, which settles after active calls quiesce.
    */
   register(provider: SessionTitleProvider): () => Promise<void> {
     this.validateProvider(provider)
-    if (this.registration !== undefined && !this.registration.closing) {
+    if (this.registration !== undefined) {
       throw new Error(`session-title provider "${this.registration.provider.id}" is already registered`)
     }
     const registration: ProviderRegistration = {
@@ -552,22 +459,17 @@ export class SessionTitleService extends Service {
     return dispose
   }
 
-  /** Schedule current-provider work; activation-time messages only request the fallback. */
-  private async onUserMessage(session: Session, event: Extract<SessionEvent, { type: 'user/message' }>): Promise<void> {
-    if (event.data.source.kind !== 'user' || sessionTitleUserMessageOf(event) === undefined) return
-    if (this.ownerFiber.state === FiberState.LOADING) {
-      await this.ownerFiber.await()
-      if (this.serviceActive() && this.ctx.sessions.get(session.id) === session) await this.ensureFallback(session)
-      return
-    }
+  /** Schedule fallback creation and any provider cadence for one eligible event. */
+  private onUserMessage(session: Session, event: Extract<SessionEvent, { type: 'user/message' }>): void {
     if (!this.serviceActive()) return
+    if (event.data.source.kind !== 'user' || collectSessionTitleMessages([event]).length === 0) return
     // A user rename pins the title: no automatic revision may override it.
     if (this.get(session)?.source.kind === 'user') return
     const registration = this.registration
     if (registration !== undefined && !registration.closing) {
-      const count = this.titleInputOf(session).count
+      const messages = collectSessionTitleMessages(session.events, event.seq)
       const shouldSchedule = registration.provider.automatic === 'all-prompts'
-        || (!session.header.isSeeded && session.header.origin !== 'subagent' && count === 1 && this.get(session) === undefined)
+        || (session.header.parentSession === undefined && messages.length === 1 && this.get(session) === undefined)
       if (shouldSchedule) {
         const state = this.stateFor(session)
         const revision = this.supersede(state, 'newer user message superseded title generation')
@@ -604,9 +506,10 @@ export class SessionTitleService extends Service {
     const state = session === undefined ? undefined : this.work.get(session)
     const pending = state?.pending
     if (session === undefined || state === undefined || pending === undefined) return
-    const boundary = this.ctx.agents.turnBoundaryOf(session).lastStepBoundary
+    const boundary = session.events.findLast(event => event.type === 'step/start' || event.type === 'step/end')
     const route = session.requestHeader()?.config
-    if (boundary?.kind !== 'start'
+    if (boundary?.type !== 'step/start'
+      || boundary.seq <= pending.throughSeq
       || route?.provider !== options.provider
       || route.model !== options.model) return
     this.startPending(session, state, pending, { provider: options.provider, model: options.model })
@@ -617,7 +520,7 @@ export class SessionTitleService extends Service {
     session: Session,
     state: SessionTitleWorkState,
     pending: PendingAutomaticWork,
-    route: SessionTitleModelIdentity,
+    route: SessionTitleModelProvenance,
   ): void {
     delete state.pending
     this.defer(async () => {
@@ -639,7 +542,7 @@ export class SessionTitleService extends Service {
   private startProvider(
     session: Session,
     work: ActiveProviderWork,
-    route?: SessionTitleModelIdentity,
+    route?: SessionTitleModelProvenance,
   ): Promise<SessionTitleSnapshot | undefined> {
     const run = Promise.resolve().then(() => this.runProvider(session, work, route))
     return this.track(run, work.registration)
@@ -649,23 +552,17 @@ export class SessionTitleService extends Service {
   private async runProvider(
     session: Session,
     work: ActiveProviderWork,
-    route?: SessionTitleModelIdentity,
+    route?: SessionTitleModelProvenance,
   ): Promise<SessionTitleSnapshot | undefined> {
     try {
       this.assertCurrent(session, work)
       await this.ensureFallback(session)
       this.assertCurrent(session, work)
-      // One snapshot supplies both inputs: messages stop at the scheduled
-      // watermark, while the current title is not bounded by that watermark.
-      // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
-      const events = session.snapshotEvents()
-      const messages = collectSessionTitleMessages(events, work.throughSeq)
-      const currentTitle = foldSessionTitle(events)
+      const messages = collectSessionTitleMessages(session.events, work.throughSeq)
       const result = await work.registration.provider.generate({
         session,
         messages,
         ...route === undefined ? {} : { route },
-        ...currentTitle === undefined ? {} : { currentTitle },
         signal: work.signal,
       })
       this.assertCurrent(session, work)
@@ -701,23 +598,22 @@ export class SessionTitleService extends Service {
     if (!Array.isArray(candidate.messageSeqs) || candidate.messageSeqs.length === 0) {
       throw new Error('session-title provider must identify at least one source message seq')
     }
-    const messageSeqs: SessionSeq[] = []
+    const messageSeqs: number[] = []
     const order = new Map(messages.map((message, index) => [message.seq, index]))
     let previous = -1
     for (const seq of candidate.messageSeqs as unknown[]) {
-      if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 0) {
+      if (typeof seq !== 'number') {
         throw new Error('session-title provider messageSeqs must be unique, ordered seqs from the request')
       }
-      const sessionSeq = SessionSeq(seq)
-      const index = order.get(sessionSeq)
-      if (index === undefined || index <= previous) {
+      const index = order.get(seq)
+      if (!Number.isSafeInteger(seq) || seq < 0 || index === undefined || index <= previous) {
         throw new Error('session-title provider messageSeqs must be unique, ordered seqs from the request')
       }
-      messageSeqs.push(sessionSeq)
+      messageSeqs.push(seq)
       previous = index
     }
     const modelCandidate = candidate.model
-    let model: SessionTitleModelIdentity | undefined
+    let model: SessionTitleModelProvenance | undefined
     if (modelCandidate !== undefined) {
       if (modelCandidate === null || typeof modelCandidate !== 'object') {
         throw new Error('session-title provider result model must contain non-empty provider and model strings')
@@ -782,10 +678,6 @@ export class SessionTitleService extends Service {
       this.work.set(session, state)
     }
     return state
-  }
-
-  private titleInputOf(session: Session): TitleInputState {
-    return this.titleInputProjectionHandle.stateOf(session)
   }
 
   /** Queue detached service work and retain it through service disposal. */
@@ -865,8 +757,8 @@ export class SessionTitleService extends Service {
     this.assertServiceActive()
     const current = this.get(session)
     if (current !== undefined) return current
-    const first = this.titleInputOf(session).first
-    if (first === null) return undefined
+    const [first] = collectSessionTitleMessages(session.events)
+    if (first === undefined) return undefined
     const title = fallbackSessionTitle(
       first.text,
       this.config.fallbackMaxWords,

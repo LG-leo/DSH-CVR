@@ -4,15 +4,10 @@ import { Context } from '@deepseek-ai/cordis'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { type SessionId } from '@deepseek-ai/dsh-session'
-import SessionStore from '@deepseek-ai/dsh-session-store'
-import AgentRegistry from '@deepseek-ai/dsh-agent'
-import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
-import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
+import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
+import SqliteSessionPersistence from '@deepseek-ai/dsh-session-persistence-sqlite'
 import SessionTitleService, { foldSessionTitle } from '@deepseek-ai/dsh-session-title'
-import { brandString } from '@deepseek-ai/dsh-brand'
-import { createLiveSession } from '@deepseek-ai/dsh-agent-loop-testkit'
 
 const CONFIG = {
   fallbackMaxWords: 5,
@@ -26,8 +21,8 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true })
 })
 
-async function appendPersistedTitle(ctx: Context, id: SessionId): Promise<void> {
-  const session = await createLiveSession(ctx, { id })
+async function appendPersistedTitle(ctx: Context, id: ReturnType<typeof SessionId>): Promise<void> {
+  const session = ctx.sessions.create(id)
   session.append('turn/start', {
     turn: 1,
   })
@@ -39,37 +34,29 @@ async function appendPersistedTitle(ctx: Context, id: SessionId): Promise<void> 
   await ctx.sessionTitle.refresh(session)
 }
 
-async function expectPersistedTitle(ctx: Context, id: SessionId): Promise<void> {
-  const handle = await ctx.sessionPersistence.open(id, 'read')
-  try {
-    const { events } = await handle.read()
-    expect(foldSessionTitle(events)).toMatchObject({
-      title: 'Persist this session title',
-      messageSeqs: [1],
-      source: { kind: 'fallback' },
-      eventSeq: 3,
-    })
-    expect(events.map(event => event.type)).toEqual([
-      'turn/start',
-      'user/message',
-      'turn/end',
-      'session/title',
-    ])
-  } finally {
-    await handle.close()
-  }
+async function expectPersistedTitle(ctx: Context, id: ReturnType<typeof SessionId>): Promise<void> {
+  const loaded = await ctx.sessionPersistence.load(id)
+  expect(foldSessionTitle(loaded.events)).toMatchObject({
+    title: 'Persist this session title',
+    messageSeqs: [1],
+    source: { kind: 'fallback' },
+    eventSeq: 3,
+  })
+  expect(loaded.events.map(event => event.type)).toEqual([
+    'turn/start',
+    'user/message',
+    'turn/end',
+    'session/title',
+  ])
 }
 
 describe('session title persistence round trips', () => {
   it('round-trips through a remounted JSONL backend', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-title-jsonl-'))
     roots.push(root)
-    const id = brandString<SessionId>('title-jsonl')
+    const id = SessionId('title-jsonl')
     const writer = new Context()
     await writer.plugin(SessionStore)
-    await writer.plugin(PersistedSessionDataService)
-    await writer.plugin(SessionProjectionRegistry)
-    await writer.plugin(AgentRegistry)
     await writer.plugin(JsonlSessionPersistence, { root, compression: 'none' })
     await writer.plugin(SessionTitleService, CONFIG)
     await appendPersistedTitle(writer, id)
@@ -77,9 +64,26 @@ describe('session title persistence round trips', () => {
 
     const reader = new Context()
     await reader.plugin(SessionStore)
-    await reader.plugin(PersistedSessionDataService)
-    await reader.plugin(SessionProjectionRegistry)
     await reader.plugin(JsonlSessionPersistence, { root, compression: 'none' })
+    await expectPersistedTitle(reader, id)
+    await reader.fiber.dispose()
+  })
+
+  it('round-trips through a remounted SQLite backend', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-title-sqlite-'))
+    roots.push(root)
+    const path = join(root, 'sessions.db')
+    const id = SessionId('title-sqlite')
+    const writer = new Context()
+    await writer.plugin(SessionStore)
+    await writer.plugin(SqliteSessionPersistence, { path })
+    await writer.plugin(SessionTitleService, CONFIG)
+    await appendPersistedTitle(writer, id)
+    await writer.fiber.dispose()
+
+    const reader = new Context()
+    await reader.plugin(SessionStore)
+    await reader.plugin(SqliteSessionPersistence, { path })
     await expectPersistedTitle(reader, id)
     await reader.fiber.dispose()
   })

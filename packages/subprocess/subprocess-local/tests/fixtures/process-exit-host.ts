@@ -27,13 +27,10 @@ async function waitForFile(path: string): Promise<void> {
   }
 }
 
-const listenersBefore = new Set(process.listeners('exit'))
+const listenersBefore = process.listenerCount('exit')
 const ctx = new Context()
 const fiber = await ctx.plugin(LocalSubprocessRuntime)
-const ownedListeners = process.listeners('exit').filter(listener => !listenersBefore.has(listener))
-// Independent process-lifetime listeners may be installed after this provider.
-const unrelatedListener = (): void => {}
-if (trigger === 'dispose') process.once('exit', unrelatedListener)
+const listenersAfterLoad = process.listenerCount('exit')
 if (kind === 'ordinary') {
   ctx.subprocess.spawn({
     argv: [process.execPath, managedTree, treeState],
@@ -51,7 +48,6 @@ if (kind === 'ordinary') {
     cwd: process.cwd(),
     rows: 24,
     cols: 80,
-    terminalType: 'dumb',
     graceMs: 30_000,
   })
 }
@@ -66,9 +62,9 @@ await waitForFile(proceed)
 if (trigger === 'dispose') {
   await fiber.dispose()
   await writeFile(join(root, 'dispose.json'), JSON.stringify({
-    ownedListenersAfterLoad: ownedListeners.length,
-    ownedListenersAfterDispose: ownedListeners.filter(listener => process.listeners('exit').includes(listener)).length,
-    unrelatedListenerPreserved: process.listeners('exit').includes(unrelatedListener),
+    listenersBefore,
+    listenersAfterLoad,
+    listenersAfterDispose: process.listenerCount('exit'),
   }))
 } else if (trigger === 'direct') {
   process.exit(23)

@@ -27,16 +27,13 @@
       "path": "../../core/session"
     },
     {
-      "path": "../../core/session-store"
-    },
-    {
       "path": "../../session/session-persistence"
     },
     {
-      "path": "../../typert/protocol"
+      "path": "../../util/brand"
     },
     {
-      "path": "../../util/brand"
+      "path": "../../runtime-diagnostics/invariants"
     }
   ]
 }

@@ -6,15 +6,14 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import Include from '@deepseek-ai/cordis-plugin-include'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
-import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
-import { brandString } from '@deepseek-ai/dsh-brand'
-import { type SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
-import SessionStore from '@deepseek-ai/dsh-session-store'
-import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
+import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
+import Storage from '@deepseek-ai/dsh-storage'
+import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
+import * as StorageJson from '@deepseek-ai/dsh-storage-json'
 import { remoteMethods } from '@deepseek-ai/dsh-typert-protocol'
 import MessageFeedbackService from '../src/index.ts'
-import { appendMessageFixture, feedbackEvents } from './helpers.ts'
+import { appendMessageFixture } from './helpers.ts'
 
 let root: string | undefined
 const contexts: Context[] = []
@@ -31,9 +30,11 @@ async function loadComposition(configPath: string): Promise<Context> {
   await ctx.plugin(Loader)
   ctx.loader.builtins.include = Include
   const modules = new Map<string, unknown>([
-    ['@deepseek-ai/dsh-session-store', SessionStore],
-    ['@deepseek-ai/dsh-session-projection', SessionProjectionRegistry],
+    ['@deepseek-ai/dsh-session', SessionStore],
     ['@deepseek-ai/dsh-session-persistence-jsonl', JsonlSessionPersistence],
+    ['@deepseek-ai/dsh-storage', Storage],
+    ['@deepseek-ai/dsh-storage-json', StorageJson],
+    ['@deepseek-ai/dsh-storage-domain', StorageDomain],
     ['@deepseek-ai/dsh-message-feedback', MessageFeedbackService],
   ])
   ctx.loader.internal = {
@@ -48,7 +49,6 @@ async function loadComposition(configPath: string): Promise<Context> {
     config: { path: pathToFileURL(configPath).href },
   })
   await ctx.loader.await()
-  await ctx.plugin(MemorySessionDataService)
   const unloaded = [...ctx.loader.entries()]
     .filter(entry => entry.fiber === undefined && !entry.disabled)
     .map(entry => entry.options.name)
@@ -56,26 +56,24 @@ async function loadComposition(configPath: string): Promise<Context> {
   return ctx
 }
 
-async function readStoredLog(ctx: Context, sessionId: SessionId): Promise<readonly SessionEvent[]> {
-  const handle = await ctx.sessionPersistence.open(sessionId, 'read')
-  try {
-    return (await handle.read()).events
-  } finally {
-    await handle.close()
-  }
-}
-
 describe('message feedback through a real Loader composition', () => {
-  it('persists feedback appended to a live Session across a restart', async () => {
+  it('persists a checkpointed target and its sidecar across a cold restart', async () => {
     root = await mkdtemp(join(tmpdir(), 'dsh-message-feedback-loader-'))
     const configPath = join(root, 'cordis.yml')
     await writeFile(configPath, [
-      "- name: '@deepseek-ai/dsh-session-store'",
+      "- name: '@deepseek-ai/dsh-session'",
       "- name: '@deepseek-ai/dsh-session-persistence-jsonl'",
       '  config:',
       `    root: ${JSON.stringify(join(root, 'sessions'))}`,
       '    compression: none',
-      "- name: '@deepseek-ai/dsh-session-projection'",
+      '    writeBatchMaxDelayMs: 1',
+      "- name: '@deepseek-ai/dsh-storage'",
+      "- name: '@deepseek-ai/dsh-storage-json'",
+      '  config:',
+      `    root: ${JSON.stringify(join(root, 'storage'))}`,
+      "- name: '@deepseek-ai/dsh-storage-domain'",
+      '  config:',
+      '    backend: json',
       "- name: '@deepseek-ai/dsh-message-feedback'",
       '  config:',
       '    maxNoteBytes: 32',
@@ -87,39 +85,31 @@ describe('message feedback through a real Loader composition', () => {
     expect(remoteMethods(first.messageFeedback).map(marker => marker.method))
       .toEqual(['list', 'put', 'delete'])
 
-    const live = await createLiveSession(first, { id: brandString<SessionId>('loader-feedback'), meta: { cwd: root } })
-    // The owning Agent lifecycle activates the backend writer for its published Session; from
-    // here the mounted JSONL routing sends `session/event` appends and `session/flush` barriers
-    // to this write handle, and the service's flush barrier waits for that listener.
-    const writeHandle = await first.sessionPersistence.create(live.header)
-    const fixture = appendMessageFixture(live)
+    const session = first.sessions.create(SessionId('loader-feedback'), {
+      meta: { cwd: root },
+    })
+    const fixture = appendMessageFixture(session)
     const put = await first.messageFeedback.put({
-      sessionId: live.id,
+      sessionId: session.id,
       messageId: fixture.assistantMessageIds[0],
       rating: 'positive',
       note: 'survives restart',
       ifVersion: null,
     })
     if (!put.ok) throw new Error(`expected put success, got ${put.error.code}`)
-
-    const durable = await readStoredLog(first, live.id)
-    expect(durable.some(event =>
+    const durable = await first.sessionPersistence.readFrom(session.id, 0)
+    expect(durable.events.some(event =>
       event.type === 'assistant/message'
       && event.data.message.id === fixture.assistantMessageIds[0])).toBe(true)
-    expect(feedbackEvents(durable)).toEqual([
-      { type: 'feedback/message-put', data: { sessionId: live.id, item: put.value } },
-    ])
-    await expect(first.messageFeedback.list({ sessionId: live.id })).resolves.toEqual({
-      ok: true,
-      value: { items: [put.value] },
-    })
 
-    await writeHandle.close()
     await first.fiber.dispose()
     contexts.splice(contexts.indexOf(first), 1)
 
     const second = await loadComposition(configPath)
-    expect(second.sessions.get(live.id)).toBeUndefined()
-    expect(await readStoredLog(second, live.id)).toEqual(durable)
+    await expect(second.messageFeedback.list({ sessionId: session.id })).resolves.toEqual({
+      ok: true,
+      value: { items: [put.value] },
+    })
+    expect(second.sessions.get(session.id)).toBeUndefined()
   })
 })

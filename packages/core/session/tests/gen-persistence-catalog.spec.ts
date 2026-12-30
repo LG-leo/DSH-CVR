@@ -13,7 +13,6 @@ import {
   collectLogEvents,
   collectSurfaceEventTypes,
   render,
-  renderKnownEventTypes,
 } from '../../../../scripts/gen-persistence-catalog.ts'
 
 /** Create a fixture scan root; `files` maps `packages/…`-relative paths to source. */
@@ -46,18 +45,6 @@ afterEach(() => {
 const OWNER_MANIFEST = '{ "name": "@deepseek-ai/dsh-session" }\n'
 
 describe('gen-persistence-catalog collectLogEvents', () => {
-  it('generates required interpreter types from plugin-owned event declarations', () => {
-    const events = collectLogEvents(make({
-      'packages/group/fix/src/types.ts': merge('    /**\n     * Projects existing messages.\n     * @messageProjection\n     */\n    \'fix/project\': { seq: number }'),
-    }))
-    expect(events[0]?.messageProjection).toBe(true)
-    expect(renderKnownEventTypes(annotateSurface(events, [])))
-      .toContain("MESSAGE_PROJECTION_EVENT_TYPES: ReadonlySet<string> = new Set([\n  'fix/project',\n])")
-    expect(() => annotateSurface(events, ['fix/project'])).toThrow(/cannot declare both/)
-    const ordinary = events.map(({ messageProjection: _projection, ...event }) => event)
-    expect(renderKnownEventTypes(annotateSurface(ordinary, [])))
-      .toContain('MESSAGE_PROJECTION_EVENT_TYPES: ReadonlySet<string> = new Set([\n])')
-  })
   it('extracts a documented member of the owning top-level interface', () => {
     const events = collectLogEvents(make({
       'packages/core/fix/package.json': OWNER_MANIFEST,
@@ -71,7 +58,7 @@ describe('gen-persistence-catalog collectLogEvents', () => {
       doc: 'A thing was recorded.',
       payload: '{ turn: number }',
       declaration: '/** A thing was recorded. */\n\'fix/happened\': { turn: number }',
-      source: 'packages/core/fix/src/types.ts',
+      source: 'packages/core/fix/src/types.ts:3',
     })
   })
 
@@ -162,12 +149,6 @@ describe('gen-persistence-catalog collectLogEvents', () => {
     }))).toThrow(/non-literal name/)
   })
 
-  it('hard-errors on an event type in the plugin record namespace', () => {
-    expect(() => collectLogEvents(make({
-      'packages/group/fix/src/types.ts': merge('    /** A record type. */\n    \'plugin:fix/state\': { turn: number }'),
-    }))).toThrow(/log event 'plugin:fix\/state' .* uses the plugin: namespace/)
-  })
-
   it('hard-errors when the same event is declared twice', () => {
     expect(() => collectLogEvents(make({
       'packages/group/fix/src/a.ts': merge('    /** First. */\n    \'fix/dup\': { turn: number }'),
@@ -206,7 +187,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = { type
     ])
     expect(entries[3]).toMatchObject({
       declaration: '/** One persisted event. */\nexport type SessionEvent<T extends SessionEventType = SessionEventType> = { type: T }',
-      source: 'packages/core/fix/src/types.ts',
+      source: 'packages/core/fix/src/types.ts:8',
     })
   })
 
@@ -270,7 +251,7 @@ describe('gen-persistence-catalog annotateSurface + render', () => {
     payload: '{ turn: number }',
     doc: `Records ${name}.`,
     declaration: `/** Records ${name}. */\n'${name}': { turn: number }`,
-    source: 'packages/core/fix/src/types.ts',
+    source: 'packages/core/fix/src/types.ts:3',
   })
 
   const envelopeTypes = [
@@ -281,7 +262,7 @@ describe('gen-persistence-catalog annotateSurface + render', () => {
   ].map(name => ({
     name: name as 'SessionEventType' | 'SurfaceEventType' | 'SurfaceOp' | 'SessionEvent',
     declaration: `/** ${name}. */\nexport type ${name} = never`,
-    source: 'packages/core/fix/src/types.ts',
+    source: 'packages/core/fix/src/types.ts:1',
   }))
 
   it('badges union members surface and everything else log-only', () => {
@@ -302,9 +283,5 @@ describe('gen-persistence-catalog annotateSurface + render', () => {
     expect(out).toContain('#### `fix/message` — surface')
     expect(out).toContain('#### `fix/marker` — log-only')
     expect(out).toContain('```ts persistence-catalog\n/** Records fix/marker. */\n\'fix/marker\': { turn: number }\n```')
-    expect(out).toContain('Sources: [`packages/core/fix/src/types.ts`](../packages/core/fix/src/types.ts)')
-    expect(out).toContain('Source: [`packages/core/fix/src/types.ts`](../packages/core/fix/src/types.ts)')
-    expect(out).not.toContain('types.ts:1')
-    expect(out).not.toContain('types.ts:3')
   })
 })

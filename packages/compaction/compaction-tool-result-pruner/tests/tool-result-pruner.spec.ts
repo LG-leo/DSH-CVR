@@ -1,18 +1,14 @@
-import { imageOffloadProjection } from '@deepseek-ai/dsh-compaction-image-offload/projection'
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { brandString } from '@deepseek-ai/dsh-brand'
-import { MemorySessionDataService, createUnpublishedSession } from '@deepseek-ai/dsh-agent-loop-testkit'
-import { type ToolCallId , createMessage, createToolResultMessage } from '@deepseek-ai/dsh-llm'
+import { CallId , createMessage, createToolResultMessage } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
-import {
-  type SessionId,
-  SessionSeq,
+import SessionStore, {
+  Session,
+  SessionId,
 } from '@deepseek-ai/dsh-session'
-import type { Session } from '@deepseek-ai/dsh-session-store'
 import type { SurfaceEvent } from '@deepseek-ai/dsh-session'
-import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
-import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import * as SessionInvariant from '@deepseek-ai/dsh-session/invariant'
+import InvariantRegistry from '@deepseek-ai/dsh-invariants'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import ToolResultPruner, {
   codePointLength,
@@ -29,26 +25,16 @@ const SMALL: ToolResultPruneConfig = {
   tailChars: 3,
 }
 
-/** Per-use service Context with an explicit in-memory provider for independent fixtures. */
-function serviceContext(): Context {
+function service(config: ToolResultPruneConfig = SMALL): ToolResultPruner {
   const ctx = new Context()
   // Service constructors self-register, so `ctx.tokenMeter` resolves for the
   // shadow-price pricing without a full plugin boot.
-  new MemorySessionDataService(ctx)
-  new SessionProjectionRegistry(ctx)
   void new TokenMeter(ctx)
-  return ctx
-}
-
-function service(config: ToolResultPruneConfig = SMALL, ctx: Context = serviceContext()): ToolResultPruner {
   return new ToolResultPruner(ctx, config)
 }
 
 /** Pricing oracle mirroring the service's estimator for expectations. */
-const METER_CTX = new Context()
-new PersistedSessionDataService(METER_CTX)
-new SessionProjectionRegistry(METER_CTX)
-const METER = new TokenMeter(METER_CTX)
+const METER = new TokenMeter(new Context())
 
 function appendToolStep(
   session: Session,
@@ -57,13 +43,12 @@ function appendToolStep(
   content: ContentBlock[],
   extra: Record<string, unknown> = {},
 ): number {
-  const callId = brandString<ToolCallId>(call)
+  const callId = CallId(call)
   session.append('turn/start', {
     turn,
   })
   session.append('step/start', { turn, step: 1 })
   session.append('assistant/message', {
-    stream: [],
     turn,
     step: 1,
     message: createMessage({
@@ -79,7 +64,7 @@ function appendToolStep(
   const result = session.append('tool/result', {
     turn,
     step: 1,
-    message: createToolResultMessage({ callId, content, isError: extra['error'] !== undefined }),
+    message: createToolResultMessage({ callId, content, isError: false }),
     ...extra,
   }, { surfaceOp: 'append' })
   session.append('step/end', { turn, step: 1 })
@@ -88,25 +73,6 @@ function appendToolStep(
 }
 
 describe('tool-result pruning configuration', () => {
-  it('preserves a logged image offload when pruning the same result later', async () => {
-    const ctx = serviceContext()
-    const session = await createUnpublishedSession(ctx, { id: brandString<SessionId>('prune-offloaded'), projections: [imageOffloadProjection] })
-    const seq = appendToolStep(session, 1, 'shot', [
-      { type: 'text', text: 'x'.repeat(200) },
-      { type: 'image', attachment: {
-        attachmentId: `sha256:${'a'.repeat(64)}` as never, mediaType: 'image/png', bytes: 1, width: 1, height: 1,
-      } },
-    ])
-    session.append('image/offload', { targets: [{ seq: SessionSeq(seq), imageIndexes: [0] }] })
-    const pruned = service().pruneSession(session)
-    expect(pruned.pruned).toHaveLength(1)
-    const replacement = session.snapshotEvents().at(-1)!
-    expect(replacement.type).toBe('tool/result')
-    expect(JSON.stringify(session.deriveEventMessage(replacement))).toContain('"offloaded":true')
-    expect(JSON.stringify((await createUnpublishedSession(ctx, { id: brandString<SessionId>('restored-offloaded'), seed: session.snapshotEvents(), projections: [imageOffloadProjection] })).deriveMessages())).toContain('"offloaded":true')
-    expect(JSON.stringify(session.eventAt(SessionSeq(seq)))).not.toContain('offloaded')
-  })
-
   it('resolves detached immutable defaults and partial overrides', () => {
     const raw = { thresholdChars: 100, headChars: 20, tailChars: 10 }
     const resolved = resolveConfig(raw)
@@ -160,7 +126,7 @@ describe('ToolResultPruner content transform', () => {
     const reasoning: ContentBlock = { type: 'reasoning', text: 'private-rich-block' }
     const call: ContentBlock = {
       type: 'tool-call',
-      id: brandString<ToolCallId>('nested'),
+      id: CallId('nested'),
       name: 'nested',
       arguments: '{}',
     }
@@ -190,24 +156,11 @@ describe('ToolResultPruner content transform', () => {
     expect(result).toEqual([{ type: 'text', text: PRUNE_MARKER }])
     expect(prune.measureContent(result!)).toBe(prune.config.thresholdChars)
   })
-
-  it('applies budgets given for one call in place of the configured ones', () => {
-    const prune = service({ thresholdChars: 1_000, headChars: 100, tailChars: 100 })
-    const blocks: ContentBlock[] = [{ type: 'text', text: `${'a'.repeat(150)}${'b'.repeat(150)}` }]
-
-    expect(prune.pruneContent(blocks)).toBeNull()
-    expect(prune.pruneContent(blocks, { thresholdChars: 200, headChars: 20, tailChars: 10 }))
-      .toEqual([{ type: 'text', text: `${'a'.repeat(20)}${PRUNE_MARKER}${'b'.repeat(10)}` }])
-    expect(() => prune.pruneContent(blocks, { thresholdChars: 100, headChars: 80, tailChars: 80 }))
-      .toThrow('ToolResultPruneConfig: headChars + marker + tailChars (199) must be at most thresholdChars (100)')
-    expect(prune.config).toEqual({ thresholdChars: 1_000, headChars: 100, tailChars: 100 })
-  })
 })
 
 describe('ToolResultPruner session transaction', () => {
-  it('prunes a stable snapshot, preserves all data, and cites the replaced result', async () => {
-    const ctx = serviceContext()
-    const session = await createUnpublishedSession(ctx, { id: brandString<SessionId>('preserve') })
+  it('prunes a stable snapshot, preserves all data, and cites the replaced result', () => {
+    const session = Session.create(SessionId('preserve'))
     const originalSeq = appendToolStep(session, 1, 'one', [{
       type: 'text',
       text: 'x'.repeat(100),
@@ -225,16 +178,19 @@ describe('ToolResultPruner session transaction', () => {
     expect(result.pruned).toHaveLength(1)
     expect(result.charsRemoved).toBeGreaterThan(0)
     const entry = result.pruned[0]!
-    expect(entry).toMatchObject({ originalSeq, callId: brandString<ToolCallId>('one'), charsBefore: 100 })
+    expect(entry).toMatchObject({ originalSeq, callId: CallId('one'), charsBefore: 100 })
     expect(entry.charsAfter).toBeLessThanOrEqual(50)
 
-    const original = session.snapshotEvents()[originalSeq]!
-    const replacement = session.snapshotEvents()[entry.replacementSeq]! as SurfaceEvent
+    const original = session.events[originalSeq]!
+    const replacement = session.events[entry.replacementSeq]! as SurfaceEvent
     expect(original).toMatchObject({
       type: 'tool/result',
       data: {
         message: {
-          content: [{ type: 'text', text: 'x'.repeat(100) }],
+          content: [{
+            type: 'tool-result',
+            content: [{ type: 'text', text: 'x'.repeat(100) }],
+          }],
         },
       },
     })
@@ -245,16 +201,13 @@ describe('ToolResultPruner session transaction', () => {
         step: 1,
         isError: true,
         message: {
-          source: { kind: 'tool', callId: brandString<ToolCallId>('one') },
-          role: 'tool',
-          toolCallId: brandString<ToolCallId>('one'),
-          isError: true,
+          source: { kind: 'tool', callId: CallId('one') },
         },
         error: { name: 'ExitError', code: 'EXIT_1' },
         meta: { diff: ['a', 'b'] },
         futureField: { nested: true },
       },
-      surfaceOp: { op: 'replace', startSeq: originalSeq, endSeq: originalSeq },
+      surfaceOp: { op: 'replace', start: originalSeq, end: originalSeq },
       sourceEventSeqs: [originalSeq],
     })
     expect(session.surface.nodes).not.toContain(originalSeq)
@@ -262,7 +215,7 @@ describe('ToolResultPruner session transaction', () => {
     // Shadow-price protocol: the metering event sits directly before the
     // replacement and prices the shadowed node with the shared estimator.
     if (original.type !== 'tool/result') throw new Error('original is not a tool/result')
-    expect(session.snapshotEvents()[entry.replacementSeq - 1]).toMatchObject({
+    expect(session.events[entry.replacementSeq - 1]).toMatchObject({
       type: 'compaction/prune',
       data: {
         shadowedRange: { start: originalSeq, end: originalSeq },
@@ -272,9 +225,8 @@ describe('ToolResultPruner session transaction', () => {
     })
   })
 
-  it('prunes multiple results, skips short ones, and converges in one pass', async () => {
-    const ctx = serviceContext()
-    const session = await createUnpublishedSession(ctx, { id: brandString<SessionId>('multiple') })
+  it('prunes multiple results, skips short ones, and converges in one pass', () => {
+    const session = Session.create(SessionId('multiple'))
     appendToolStep(session, 1, 'a', [{ type: 'text', text: 'A'.repeat(100) }])
     appendToolStep(session, 2, 'b', [{ type: 'text', text: 'short' }])
     appendToolStep(session, 3, 'c', [{ type: 'text', text: 'C'.repeat(80) }])
@@ -284,23 +236,38 @@ describe('ToolResultPruner session transaction', () => {
     const prune = service()
     const first = prune.pruneSession(session)
     const second = prune.pruneSession(session)
-    expect(first.pruned.map(entry => entry.callId)).toEqual([brandString<ToolCallId>('a'), brandString<ToolCallId>('c')])
+    expect(first.pruned.map(entry => entry.callId)).toEqual([CallId('a'), CallId('c')])
     expect(first.charsRemoved).toBe(
       first.pruned.reduce((sum, entry) => sum + entry.charsBefore - entry.charsAfter, 0),
     )
     expect(second).toEqual({ pruned: [], charsRemoved: 0 })
   })
 
-  it('replays to the identical pruned model messages', async () => {
-    const ctx = serviceContext()
-    const session = await createUnpublishedSession(ctx, { id: brandString<SessionId>('replay') })
+  it('replays to the identical pruned model messages', () => {
+    const session = Session.create(SessionId('replay'))
     appendToolStep(session, 1, 'a', [{ type: 'text', text: 'A'.repeat(100) }])
     session.append('turn/start', {
       turn: 2,
     })
     service().pruneSession(session)
-    const replay = await createUnpublishedSession(ctx, { id: session.id, seed: session.snapshotEvents() })
+    const replay = Session.create(session.id, [...session.events])
     expect(replay.deriveMessages()).toEqual(session.deriveMessages())
     expect(replay.surface.replaceGeneration).toBe(session.surface.replaceGeneration)
+  })
+
+  it('runs under real invariants between closed steps but not outside a turn', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(InvariantRegistry)
+    await ctx.plugin(SessionInvariant)
+    await ctx.plugin(TokenMeter)
+    const prune = new ToolResultPruner(ctx, SMALL)
+    const session = ctx.sessions.create(SessionId('invariants'))
+    appendToolStep(session, 1, 'a', [{ type: 'text', text: 'A'.repeat(100) }])
+    expect(() => prune.pruneSession(session)).toThrow(/outside any open turn/)
+    session.append('turn/start', {
+      turn: 2,
+    })
+    expect(() => prune.pruneSession(session)).not.toThrow()
   })
 })

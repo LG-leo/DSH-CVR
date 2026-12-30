@@ -1,117 +1,71 @@
 /**
- * Browses directories for the caller that owns confirmation and errors (Figma 813-23126). Keep the
- * previous panes visible until navigation settles. Cancelling path editing keeps the last directory
- * reached, which Open uses when no folder is selected.
- * @see [Navigating and creating](../../README.md#navigating-and-creating)
+ * The in-app workspace-directory browser (figma Harness 813-23126 family): a
+ * 680×500 dialog (clamped to short/narrow viewports — the Miller row scrolls
+ * sideways, the columns scroll down) whose header carries the title, the selection-path
+ * breadcrumb, and a click-to-edit path zone; below it a Miller view — one
+ * full-width level until a row is selected, then two columns splitting the
+ * row evenly (256px floor; level | selected folder's children) around a
+ * hairline divider. Navigations land selection-anchored and quiet: the
+ * previous view keeps rendering while a crumb jump or a submitted path is
+ * scanned, then target and parent legs land as one two-pane frame (a slow
+ * parent leg falls back to landing the target alone and upgrading in
+ * place), so stepping back keeps two panes away from the display root and
+ * navigation never flashes an intermediate frame. Selecting in the
+ * right column shifts the view one level deeper. "New folder" opens a nested
+ * create dialog targeting the selected folder (or the level itself) and
+ * selects the created folder. Open adopts the selected folder, falling back
+ * to the listed level. Pure consumer of the injected browse calls — the
+ * owning flow decides what "Open" means and owns the workspace-creation
+ * error surface. Hidden entries are host-flagged and hidden by default; the
+ * footer's fixed-label "Show hidden files" toggle (aria-pressed, check when
+ * on) reveals them (client-side only). The path editor announces itself with
+ * a pencil glyph and a bar-wide hover-lit outline, opens seeded with a
+ * trailing separator, and keeps the panes under the draft: the final segment
+ * prefix-filters the LAST pane while that pane's level is the one the draft's
+ * directory part names (a dot-led prefix also reveals the hidden entries it
+ * names, and a prefix nobody matches releases the filter), while any other
+ * directory part is scanned after a short debounce and lands like any other
+ * navigation — selection-anchored and two-pane away from the display root,
+ * both legs waited out so one keystroke moves the view once. The pane arity
+ * holds throughout: the last pane is the level the path names and the one
+ * beside it is its parent, so typing deeper descends and erasing segments
+ * walks back up, moving the Miller view without leaving the editor. Panes the
+ * draft walked to stay put when the editor closes (cancellation included):
+ * the crumbs name where the walk ended, and Open's fallback target follows
+ * them.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import clsx from 'clsx'
 import {
-  Button, IconCheckOutlineRegular, IconChevronRightOutlineRegular, IconEditOutlineRegular, IconFolderCloseRegular, IconFolderOpenRegular,
-  IconPlusOutlineRegular, Modal,
-} from '@deepseek-ai/dsh-client-ui-primitives/client'
+  Button, IconCheckOutline16, IconChevronRightOutline14, IconEditOutline16, IconFolderClose16, IconFolderOpen16,
+  IconPlusOutline16, Modal,
+} from '@deepseek-ai/dsh-client-ui-primitives'
+import type { DirectoryEntry, DirectoryListing } from '@deepseek-ai/dsh-client-runtime/client'
+import { DirectoryBrowseError } from '@deepseek-ai/dsh-client-runtime/client'
+import type { Translate } from '@deepseek-ai/dsh-client-locale/client'
 import css from './DirectoryBrowser.module.css'
-
-/** One directory row: a listed child or a breadcrumb ancestor. */
-export interface DirectoryBrowserEntry {
-  /** Row name; a root crumb carries its full path. */
-  readonly name: string
-  /** Absolute path the owner's calls accept; the dialog never joins path segments itself. */
-  readonly path: string
-  /** Whether the owner flags the entry hidden; hidden rows stay out of view until the operator reveals them. */
-  readonly hidden: boolean
-}
-
-/** One directory level and its ancestry, as the owner's `listDirectory` reports it. */
-export interface DirectoryBrowserListing {
-  /** Absolute path of the listed level. */
-  readonly path: string
-  /**
-   * The home directory, when the owner has one: inside it the breadcrumb starts at a Home crumb. Without it the full
-   * ancestry shows, the root labeled by its own path.
-   */
-  readonly home?: string
-  /** Ancestors from the root through the listed level, inclusive. */
-  readonly crumbs: readonly DirectoryBrowserEntry[]
-  /** Child directories of the listed level. */
-  readonly entries: readonly DirectoryBrowserEntry[]
-  /** Whether the owner reported only the first part of `entries`; the dialog then shows the truncated status. */
-  readonly truncated: boolean
-}
-
-/** Localized copy of the browser dialog. */
-export interface DirectoryBrowserLabels {
-  /** Dialog title and accessible name. */
-  readonly title: string
-  /** Breadcrumb name of the home directory. */
-  readonly home: string
-  /** Dismiss action of the browser and of the create dialog. */
-  readonly cancel: string
-  /** Confirm action of the browser. */
-  readonly open: string
-  /** Accessible name and tooltip of the path editor. */
-  readonly editPath: string
-  /** Status shown while a slow listing is in flight. */
-  readonly loading: string
-  /** Status shown under a truncated level. */
-  readonly truncated: string
-  /** Footer toggle that reveals hidden entries. */
-  readonly showHidden: string
-}
-
-/** Folder creation an owner offers: the call, and the copy of the New folder action and its create dialog. */
-export interface DirectoryBrowserCreate {
-  /**
-   * Create one child directory under an existing parent and resolve its path. A rejection may carry
-   * `{ rpcError: { message: string } }`; the create dialog prefers that Host business message over the ordinary
-   * Error text.
-   */
-  readonly directory: (path: string, name: string) => Promise<string>
-  /** Localized copy of the action and the create dialog. */
-  readonly labels: {
-    /** New folder action, also the create dialog's title. */
-    readonly newFolder: string
-    /** Accessible name of the folder-name input. */
-    readonly folderName: string
-    /** Placeholder of the folder-name input. */
-    readonly untitledFolder: string
-    /** Line under the create dialog's title, given the name of the folder that receives the new one. */
-    readonly createIn: (name: string) => string
-    /** Confirm action of the create dialog. */
-    readonly create: string
-  }
-}
 
 /** Owner-supplied browser props: browse calls, pick semantics, and copy. */
 export interface DirectoryBrowserProps {
   /** Dialog visibility (owner-local; closed unmounts nothing but resets on reopen). */
   open: boolean
-  /**
-   * List one directory level (absent path = the owner's starting level); the
-   * signal aborts a superseded scan on the wire. A rejection may carry
-   * `{ rpcError: { message: string } }`; the dialog prefers that Host
-   * business message over the ordinary Error text.
-   */
-  listDirectory: (path?: string, signal?: AbortSignal) => Promise<DirectoryBrowserListing>
-  /** Folder creation; absent when the owner has no way to create directories, which hides the New folder action. */
-  create?: DirectoryBrowserCreate
+  /** List one directory level (absent path = the Host home directory); the signal aborts a superseded scan on the wire. */
+  listDirectory: (path?: string, signal?: AbortSignal) => Promise<DirectoryListing>
+  /** Create one child directory under an existing parent. */
+  createDirectory: (path: string, name: string) => Promise<string>
   /** The operator confirmed a directory (the selection, else the listed level). */
   onOpen: (path: string) => void
   /** Close without picking (mask, Escape, Cancel). */
   onClose: () => void
   /** The owner's confirm is in flight: Open disables, the view freezes. */
   busy: boolean
-  /** Localized copy of the dialog. */
-  labels: DirectoryBrowserLabels
+  /** Localized copy. */
+  t: Translate
 }
 
-/** Failure text from the owner's directory operation. */
+/** Failure text: the Host business message when typed, else the throw's text. */
 function failureText(error: unknown): string {
-  if (error !== null && typeof error === 'object' && 'rpcError' in error) {
-    const rpcError = error.rpcError
-    if (rpcError !== null && typeof rpcError === 'object' && 'message' in rpcError
-      && typeof rpcError.message === 'string') return rpcError.message
-  }
+  if (error instanceof DirectoryBrowseError) return error.rpcError.message
   return error instanceof Error ? error.message : String(error)
 }
 
@@ -147,26 +101,28 @@ const DRAFT_PREVIEW_DEBOUNCE_MS = 250
  * localized Home crumb; outside it the full ancestry shows, the root labeled
  * by its own path.
  */
-function displayCrumbs(listing: DirectoryBrowserListing, homeLabel: string): readonly DirectoryBrowserEntry[] {
-  const { home } = listing
-  const homeIndex = home === undefined ? -1 : listing.crumbs.findIndex(crumb => crumb.path === home)
-  if (home === undefined || homeIndex === -1) return listing.crumbs
+function displayCrumbs(listing: DirectoryListing, homeLabel: string): DirectoryEntry[] {
+  const homeIndex = listing.crumbs.findIndex(crumb => crumb.path === listing.home)
+  if (homeIndex === -1) return listing.crumbs
   const tail = listing.crumbs.slice(homeIndex + 1)
-  return [{ name: homeLabel, path: home, hidden: false }, ...tail]
+  return [{ name: homeLabel, path: listing.home, hidden: false }, ...tail]
 }
 
 /**
- * Infer the separator from Host home or root information. Typed text may contain literal POSIX
- * backslashes, and a home path can too. TODO: carry the Host separator in DirectoryListing and
- * DirectoryBrowserListing.
+ * The listing's platform separator, inferred from the home path the host
+ * stamped — never from typed text or entry paths, where a backslash is a
+ * legal POSIX name character. Still a heuristic at the last step: a POSIX
+ * home directory whose own name contains a backslash would misread.
+ * TODO: replace with a host-stamped `separator` field on the wire
+ * DirectoryListing so the platform fact travels verbatim (the trade-off is
+ * recorded in the directory-picker capability seam Agent Note).
  */
-function separatorOf(listing: DirectoryBrowserListing): '\\' | '/' {
-  const anchor = listing.home ?? listing.crumbs[0]?.path ?? listing.path
-  return anchor.includes('\\') ? '\\' : '/'
+function separatorOf(listing: DirectoryListing): '\\' | '/' {
+  return listing.home.includes('\\') ? '\\' : '/'
 }
 
 /** The listed level as a directory part: its own path, separator-terminated (the root already is). */
-function levelDirectory(listing: DirectoryBrowserListing): string {
+function levelDirectory(listing: DirectoryListing): string {
   const sep = separatorOf(listing)
   return listing.path.endsWith(sep) ? listing.path : `${listing.path}${sep}`
 }
@@ -186,7 +142,7 @@ interface ScannedDirectory {
  * slash separates too (the host's `resolve` accepts either), while on POSIX a
  * backslash is a legal name character and never separates.
  */
-function draftDirectory(listing: DirectoryBrowserListing, draft: string): string | null {
+function draftDirectory(listing: DirectoryListing, draft: string): string | null {
   const cut = separatorOf(listing) === '\\'
     ? Math.max(draft.lastIndexOf('\\'), draft.lastIndexOf('/'))
     : draft.lastIndexOf('/')
@@ -194,8 +150,13 @@ function draftDirectory(listing: DirectoryBrowserListing, draft: string): string
 }
 
 /**
- * Match the listing against either its path or the draft that produced it. Host normalization can
- * resolve parent segments and Windows separators to a different spelling.
+ * How the draft reads against one level: the directory part it names, and —
+ * when `listing` is the level that directory part addresses — the final
+ * segment that prefix-filters it while the user types (case-insensitively,
+ * downstream). A level answers a directory part when its own path is that
+ * part, or when it is the level that very text just produced (`scanned`): the
+ * host resolves what it is given, so `..` segments and Windows forward
+ * slashes reach a level whose path spells the request differently.
  * @param listing - the level to read the draft against.
  * @param draft - the current path draft.
  * @param scanned - the last draft-following scan's directory and landing.
@@ -203,7 +164,7 @@ function draftDirectory(listing: DirectoryBrowserListing, draft: string): string
  * filtering tail (null when this level does not answer that directory).
  */
 function readDraft(
-  listing: DirectoryBrowserListing,
+  listing: DirectoryListing,
   draft: string,
   scanned: ScannedDirectory | null,
 ): { directory: string | null; tail: string | null } {
@@ -215,20 +176,28 @@ function readDraft(
 }
 
 /**
- * Always retain the selected parent of the child pane. Narrow by prefix only when a visible match
- * exists. Otherwise show the full level with the normal hidden-file preference.
+ * The rows one column renders. The selection is exempt from every filter: it
+ * anchors the two-pane view (crumbs and the child pane point at it), so
+ * neither the hidden filter after a dot-reveal pick nor a prefix miss may
+ * orphan it. A prefix narrows the level only while some row it would actually
+ * show matches — a tail nobody matches is a name being spelled, not a demand
+ * for an empty pane, so the level shows whole and its hidden rows return to
+ * obeying the toggle. Counting only displayable rows is what keeps that true:
+ * were a hidden row ever to match a prefix that does not reveal it (today
+ * `hidden` means dot-prefixed, so it cannot), the level would narrow to
+ * nothing.
  */
 function visibleEntries(
-  entries: readonly DirectoryBrowserEntry[],
+  entries: readonly DirectoryEntry[],
   selectedPath: string | null,
   showHidden: boolean,
   filterPrefix: string | null,
-): readonly DirectoryBrowserEntry[] {
+): readonly DirectoryEntry[] {
   const needle = filterPrefix === null ? '' : filterPrefix.toLowerCase()
   // A dot-led prefix names hidden entries explicitly, so matching ones
   // surface even while the toggle keeps the rest hidden.
-  const displayable = (entry: DirectoryBrowserEntry): boolean => showHidden || !entry.hidden || needle.startsWith('.')
-  const matches = (entry: DirectoryBrowserEntry): boolean => displayable(entry) && entry.name.toLowerCase().startsWith(needle)
+  const displayable = (entry: DirectoryEntry): boolean => showHidden || !entry.hidden || needle.startsWith('.')
+  const matches = (entry: DirectoryEntry): boolean => displayable(entry) && entry.name.toLowerCase().startsWith(needle)
   const narrowing = needle !== '' && entries.some(matches)
   return entries.filter((entry) => {
     if (entry.path === selectedPath) return true
@@ -239,10 +208,10 @@ function visibleEntries(
 
 /** One column of folder rows (the Miller view renders one or two of these). */
 function LevelColumn({ entries, selectedPath, busy, onPick, showHidden, filterPrefix, pathEditing }: {
-  entries: readonly DirectoryBrowserEntry[]
+  entries: readonly DirectoryEntry[]
   selectedPath: string | null
   busy: boolean
-  onPick: (entry: DirectoryBrowserEntry) => void
+  onPick: (entry: DirectoryEntry) => void
   showHidden: boolean
   filterPrefix: string | null
   pathEditing: boolean
@@ -273,10 +242,10 @@ function LevelColumn({ entries, selectedPath, busy, onPick, showHidden, filterPr
               onClick={() => { onPick(entry) }}
             >
               {selected
-                ? <IconFolderOpenRegular size={16} className={css.rowIconSelected} />
-                : <IconFolderCloseRegular size={16} className={css.rowIcon} />}
+                ? <IconFolderOpen16 size={16} className={css.rowIconSelected} />
+                : <IconFolderClose16 size={16} className={css.rowIcon} />}
               <span className={css.rowName}>{entry.name}</span>
-              <IconChevronRightOutlineRegular size={12} className={css.rowChevron} />
+              <IconChevronRightOutline14 size={12} className={css.rowChevron} />
             </button>
           </span>
         )
@@ -290,12 +259,12 @@ function LevelColumn({ entries, selectedPath, busy, onPick, showHidden, filterPr
  * @param props - owner-controlled browser props.
  * @returns the dialog element (null while closed, via Modal).
  */
-export function DirectoryBrowser({ open, listDirectory, create, onOpen, onClose, busy, labels }: DirectoryBrowserProps) {
+export function DirectoryBrowser({ open, listDirectory, createDirectory, onOpen, onClose, busy, t }: DirectoryBrowserProps) {
   // Miller state: the listed level, the selected row in it, and the selected
   // folder's own listing (the right column; null while nothing is selected).
-  const [parent, setParent] = useState<DirectoryBrowserListing | null>(null)
-  const [selected, setSelected] = useState<DirectoryBrowserEntry | null>(null)
-  const [child, setChild] = useState<DirectoryBrowserListing | null>(null)
+  const [parent, setParent] = useState<DirectoryListing | null>(null)
+  const [selected, setSelected] = useState<DirectoryEntry | null>(null)
+  const [child, setChild] = useState<DirectoryListing | null>(null)
   const [loading, setLoading] = useState(false)
   // Derived from `loading` and `scanWindow` by the slow-scan effect below:
   // true only once the current listing call has been in flight for
@@ -310,6 +279,7 @@ export function DirectoryBrowser({ open, listDirectory, create, onOpen, onClose,
   const [pathDraft, setPathDraft] = useState<string | null>(null)
   // Show-hidden toggle state (pure client-side filter, reset on each open).
   const [showHidden, setShowHidden] = useState(false)
+  // Create-folder state: null = closed; a string = the nested dialog's draft.
   const [folderDraft, setFolderDraft] = useState<string | null>(null)
   const [creatingFolder, setCreatingFolder] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
@@ -354,7 +324,7 @@ export function DirectoryBrowser({ open, listDirectory, create, onOpen, onClose,
   }, [])
 
   /** Launch one listing under a fresh controller so a later supersession can abort it. */
-  const launchListing = useCallback((path: string | undefined): { seq: number; scan: Promise<DirectoryBrowserListing> } => {
+  const launchListing = useCallback((path: string | undefined): { seq: number; scan: Promise<DirectoryListing> } => {
     const seq = supersede()
     const controller = new AbortController()
     scanController.current = controller
@@ -366,7 +336,7 @@ export function DirectoryBrowser({ open, listDirectory, create, onOpen, onClose,
    * Launch a follow-up listing under the CURRENT supersession seq: a newer
    * intent aborts it like the leg it continues, and it supersedes nothing.
    */
-  const continueScan = useCallback((path: string): Promise<DirectoryBrowserListing> => {
+  const continueScan = useCallback((path: string): Promise<DirectoryListing> => {
     const controller = new AbortController()
     scanController.current = controller
     restartSlowScanWindow()
@@ -384,7 +354,7 @@ export function DirectoryBrowser({ open, listDirectory, create, onOpen, onClose,
 
   // The panes as the draft-following scan must read them when its wait
   // fires: current, but NOT a dependency of the wait (see the effect below).
-  const viewRef = useRef<{ parent: DirectoryBrowserListing | null; child: DirectoryBrowserListing | null }>({ parent: null, child: null })
+  const viewRef = useRef<{ parent: DirectoryListing | null; child: DirectoryListing | null }>({ parent: null, child: null })
   useEffect(() => { viewRef.current = { parent, child } }, [parent, child])
 
   // What the last draft-following scan asked for and what came back, so a
@@ -401,10 +371,30 @@ export function DirectoryBrowser({ open, listDirectory, create, onOpen, onClose,
   const refocusPathInput = useRef(false)
 
   /**
-   * Keep the previous view until the target is ready. Submitted paths may show the target alone after
-   * the parent timeout. Upgrade only if the parent contains the target. Draft scans wait for both
-   * panes and fail silently to avoid a second jump per keystroke.
-   * @param path - the level to list; absent lists the owner's starting level.
+   * Replace the whole view with a freshly scanned level. Away from the
+   * display root — the same collapse the crumb header renders, so crumbs and
+   * pane shape never disagree — the landing is two-pane: the target's ACTUAL
+   * parent-level entry re-selected (left pane = parent, right pane = the
+   * target), so a crumb jump reads as stepping back one pane. Both legs land
+   * as one frame when the parent leg settles within
+   * {@link PARENT_LEG_WAIT_MS}; past that bound (or at the display root) the
+   * target commits alone — single wide level, loading ends — and a late
+   * parent leg still upgrades the landing in place. A failed parent leg, or a
+   * truncated parent window that lacks the target, leaves the single-pane
+   * landing — the upgrade must never orphan the selection it exists to
+   * anchor. Until whichever commit comes first, the previous view keeps
+   * rendering: a landing swaps the panes, it never blanks them.
+   *
+   * Two callers, one landing shape. A submitted path (Enter, a crumb) closes
+   * the editor on arrival, announces its failure, and takes the wait bound —
+   * it is answering a gesture, so it may not hang on a stalled parent. The
+   * editor's own draft-following scan keeps all three to itself: it is
+   * speculative, nothing waits on it, and the stale view keeps rendering, so
+   * it waits for BOTH legs rather than flashing a single pane it would then
+   * upgrade — one keystroke must move the view once. A failure leaves the
+   * last readable panes standing and says nothing, while an arrival clears
+   * the stale message and re-parks focus the swap dropped.
+   * @param path - the level to list; absent lists the Host home directory.
    * @param options - `closeEditor` retires the path draft on arrival and
    * bounds the wait for the parent leg; `announce` surfaces a failure as the
    * dialog's alert.
@@ -503,7 +493,7 @@ export function DirectoryBrowser({ open, listDirectory, create, onOpen, onClose,
    * rule governs whole-view replacement, where nothing acknowledges the
    * click but the swap itself.
    */
-  const select = useCallback((entry: DirectoryBrowserEntry) => {
+  const select = useCallback((entry: DirectoryEntry) => {
     const { seq, scan } = launchListing(entry.path)
     // A pick while the path editor is open adopts the (filtered) row and
     // closes the editor — the draft served its purpose. Focus re-parks on
@@ -563,14 +553,14 @@ export function DirectoryBrowser({ open, listDirectory, create, onOpen, onClose,
   }, [supersede, child, parent, navigate])
 
   /** A right-column pick advances the view one level: child becomes the level. */
-  const advance = useCallback((entry: DirectoryBrowserEntry) => {
+  const advance = useCallback((entry: DirectoryEntry) => {
     /* v8 ignore next -- narrowing guard: the right column only renders with a child listing. */
     if (child === null) return
     setParent(child)
     select(entry)
   }, [child, select])
 
-  // Every open starts fresh at the owner's starting level; closing invalidates
+  // Every open starts fresh at the Host home directory; closing invalidates
   // any in-flight response so a late arrival cannot repopulate a closed dialog.
   useEffect(() => {
     openGeneration.current += 1
@@ -601,18 +591,12 @@ export function DirectoryBrowser({ open, listDirectory, create, onOpen, onClose,
 
   /** The folder a create or Open acts on: the selection, else the listed level. */
   const targetPath = selected?.path ?? parent?.path ?? null
-
-  const openTarget = useCallback((): void => {
-    /* v8 ignore next -- narrowing guard: Open disables while no target exists. */
-    if (targetPath === null) return
-    onOpen(targetPath)
-  }, [onOpen, targetPath])
   const targetName = selected?.name
-    ?? (parent === null ? '' : (displayCrumbs(parent, labels.home).at(-1)?.name ?? parent.path))
+    ?? (parent === null ? '' : (displayCrumbs(parent, t('browser.home')).at(-1)?.name ?? parent.path))
 
-  const confirmCreate = useCallback((): void => {
+  const confirmCreate = (): void => {
     /* v8 ignore next -- reentry fence: the nested dialog only renders with a target and disables while creating. */
-    if (targetPath === null || folderDraft === null || creatingFolder || create === undefined) return
+    if (targetPath === null || folderDraft === null || creatingFolder) return
     // Trim only rejects an all-whitespace draft; the Host gets the original
     // spelling — the backend accepts any non-blank single segment verbatim,
     // and trimming here would create (and select) a different sibling.
@@ -621,7 +605,7 @@ export function DirectoryBrowser({ open, listDirectory, create, onOpen, onClose,
     setCreatingFolder(true)
     setCreateError(null)
     const generation = openGeneration.current
-    create.directory(targetPath, name).then((createdPath) => {
+    createDirectory(targetPath, name).then((createdPath) => {
       // A settlement from a closed (possibly reopened) flow must not touch
       // the fresh dialog or issue a relist against the stale target.
       if (generation !== openGeneration.current) return
@@ -652,18 +636,7 @@ export function DirectoryBrowser({ open, listDirectory, create, onOpen, onClose,
       setCreatingFolder(false)
       setCreateError(failureText(reason))
     })
-  }, [create, creatingFolder, folderDraft, launchListing, select, targetPath])
-  const dismissFlow = useCallback((): void => {
-    if (folderDraft === null && !busy) onClose()
-  }, [busy, folderDraft, onClose])
-  const startCreateFolder = useCallback((): void => {
-    setFolderDraft('')
-    setCreateError(null)
-  }, [])
-  const dismissCreateFolder = useCallback((): void => {
-    if (!creatingFolder) setFolderDraft(null)
-  }, [creatingFolder])
-  const cancelCreateFolder = useCallback((): void => { setFolderDraft(null) }, [])
+  }
 
   // The slow-scan gate for the loading indicator: each listing call restarts
   // the timer even when a superseding scan or a navigation's parent leg keeps
@@ -678,8 +651,15 @@ export function DirectoryBrowser({ open, listDirectory, create, onOpen, onClose,
     return () => { window.clearTimeout(timer) }
   }, [loading, scanWindow])
 
-  // Restart the timer on every draft edit, including edits that keep the same directory. Read current
-  // panes through a ref so landing a differently spelled Host path cannot trigger another scan.
+  // The panes follow the draft: EVERY keystroke replaces the pending timer,
+  // and the target is decided when it fires, off the panes as they stand
+  // then. Keying the wait on the draft (not on the directory part it names)
+  // is what makes a keystroke that superseded an in-flight scan re-arm one,
+  // and what lets an edit after a rejected submission release the hold the
+  // submission took. The panes are read through a ref for the converse
+  // reason: were they dependencies, the landing this commits would re-arm the
+  // wait, and a host answering with a differently spelled path would scan
+  // forever.
   useEffect(() => {
     if (pathDraft === null) return
     const timer = window.setTimeout(() => {
@@ -705,7 +685,7 @@ export function DirectoryBrowser({ open, listDirectory, create, onOpen, onClose,
   const typedPrefix = crumbSource === null || pathDraft === null
     ? null
     : readDraft(crumbSource, pathDraft, scanned.current).tail
-  const crumbs = crumbSource === null ? [] : displayCrumbs(crumbSource, labels.home)
+  const crumbs = crumbSource === null ? [] : displayCrumbs(crumbSource, t('browser.home'))
   const crumbTail = crumbs.at(-1)?.path
   useEffect(() => {
     const trail = crumbTrailRef.current
@@ -776,9 +756,9 @@ export function DirectoryBrowser({ open, listDirectory, create, onOpen, onClose,
       // the nested create dialog is up only that topmost dialog may close
       // (its own guard keeps an in-flight creation open), and an in-flight
       // adoption pins the flow — dismissing it would leave the owner's
-      // confirmation to land after an apparent cancel.
-      onClose={dismissFlow}
-      title={labels.title}
+      // createWorkspace to land after an apparent cancel.
+      onClose={() => { if (folderDraft === null && !busy) onClose() }}
+      title={t('browser.title')}
       className={clsx(css.dialog)}
       headless
     >
@@ -802,15 +782,22 @@ export function DirectoryBrowser({ open, listDirectory, create, onOpen, onClose,
           refocusEditZone.current = document.activeElement === pathInputRef.current
           cancelPathEdit()
         }}
-        // Cancel editing when focus leaves this dialog, including for another overlay.
-        // Keep the draft when focus moves within the dialog or the window loses focus.
+        // Focus leaving THIS dialog card while editing cancels like Escape.
+        // Guarded non-cancel paths: window/tab focus loss (document no
+        // longer focused); a focus move that stays inside the card (Tab
+        // onto the filtered rows or the footer toggle); and pointer paths,
+        // where rows and the toggle suppress focus steal on mousedown while
+        // editing so their click lands first. Enter keeps focus in the
+        // input while its navigation is in flight, so a submitted path is
+        // never withdrawn here. Anchored to this card via closest, not any
+        // [role="dialog"], so focus escaping into a sibling overlay cancels.
         onBlur={(event) => {
           if (pathDraft === null) return
           if (!document.hasFocus()) return
           const card = event.currentTarget.closest('[role="dialog"]')
           /* v8 ignore next -- narrowing guard: this scope always renders inside the Modal card. */
           if (card === null) return
-          if (card.contains(event.relatedTarget)) return
+          if (event.relatedTarget instanceof Node && card.contains(event.relatedTarget)) return
           // The user moved focus out of the card themselves: cancel without
           // re-parking (a lingering Enter-failure flag must not yank focus
           // back either).
@@ -819,7 +806,7 @@ export function DirectoryBrowser({ open, listDirectory, create, onOpen, onClose,
         }}
       >
         <div className={css.header}>
-          <h2 className={css.title}>{labels.title}</h2>
+          <h2 className={css.title}>{t('browser.title')}</h2>
           <div className={css.crumbBar}>
             {pathDraft === null
               ? (
@@ -827,7 +814,7 @@ export function DirectoryBrowser({ open, listDirectory, create, onOpen, onClose,
                   <span className={css.crumbTrail} role="navigation" ref={crumbTrailRef}>
                     {crumbs.map((crumb, index) => (
                       <span key={crumb.path} className={css.crumbSeat}>
-                        {index > 0 && <IconChevronRightOutlineRegular size={12} className={css.crumbChevron} />}
+                        {index > 0 && <IconChevronRightOutline14 size={12} className={css.crumbChevron} />}
                         <button
                           type="button"
                           className={css.crumb}
@@ -848,8 +835,8 @@ export function DirectoryBrowser({ open, listDirectory, create, onOpen, onClose,
                   <button
                     type="button"
                     className={css.crumbEditZone}
-                    aria-label={labels.editPath}
-                    title={labels.editPath}
+                    aria-label={t('browser.editPath')}
+                    title={t('browser.editPath')}
                     // Stays available with no listed level: when the home
                     // listing itself fails, typing an absolute path is the one
                     // remaining way forward.
@@ -875,7 +862,7 @@ export function DirectoryBrowser({ open, listDirectory, create, onOpen, onClose,
                       setPathDraft(base.endsWith(sep) ? base : `${base}${sep}`)
                     }}
                   >
-                    <IconEditOutlineRegular size={14} className={css.crumbEditGlyph} />
+                    <IconEditOutline16 size={14} className={css.crumbEditGlyph} />
                   </button>
                 </>
               )
@@ -883,7 +870,7 @@ export function DirectoryBrowser({ open, listDirectory, create, onOpen, onClose,
                 <input
                   className={css.pathInput}
                   value={pathDraft}
-                  aria-label={labels.editPath}
+                  aria-label={t('browser.editPath')}
                   autoFocus
                   ref={pathInputRef}
                   disabled={parentInert}
@@ -953,7 +940,7 @@ export function DirectoryBrowser({ open, listDirectory, create, onOpen, onClose,
             )}
           </div>
           {loading && slowScan
-          && <div className={clsx(css.status, css.loadingFloat)} role="status">{labels.loading}</div>}
+          && <div className={clsx(css.status, css.loadingFloat)} role="status">{t('browser.loading')}</div>}
           {/* The backend bounds a level at its complete-result limit; say so
           * whenever a visible pane was cut instead of letting the tail of a
           * huge directory go silently missing. The note describes the panes
@@ -961,20 +948,21 @@ export function DirectoryBrowser({ open, listDirectory, create, onOpen, onClose,
           * the stale view still shows the cut level would shift the columns
           * on every navigation away from it. */}
           {(parent?.truncated === true || child?.truncated === true)
-          && <div className={css.status} role="status">{labels.truncated}</div>}
+          && <div className={css.status} role="status">{t('browser.truncated')}</div>}
           {error !== null && <div className={css.error} role="alert">{error}</div>}
         </div>
         <div className={css.footerBar}>
-          {create === undefined ? null : (
-            <Button
-              variant="outline"
-              icon={<IconPlusOutlineRegular size={14} />}
-              disabled={parent === null || loading || parentInert || draftPending}
-              onClick={startCreateFolder}
-            >
-              {create.labels.newFolder}
-            </Button>
-          )}
+          <Button
+            variant="outline"
+            icon={<IconPlusOutline16 size={14} />}
+            disabled={parent === null || loading || parentInert || draftPending}
+            onClick={() => {
+              setFolderDraft('')
+              setCreateError(null)
+            }}
+          >
+            {t('browser.newFolder')}
+          </Button>
           <button
             type="button"
             className={clsx(css.showHiddenToggle, showHidden && css.showHiddenToggleActive)}
@@ -987,69 +975,68 @@ export function DirectoryBrowser({ open, listDirectory, create, onOpen, onClose,
             onMouseDown={draftPending ? (event) => { event.preventDefault() } : undefined}
             onClick={() => { setShowHidden(prev => !prev) }}
           >
-            {labels.showHidden}
+            {t('browser.showHidden')}
             {/* Trailing check (Menu's selected vocabulary): the label never
               * shifts when the pressed state toggles. */}
-            {showHidden && <IconCheckOutlineRegular size={14} />}
+            {showHidden && <IconCheckOutline16 size={14} />}
           </button>
           <span className={css.footerGap} />
-          <Button variant="outline" className={clsx(css.footerAction)} disabled={parentInert} onClick={onClose}>{labels.cancel}</Button>
+          <Button variant="outline" className={clsx(css.footerAction)} disabled={parentInert} onClick={onClose}>{t('browser.cancel')}</Button>
           <Button
             variant="primary"
             className={clsx(css.footerAction)}
             disabled={targetPath === null || loading || parentInert || draftPending}
-            onClick={openTarget}
+            /* v8 ignore next -- narrowing guard: Open disables while no target exists. */
+            onClick={() => { if (targetPath !== null) onOpen(targetPath) }}
           >
-            {labels.open}
+            {t('browser.open')}
           </Button>
         </div>
       </div>
       {/* Nested create dialog (figma 813:23278): names one folder inside the target. */}
-      {create === undefined ? null : (
-        <Modal
-          open={folderDraft !== null}
-          onClose={dismissCreateFolder}
-          title={create.labels.newFolder}
-          className={clsx(css.createDialog)}
-          headless
-        >
-          <div className={css.createBody}>
-            <h3 className={css.createTitle}>{create.labels.newFolder}</h3>
-            <p className={css.createIn}>{create.labels.createIn(targetName)}</p>
-            <input
-              className={css.createInput}
-              value={folderDraft ?? ''}
-              aria-label={create.labels.folderName}
-              placeholder={create.labels.untitledFolder}
-              data-modal-autofocus
-              disabled={creatingFolder}
-              onChange={(event) => { setFolderDraft(event.target.value) }}
-              {...compositionGuard}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' && !composingRef.current) {
-                  event.preventDefault()
-                  confirmCreate()
-                }
-                if (event.key === 'Escape') {
-                  event.stopPropagation()
-                  if (!creatingFolder) setFolderDraft(null)
-                }
-              }}
-            />
-            {createError !== null && <div className={css.error} role="alert">{createError}</div>}
-            <div className={css.createActions}>
-              <Button variant="outline" disabled={creatingFolder} onClick={cancelCreateFolder}>{labels.cancel}</Button>
-              <Button
-                variant="primary"
-                disabled={creatingFolder || folderDraft === null || folderDraft.trim() === ''}
-                onClick={confirmCreate}
-              >
-                {create.labels.create}
-              </Button>
-            </div>
+      <Modal
+        open={folderDraft !== null}
+        onClose={() => { if (!creatingFolder) setFolderDraft(null) }}
+        title={t('browser.newFolder')}
+        className={clsx(css.createDialog)}
+        headless
+      >
+        <div className={css.createBody}>
+          <h3 className={css.createTitle}>{t('browser.newFolder')}</h3>
+          <p className={css.createIn}>{t('browser.createIn', { name: targetName })}</p>
+          <input
+            className={css.createInput}
+            value={folderDraft ?? ''}
+            aria-label={t('browser.folderName')}
+            placeholder={t('browser.untitledFolder')}
+            autoFocus
+            disabled={creatingFolder}
+            onChange={(event) => { setFolderDraft(event.target.value) }}
+            {...compositionGuard}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !composingRef.current) {
+                event.preventDefault()
+                confirmCreate()
+              }
+              if (event.key === 'Escape') {
+                event.stopPropagation()
+                if (!creatingFolder) setFolderDraft(null)
+              }
+            }}
+          />
+          {createError !== null && <div className={css.error} role="alert">{createError}</div>}
+          <div className={css.createActions}>
+            <Button variant="outline" disabled={creatingFolder} onClick={() => { setFolderDraft(null) }}>{t('browser.cancel')}</Button>
+            <Button
+              variant="primary"
+              disabled={creatingFolder || folderDraft === null || folderDraft.trim() === ''}
+              onClick={confirmCreate}
+            >
+              {t('browser.create')}
+            </Button>
           </div>
-        </Modal>
-      )}
+        </div>
+      </Modal>
     </Modal>
   )
 }

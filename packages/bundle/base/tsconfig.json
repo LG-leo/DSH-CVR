@@ -12,10 +12,7 @@
       "path": "../../../vendor/cordis"
     },
     {
-      "path": "../../boot/config-editor"
-    },
-    {
-      "path": "../../settings/settings"
+      "path": "../../runtime-diagnostics/invariants"
     }
   ]
 }

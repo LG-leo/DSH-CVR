@@ -1,4 +1,4 @@
-import type { GlobalStandardProps } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { createPortal } from 'react-dom'
 import css from './DropOverlay.module.css'
 
 /** Drop-overlay strings the owner resolves from its own locale namespace. */
@@ -14,21 +14,18 @@ export interface DropOverlayLabels {
  * (DeepSeek Chat's DragMask). Decoration only: `pointer-events: none` keeps
  * drag targeting on the page below, so the owner's document-level listeners
  * keep an accurate enter/leave count and own accept/reject. Rendered through
- * the application document's body portal for the same transformed-ancestor
- * reason as the lightbox.
+ * a body portal for the same transformed-ancestor reason as the lightbox.
  *
  * @param props.disabled - drops are currently refused; renders the blocked
  * illustration and drops the desc line.
  * @param props.labels - resolved title and limits strings.
- * @param props.Portal - the owner's portal into the application document's body.
  * @returns the overlay layer.
  */
-export function DropOverlay({ disabled, labels, Portal }: {
+export function DropOverlay({ disabled, labels }: {
   disabled: boolean
   labels: DropOverlayLabels
-  Portal: ReturnType<GlobalStandardProps['useDocumentPortal']>
 }) {
-  return <Portal>
+  return createPortal(
     <div className={css.mask} role="status">
       <div className={css.wrap}>
         <div className={css.illustration} aria-hidden="true">
@@ -37,8 +34,9 @@ export function DropOverlay({ disabled, labels, Portal }: {
         <div className={css.title}>{labels.title}</div>
         {!disabled && labels.desc !== undefined && <div className={css.desc}>{labels.desc}</div>}
       </div>
-    </div>
-  </Portal>
+    </div>,
+    document.body,
+  )
 }
 
 /** Tilted photo-and-note cards (DeepSeek Chat upload illustration). */

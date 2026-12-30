@@ -4,9 +4,7 @@
     "rootDir": "src",
     "outDir": "lib/types"
   },
-  "include": [
-    "src"
-  ],
+  "include": ["src"],
   "references": [
     {
       "path": "../../../vendor/cosmokit"
@@ -18,16 +16,7 @@
       "path": "../../../vendor/schemastery"
     },
     {
-      "path": "../../subprocess/win32-process"
-    },
-    {
-      "path": "../../subprocess/subprocess"
-    },
-    {
-      "path": "../../util/lazy-require"
-    },
-    {
-      "path": "../../skill/skill"
+      "path": "../../runtime-diagnostics/invariants"
     }
   ]
 }

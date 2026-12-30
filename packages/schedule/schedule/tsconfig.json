@@ -15,9 +15,6 @@
       "path": "../../../vendor/cordis"
     },
     {
-      "path": "../../../vendor/schemastery"
-    },
-    {
       "path": "../../util/brand"
     },
     {
@@ -25,9 +22,6 @@
     },
     {
       "path": "../../core/session"
-    },
-    {
-      "path": "../../core/session-store"
     },
     {
       "path": "../../core/agent"
@@ -42,25 +36,7 @@
       "path": "../../session/session-persistence-jsonl"
     },
     {
-      "path": "../../session/session-title"
-    },
-    {
-      "path": "../../api/session-controller/tsconfig.host.json"
-    },
-    {
-      "path": "../../util/error"
-    },
-    {
-      "path": "../../storage/storage-domain"
-    },
-    {
-      "path": "../../typert/protocol"
-    },
-    {
-      "path": "../../util/time"
-    },
-    {
-      "path": "../../workspace/workspace"
+      "path": "../../runtime-diagnostics/invariants"
     }
   ]
 }

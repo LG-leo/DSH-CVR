@@ -29,8 +29,7 @@ export class WorkspaceMoveInvalidError extends Error {
 /**
  * The registry-owned machinery an entity mutates through. Entities never see
  * the registry itself — only the open table, the canonical session-path
- * index backing the `sessionIds` projection, its header index, and
- * attach-time header reads.
+ * index backing the `sessionIds` projection, and attach-time header reads.
  */
 export interface WorkspaceEntityHost {
   /**
@@ -40,13 +39,12 @@ export interface WorkspaceEntityHost {
   table(): KvTable<WorkspaceId, WorkspaceRecord>
 
   /**
-   * Validate an already-accounted session, preserving ownership when its fully
-   * qualified cwd cannot resolve because a path component is missing.
-   * @param id - Session already present in this workspace's candidate account.
-   * @param path - Workspace's stored canonical directory.
-   * @returns whether the candidate remains a member.
+   * Read a session's canonical directory from the registry's header index.
+   * @param id - Session whose indexed path is requested.
+   * @returns the canonical directory, or `undefined` when the header is
+   * missing or its cwd cannot identify an existing directory.
    */
-  candidateMatches(id: SessionId, path: string): boolean
+  sessionPath(id: SessionId): string | undefined
 
   /**
    * Read one stored session header for attach validation.
@@ -55,13 +53,6 @@ export interface WorkspaceEntityHost {
    * no session with this id.
    */
   readSessionHeader(id: SessionId): Promise<SessionHeader>
-
-  /**
-   * Read the indexed header of a session that {@link candidateMatches} accepted.
-   * @param id - Session currently returned by `sessionIds`.
-   * @returns the immutable indexed header.
-   */
-  sessionHeader(id: SessionId): SessionHeader
 
   /**
    * Publish a successfully validated canonical cwd to the projection index.
@@ -108,12 +99,7 @@ export class WorkspaceEntity implements Workspace {
   }
 
   get sessionIds(): readonly SessionId[] {
-    return this.record.sessionIds.filter(id => this.host.candidateMatches(id, this.record.path))
-  }
-
-  /** Reads the registry's startup and attach-time header index without persistence I/O. */
-  getSessionHeaders(): readonly SessionHeader[] {
-    return this.sessionIds.map(id => this.host.sessionHeader(id))
+    return this.record.sessionIds.filter(id => this.host.sessionPath(id) === this.record.path)
   }
 
   async setTitle(title: string): Promise<void> {
@@ -202,8 +188,16 @@ export class WorkspaceEntity implements Workspace {
   }
 
   /**
-   * Decide membership against the value current in the serialized update. Returning the same value
-   * skips storage and notification only when pruning also leaves it unchanged.
+   * The single write path: run `fn` on the domain write chain via
+   * `table.update`, stamping `updatedAt` and pruning candidates that no
+   * longer pass the id-plus-canonical-cwd membership check, then swap the
+   * snapshot.
+   *
+   * `fn` sees the value current at its chain slot, so membership decisions
+   * (attach/detach idempotence) are race-free against queued writes; a fn
+   * signalling no change by returning `current` verbatim aborts the slot
+   * through the sentinel when pruning also finds nothing, so a no-op neither
+   * rewrites the medium nor emits a change event.
    */
   private async mutate(fn: (record: WorkspaceRecord) => WorkspaceRecord): Promise<void> {
     let next: WorkspaceRecord
@@ -211,7 +205,7 @@ export class WorkspaceEntity implements Workspace {
       next = await this.host.table().update(this.id, (current) => {
         const changed = fn(current)
         const sessionIds = changed.sessionIds.filter(
-          id => this.host.candidateMatches(id, changed.path),
+          id => this.host.sessionPath(id) === changed.path,
         )
         if (changed === current && sessionIds.length === current.sessionIds.length) {
           throw unchangedSentinel

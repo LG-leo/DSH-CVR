@@ -14,47 +14,6 @@ export interface DirectoryPickerInternals {
   pickWin32Dialog?: (signal: AbortSignal) => Promise<string | null>
 }
 
-/** The prompt every native chooser shows. */
-const DIALOG_TITLE = 'Select Workspace Directory'
-
-/**
- * Install an untargeted Edit menu so AppKit routes keyboard shortcuts to the panel's field editor.
- * Activate inside the modal loop. Pass prompts as arguments and read URLs only on OK because
- * cancellation can still return a selection.
- */
-const MAC_PANEL = `
-ObjC.import('AppKit');
-function run(argv) {
-  var app = $.NSApplication.sharedApplication;
-  app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
-  var mainMenu = $.NSMenu.alloc.init;
-  mainMenu.addItem($.NSMenuItem.alloc.init);
-  var editMenu = $.NSMenu.alloc.initWithTitle('Edit');
-  var editItem = $.NSMenuItem.alloc.init;
-  editItem.submenu = editMenu;
-  mainMenu.addItem(editItem);
-  editMenu.addItemWithTitleActionKeyEquivalent('Undo', 'undo:', 'z');
-  editMenu.addItemWithTitleActionKeyEquivalent('Redo', 'redo:', 'Z');
-  editMenu.addItemWithTitleActionKeyEquivalent('Cut', 'cut:', 'x');
-  editMenu.addItemWithTitleActionKeyEquivalent('Copy', 'copy:', 'c');
-  editMenu.addItemWithTitleActionKeyEquivalent('Paste', 'paste:', 'v');
-  editMenu.addItemWithTitleActionKeyEquivalent('Select All', 'selectAll:', 'a');
-  app.mainMenu = mainMenu;
-  var panel = $.NSOpenPanel.openPanel;
-  panel.canChooseFiles = false;
-  panel.canChooseDirectories = true;
-  panel.canCreateDirectories = true;
-  panel.allowsMultipleSelection = false;
-  panel.message = argv[0];
-  $.NSOperationQueue.mainQueue.addOperationWithBlock(function() {
-    app.activateIgnoringOtherApps(true);
-  });
-  if (panel.runModal !== $.NSModalResponseOK) return '';
-  var urls = panel.URLs;
-  if (urls.count < 1) return '';
-  return ObjC.unwrap(urls.objectAtIndex(0).path);
-}`
-
 function outputPath(stdout: string): string | null {
   const path = stdout.replace(/[\r\n]+$/, '')
   return path === '' ? null : path
@@ -64,6 +23,12 @@ function errorCode(error: unknown): string | number | undefined {
   if (typeof error !== 'object' || error === null || !('code' in error)) return undefined
   const code = (error as { code?: unknown }).code
   return typeof code === 'string' || typeof code === 'number' ? code : undefined
+}
+
+function errorStderr(error: unknown): string {
+  if (typeof error !== 'object' || error === null || !('stderr' in error)) return ''
+  const stderr = (error as { stderr?: unknown }).stderr
+  return typeof stderr === 'string' ? stderr : ''
 }
 
 function isMissingCommand(error: unknown): boolean {
@@ -88,8 +53,17 @@ export async function pickNativeDirectory(
   const run = internals.run ?? runNativeCommand
 
   if (platform === 'darwin') {
-    const result = await run('osascript', ['-l', 'JavaScript', '-e', MAC_PANEL, DIALOG_TITLE], signal, 'hidden')
-    return outputPath(result.stdout)
+    try {
+      const result = await run('osascript', [
+        '-e', 'set selectedFolder to choose folder with prompt "Select Workspace Directory"',
+        '-e', 'POSIX path of selectedFolder',
+      ], signal)
+      return outputPath(result.stdout)
+    } catch (error: unknown) {
+      if (!signal.aborted && errorCode(error) === 1
+        && /(?:User canceled|-128)/i.test(errorStderr(error))) return null
+      throw error
+    }
   }
 
   if (platform === 'win32') {
@@ -97,7 +71,7 @@ export async function pickNativeDirectory(
     // per-monitor-v2 DPI and abort support. koffi is a packaged dependency
     // whose availability the install guarantees, so there is no fallback
     // tier: any failure surfaces as-is (no PowerShell fallback tier; see
-    // .agents/notes/archived/simplification/2026-08-04-drop-windows-powershell-picker-fallback.md).
+    // .agents/notes/implemented/simplification/2026-08-04-drop-windows-powershell-picker-fallback.md).
     const pickDialog = internals.pickWin32Dialog ?? pickWin32Directory
     return await pickDialog(signal)
   }
@@ -105,8 +79,8 @@ export async function pickNativeDirectory(
   if (platform === 'linux') {
     try {
       const result = await run('zenity', [
-        '--file-selection', '--directory', `--title=${DIALOG_TITLE}`,
-      ], signal, 'hidden')
+        '--file-selection', '--directory', '--title=Select Workspace Directory',
+      ], signal)
       return outputPath(result.stdout)
     } catch (error: unknown) {
       rethrowIfAborted(signal, error)
@@ -116,8 +90,8 @@ export async function pickNativeDirectory(
 
     try {
       const result = await run('kdialog', [
-        '--getexistingdirectory', '.', '--title', DIALOG_TITLE,
-      ], signal, 'hidden')
+        '--getexistingdirectory', '.', '--title', 'Select Workspace Directory',
+      ], signal)
       return outputPath(result.stdout)
     } catch (error: unknown) {
       rethrowIfAborted(signal, error)

@@ -16,10 +16,9 @@
 // sequentially in-file.
 import type { ChildProcess } from 'node:child_process'
 import { spawn } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
-import { createRequire, SourceMap } from 'node:module'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -28,45 +27,7 @@ import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import { REPO_ROOT, connectFreshWorkspace, newEnglishPage, probeFreePort, requireDist, saveFailureShot } from './support.ts'
 
-const WEB_SURFACE_PROMPT = fileURLToPath(new URL('./expected/web-runtime-context/web-surface-prompt.expected.md', import.meta.url))
-/** Framed user text that marks the auxiliary title request's own messages. */
-const TITLE_PROMPT_MARKER = 'Generate the session title from this JSON array of human messages'
-const authenticatedCookies = new Map<string, Promise<{ origin: string; cookie: string }>>()
-
-/** Frame a complete text turn or an open block before a transport failure. */
-function messagesResponse(text: string, complete = true): string {
-  const events: object[] = [
-    { type: 'message_start', message: { id: 'web-smoke-response', model: 'mock-model', usage: { input_tokens: 3, output_tokens: 0 } } },
-    { type: 'content_block_start', index: 0, content_block: { type: 'text', text } },
-  ]
-  if (complete) events.push(
-    { type: 'content_block_stop', index: 0 },
-    { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 1 } },
-    { type: 'message_stop' },
-  )
-  return events.map(event => `data: ${JSON.stringify(event)}\n\n`).join('')
-}
-
-/** Exchange a printed process token once for Node-side HTTP probes. */
-function authenticatedWeb(launchUrl: string): Promise<{ origin: string; cookie: string }> {
-  const existing = authenticatedCookies.get(launchUrl)
-  if (existing !== undefined) return existing
-  const exchange = (async () => {
-    const response = await fetch(launchUrl, { redirect: 'manual' })
-    const setCookie = response.headers.get('set-cookie')
-    if (response.status !== 303 || setCookie === null) {
-      throw new Error(`dsh web authentication returned HTTP ${String(response.status)}`)
-    }
-    return {
-      origin: new URL(launchUrl).origin,
-      cookie: setCookie.split(';', 1)[0]!,
-    }
-  })()
-  authenticatedCookies.set(launchUrl, exchange)
-  return exchange
-}
-
-const comboMapUrl = (url: string): string => url.replace(/\/client\.js(?=,|&rev=)/g, '/client.js.map')
+const WEB_SURFACE_PROMPT = fileURLToPath(new URL('./snapshots/web-runtime-context/web-surface-prompt.expected.md', import.meta.url))
 
 function waitForReadyLine(child: ChildProcess): Promise<string> {
   return new Promise((resolveReady, reject) => {
@@ -89,37 +50,28 @@ function waitForReadyLine(child: ChildProcess): Promise<string> {
   })
 }
 
-async function remoteRpc<T>(baseUrl: string, endpoint: string, args: object): Promise<T> {
-  const authenticated = await authenticatedWeb(baseUrl)
-  const response = await fetch(`${authenticated.origin}/api/${endpoint}`, {
+async function rpc<T>(baseUrl: string, method: string, payload: unknown): Promise<T> {
+  const response = await fetch(`${baseUrl}/api/${method}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', cookie: authenticated.cookie },
+    headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
       type: 'client-request',
-      rpcId: `smoke-${endpoint}`,
-      method: endpoint,
-      payload: { args },
+      rpcId: `smoke-${method}`,
+      method,
+      payload,
     }),
   })
-  if (!response.ok) throw new Error(`${endpoint} failed over HTTP ${response.status}: ${await response.text()}`)
+  if (!response.ok) throw new Error(`${method} failed over HTTP ${response.status}: ${await response.text()}`)
   const body = await response.json() as {
     result: { ok: true; value: T } | { ok: false; error: { code: string; message: string } }
   }
-  if (!body.result.ok) throw new Error(`${endpoint} failed: ${body.result.error.code}: ${body.result.error.message}`)
+  if (!body.result.ok) throw new Error(`${method} failed: ${body.result.error.code}: ${body.result.error.message}`)
   return body.result.value
 }
 
 interface HistoryPage {
-  records: (
-    | { type: 'event'; event: HistoryEvent }
-    | { type: 'chunks'; event: HistoryEvent }
-  )[]
+  events: { event: { type: string; data: unknown } }[]
   hasMore: boolean
-}
-
-interface HistoryEvent {
-  type: string
-  data: unknown
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -127,9 +79,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function providerTitle(page: HistoryPage): string | undefined {
-  const events = page.records.flatMap(record => record.type === 'event' ? [record.event] : [])
-  for (let index = events.length - 1; index >= 0; index--) {
-    const event = events[index] as HistoryEvent
+  for (let index = page.events.length - 1; index >= 0; index--) {
+    const event = page.events[index]!.event
     if (event.type !== 'session/title' || !isRecord(event.data)) continue
     const source = event.data.source
     if (typeof event.data.title === 'string' && isRecord(source) && source.kind === 'provider') {
@@ -140,9 +91,7 @@ function providerTitle(page: HistoryPage): string | undefined {
 }
 
 function hasAssistantMarker(page: HistoryPage, marker: string): boolean {
-  return page.records.some((record) => {
-    if (record.type !== 'event') return false
-    const { event } = record
+  return page.events.some(({ event }) => {
     if (event.type !== 'assistant/message' || !isRecord(event.data) || !isRecord(event.data.message)) return false
     const content = event.data.message.content
     if (!Array.isArray(content)) return false
@@ -152,9 +101,7 @@ function hasAssistantMarker(page: HistoryPage, marker: string): boolean {
 }
 
 async function history(baseUrl: string, sessionId: string): Promise<HistoryPage> {
-  return remoteRpc<HistoryPage>(baseUrl, 'session/events', {
-    request: { address: { kind: 'session', sessionId }, maxMessages: 10 },
-  })
+  return rpc<HistoryPage>(baseUrl, 'session.history', { sessionId, maxMessages: 10 })
 }
 
 async function waitForProviderTitle(baseUrl: string, sessionId: string): Promise<string> {
@@ -171,23 +118,6 @@ async function waitForAssistantMarker(baseUrl: string, sessionId: string, marker
   await expect.poll(async () => hasAssistantMarker(await history(baseUrl, sessionId), marker), {
     timeout: 120_000,
   }).toBe(true)
-}
-
-/** Find one real source location through a served indexed map. */
-function firstMappedSource(script: string, payload: ConstructorParameters<typeof SourceMap>[0]): string | undefined {
-  const consumer = new SourceMap(payload)
-  const lines = script.split('\n')
-  for (let line = 0; line < lines.length; line++) {
-    const lastColumn = Math.min(lines[line]!.length, 512)
-    for (let column = 0; column <= lastColumn; column++) {
-      const entry = consumer.findEntry(line, column)
-      if (!('originalSource' in entry) || typeof entry.originalSource !== 'string') continue
-      if (entry.originalSource.startsWith('/packages/') && entry.originalSource.includes('/src/')) {
-        return entry.originalSource
-      }
-    }
-  }
-  return undefined
 }
 
 /** Real-host smoke screenshot: evidence for the figma comparison, not a failure artifact. */
@@ -212,8 +142,8 @@ async function detailsTrack(page: Page): Promise<number> {
 // plugin's client bundle exists and exports apply, the loader fail-louds and
 // the frame never appears.
 const UI_PLUGIN_DIRS = [
-  'connection', 'ui-theme', 'locale', 'ui-layout', 'ui-renderer', 'ui-session', 'ui-sidebar',
-  'ui-settings', 'ui-settings-general', 'ui-settings-models', 'ui-conversation', 'ui-approval', 'ui-chat',
+  'connection', 'runtime', 'ui-theme', 'locale', 'ui-layout', 'ui-sidebar',
+  'ui-settings', 'ui-settings-general', 'ui-settings-models', 'ui-conversation',
   'ui-model-selection', 'ui-user-questions', 'ui-trajectory', '../session-query/session-log-export',
 ]
 const ROUND_DONE_MARKER = 'WEB_ROUND_DONE'
@@ -224,7 +154,7 @@ const notReady = UI_PLUGIN_DIRS.filter((dir) => {
 if (notReady.length > 0) console.warn(`[smoke-real] skipped — client bundles not ready: ${notReady.join(', ')}`)
 
 describe('dsh web keyless CLI smoke', () => {
-  it('serves a usable app from three immutable plugin batches', async () => {
+  it('listens on 127.0.0.1 by default', async () => {
     requireDist()
     const sessionsDir = mkdtempSync(join(tmpdir(), 'dsh-web-keyless-'))
     const tsxLoader = pathToFileURL(createRequire(join(REPO_ROOT, 'package.json')).resolve('tsx')).href
@@ -243,72 +173,11 @@ describe('dsh web keyless CLI smoke', () => {
         stdio: ['ignore', 'pipe', 'pipe'],
       },
     )
-    let browser: Browser | undefined
     try {
       const readyUrl = await waitForReadyLine(child)
-      expect(readyUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/\?token=[A-Za-z0-9_-]+$/u)
-      expect((await fetch(readyUrl, { redirect: 'manual' })).status).toBe(303)
-      browser = await chromium.launch({ headless: true })
-      const page = await newEnglishPage(browser)
-      const pluginScripts: string[] = []
-      const cacheHeaders = new Map<string, string | undefined>()
-      // Chromium reports `preload as=script` as Script and reuses that same
-      // request when the matching script node executes; this count pins both.
-      page.on('request', (request) => {
-        const url = new URL(request.url())
-        const resource = `${url.pathname}${url.search}`
-        if (request.resourceType() === 'script' && resource.startsWith('/plugins/??')) {
-          pluginScripts.push(resource)
-        }
-      })
-      page.on('response', (response) => {
-        const url = new URL(response.url())
-        const resource = `${url.pathname}${url.search}`
-        if (resource.startsWith('/plugins/??')) {
-          cacheHeaders.set(resource, response.headers()['cache-control'])
-        }
-      })
-      await page.goto(readyUrl)
-      await page.getByRole('button', { name: 'New session', exact: true }).first().waitFor({ timeout: 30_000 })
-      const batchPaths = [...new Set(pluginScripts)].sort()
-      // The bootstrap phase is the modules package alone; the application phase
-      // spans two combos because its map-form URL is over the 3 KiB combo limit
-      // since the four settings companions joined the composition.
-      expect(batchPaths).toHaveLength(3)
-      expect(batchPaths.filter(path => (
-        /^\/plugins\/\?\?.+\/client\.js,.+\/client\.js&rev=[a-f\d]{12}$/.test(path)
-      ))).toHaveLength(2)
-      expect(batchPaths).toContainEqual(expect.stringMatching(
-        /^\/plugins\/\?\?@deepseek-ai\/dsh-client-modules\/client\.js&rev=[a-f\d]{12}$/,
-      ))
-      const readyOrigin = new URL(readyUrl).origin
-      expect([...cacheHeaders.values()]).toEqual([
-        'public, max-age=31536000, immutable',
-        'public, max-age=31536000, immutable',
-        'public, max-age=31536000, immutable',
-      ])
-      for (const path of batchPaths) {
-        const [scriptResponse, mapResponse] = await Promise.all([
-          fetch(`${readyOrigin}${path}`),
-          fetch(`${readyOrigin}${comboMapUrl(path)}`),
-        ])
-        expect(scriptResponse.status).toBe(200)
-        expect(mapResponse.status).toBe(200)
-        const script = await scriptResponse.text()
-        const payload = await mapResponse.json() as ConstructorParameters<typeof SourceMap>[0]
-        const sections = (payload as unknown as {
-          sections: { map: { sources?: unknown[]; sourcesContent?: unknown[] } }[]
-        }).sections
-        expect(sections.every(section => (
-          Array.isArray(section.map.sources)
-          && Array.isArray(section.map.sourcesContent)
-          && section.map.sourcesContent.length === section.map.sources.length
-          && section.map.sourcesContent.every(source => typeof source === 'string')
-        ))).toBe(true)
-        expect(firstMappedSource(script, payload)).toMatch(/^\/packages\/.+\/src\//)
-      }
+      expect(readyUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
+      expect((await fetch(readyUrl)).status).toBe(200)
     } finally {
-      await browser?.close()
       const closed = child.exitCode === null
         ? new Promise<void>((resolveClose) => { child.once('close', () => { resolveClose() }) })
         : Promise.resolve()
@@ -325,9 +194,8 @@ describe('dsh web keyless CLI smoke', () => {
     writeFileSync(join(workspace, 'AGENTS.md'), 'web-workspace-context-probe\n')
 
     interface NativeProviderRequest {
-      system?: string
-      messages?: { role?: string; content?: { type?: string; text?: string }[] }[]
-      tools?: { name?: string }[]
+      messages?: { role?: string; content?: string }[]
+      tools?: { function?: { name?: string } }[]
     }
     let resolveProviderRequests!: (requests: NativeProviderRequest[]) => void
     const requests: NativeProviderRequest[] = []
@@ -343,7 +211,13 @@ describe('dsh web keyless CLI smoke', () => {
         if ((parsed.tools?.length ?? 0) > 0) requests.push(parsed)
         if (requests.length === 1) resolveProviderRequests(requests)
         response.writeHead(200, { 'content-type': 'text/event-stream' })
-        response.end(messagesResponse('done'))
+        response.end([
+          'data: {"choices":[{"delta":{"role":"assistant","content":null,"reasoning_content":""}}]}',
+          'data: {"choices":[{"delta":{"content":"done"}}]}',
+          'data: {"choices":[{"delta":{"content":""},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":1}}',
+          'data: [DONE]',
+          '',
+        ].join('\n\n'))
       })
     })
     await new Promise<void>(resolve => provider.listen(0, '127.0.0.1', resolve))
@@ -368,13 +242,12 @@ describe('dsh web keyless CLI smoke', () => {
     )
     try {
       const baseUrl = await waitForReadyLine(child)
-      const created = await remoteRpc<{ sessionId: string }>(baseUrl, 'session/create', { request: {} })
-      await remoteRpc<{ accepted: true }>(baseUrl, 'session/prompt', { request: {
-        requestId: randomUUID(),
+      const created = await rpc<{ sessionId: string }>(baseUrl, 'session.create', {})
+      await rpc<{ accepted: true }>(baseUrl, 'session.prompt', {
         sessionId: created.sessionId,
         mode: 'queue',
         content: [{ type: 'text', text: 'go' }],
-      } })
+      })
       const capturedRequests = await Promise.race([
         providerRequests,
         new Promise<never>((_resolve, reject) => {
@@ -385,20 +258,15 @@ describe('dsh web keyless CLI smoke', () => {
       if (captured === undefined) {
         throw new Error('provider did not receive the workspace projection request')
       }
-      const workspaceMessage = captured.messages?.filter(message => message.role === 'user')
-        .flatMap(message => message.content ?? [])
-        .find(block => block.type === 'text' && block.text?.includes('web-workspace-context-probe'))
+      const workspaceMessage = captured.messages?.find(message =>
+        message.role === 'user' && message.content?.includes('web-workspace-context-probe'))
+      const systemMessage = captured.messages?.find(message => message.role === 'system')
       const expectedWebSection = readFileSync(WEB_SURFACE_PROMPT, 'utf8').trimEnd()
-      expect(captured.system).toContain(expectedWebSection)
-      expect(captured.system).not.toContain(new URL(baseUrl).origin)
-      expect(captured.messages?.filter(message => message.role === 'user')
-        .flatMap(message => message.content ?? [])
-        .some(block => block.type === 'text'
-          && block.text?.includes(`Current DeepSeek Harness Web GUI URL: ${JSON.stringify(new URL(baseUrl).origin)}.`)))
-        .toBe(true)
+        .replace('{{webUrl}}', baseUrl)
+      expect(systemMessage?.content).toContain(expectedWebSection)
       expect(workspaceMessage).toMatchInlineSnapshot(`
         {
-          "text": "<system-reminder>
+          "content": "<system-reminder>
         The following workspace instructions may be relevant to your work. Use them as guidance when applicable. More specific instructions take precedence over broader ones. They do not override system, developer, or direct user instructions.
 
         Instructions from: AGENTS.md
@@ -406,14 +274,13 @@ describe('dsh web keyless CLI smoke', () => {
         web-workspace-context-probe
 
         </system-reminder>",
-          "type": "text",
+          "role": "user",
         }
       `)
-      expect(captured.tools?.map(tool => tool.name)
+      expect(captured.tools?.map(tool => tool.function?.name)
         .filter(name => name === 'web_search' || name === 'web_fetch'))
         .toMatchInlineSnapshot(`
           [
-            "web_fetch",
             "web_search",
           ]
         `)
@@ -439,24 +306,31 @@ describe('dsh web keyless CLI smoke', () => {
       request.setEncoding('utf8')
       request.on('data', (chunk: string) => { body += chunk })
       request.on('end', () => {
-        // The request body also carries the session log, whose recorded title
-        // request contains the marker, so only this request's own messages
-        // decide what the request is.
-        const parsed = JSON.parse(body) as { messages?: unknown[] }
-        const titleRequest = JSON.stringify(parsed.messages ?? null).includes(TITLE_PROMPT_MARKER)
+        const parsed = JSON.parse(body) as { max_tokens?: number; messages?: unknown[] }
+        const titleRequest = parsed.max_tokens === 64
         const mainRequest = !titleRequest && body.includes(promptMarker)
         response.writeHead(200, { 'content-type': 'text/event-stream' })
         if (!mainRequest) {
-          response.end(messagesResponse('Web retry title'))
+          response.end([
+            'data: {"choices":[{"delta":{"content":"Web retry title"}}]}',
+            'data: {"choices":[{"delta":{"content":""},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}',
+            'data: [DONE]',
+            '',
+          ].join('\n\n'))
           return
         }
         mainAttempts++
         if (mainAttempts === 1) {
-          response.write(messagesResponse('WEB_RETRY_DISCARDED', false))
+          response.write('data: {"choices":[{"delta":{"content":"WEB_RETRY_DISCARDED"}}]}\n\n')
           setTimeout(() => { response.destroy() }, 20)
           return
         }
-        response.end(messagesResponse(recoveredMarker))
+        response.end([
+          `data: {"choices":[{"delta":{"content":"${recoveredMarker}"}}]}`,
+          'data: {"choices":[{"delta":{"content":""},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":1}}',
+          'data: [DONE]',
+          '',
+        ].join('\n\n'))
       })
     })
     await new Promise<void>(resolve => provider.listen(0, '127.0.0.1', resolve))
@@ -480,31 +354,28 @@ describe('dsh web keyless CLI smoke', () => {
     )
     try {
       const baseUrl = await waitForReadyLine(child)
-      const created = await remoteRpc<{ sessionId: string }>(baseUrl, 'session/create', { request: {} })
-      await remoteRpc<{ accepted: true }>(baseUrl, 'session/prompt', { request: {
-        requestId: randomUUID(),
+      const created = await rpc<{ sessionId: string }>(baseUrl, 'session.create', {})
+      await rpc<{ accepted: true }>(baseUrl, 'session.prompt', {
         sessionId: created.sessionId,
         mode: 'queue',
         content: [{ type: 'text', text: promptMarker }],
-      } })
+      })
       let page: HistoryPage | undefined
       await expect.poll(async () => {
         page = await history(baseUrl, created.sessionId)
         return hasAssistantMarker(page, recoveredMarker)
       }, { timeout: 20_000 }).toBe(true)
       if (page === undefined) throw new Error('retry history was not observed')
-      const retry = page.records.find(record => (
-        record.type === 'event' && record.event.type === 'llm/retry'
-      ))
+      const retry = page.events.find(({ event }) => event.type === 'llm/retry')?.event
       expect(mainAttempts).toBe(2)
-      expect(retry?.type === 'event' ? retry.event.data : undefined).toMatchObject({
+      expect(retry?.data).toMatchObject({
         turn: 1,
         step: 1,
         retry: 1,
         maxRetries: 5,
         failure: { code: 'TRANSPORT' },
       })
-      expect(JSON.stringify(page.records)).toContain('WEB_RETRY_DISCARDED')
+      expect(JSON.stringify(page.events)).toContain('WEB_RETRY_DISCARDED')
     } finally {
       const closed = child.exitCode === null
         ? new Promise<void>((resolveClose) => { child.once('close', () => { resolveClose() }) })
@@ -514,20 +385,18 @@ describe('dsh web keyless CLI smoke', () => {
       await new Promise<void>(resolveClose => provider.close(() => { resolveClose() }))
       rmSync(workspace, { recursive: true, force: true })
     }
-  }, 120_000)
+  }, 30_000)
 
-  it.each(['native', 'ptc'] as const)('selects the %s executor through profile overlays and ignores the retired environment selector', async (mode) => {
+  it('DSH_TOOLS_MODE=code collapses the provider wire tools to run_code with the SDK prompt section', async () => {
     requireDist()
-    const workspace = mkdtempSync(join(tmpdir(), 'dsh-web-ptc-'))
-    const promptMarker = `WEB_EXECUTOR_${mode}_${randomUUID()}`
+    const workspace = mkdtempSync(join(tmpdir(), 'dsh-web-code-mode-'))
 
-    interface PtcModeProviderRequest {
-      system?: string
-      messages?: { role?: string; content?: { type?: string; text?: string }[] }[]
-      tools?: { name?: string }[]
+    interface CodeModeProviderRequest {
+      messages?: { role?: string; content?: string }[]
+      tools?: { function?: { name?: string } }[]
     }
-    let resolveProviderRequest!: (request: PtcModeProviderRequest) => void
-    const providerRequest = new Promise<PtcModeProviderRequest>((resolve) => {
+    let resolveProviderRequest!: (request: CodeModeProviderRequest) => void
+    const providerRequest = new Promise<CodeModeProviderRequest>((resolve) => {
       resolveProviderRequest = resolve
     })
     const provider = createServer((request, response) => {
@@ -535,13 +404,15 @@ describe('dsh web keyless CLI smoke', () => {
       request.setEncoding('utf8')
       request.on('data', (chunk: string) => { body += chunk })
       request.on('end', () => {
-        const parsed = JSON.parse(body) as PtcModeProviderRequest
-        const messages = JSON.stringify(parsed.messages ?? [])
-        if (messages.includes(promptMarker) && !messages.includes(TITLE_PROMPT_MARKER)) {
-          resolveProviderRequest(parsed)
-        }
+        resolveProviderRequest(JSON.parse(body) as CodeModeProviderRequest)
         response.writeHead(200, { 'content-type': 'text/event-stream' })
-        response.end(messagesResponse('done'))
+        response.end([
+          'data: {"choices":[{"delta":{"role":"assistant","content":null,"reasoning_content":""}}]}',
+          'data: {"choices":[{"delta":{"content":"done"}}]}',
+          'data: {"choices":[{"delta":{"content":""},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":1}}',
+          'data: [DONE]',
+          '',
+        ].join('\n\n'))
       })
     })
     await new Promise<void>(resolve => provider.listen(0, '127.0.0.1', resolve))
@@ -550,17 +421,14 @@ describe('dsh web keyless CLI smoke', () => {
     const tsxLoader = pathToFileURL(createRequire(join(REPO_ROOT, 'package.json')).resolve('tsx')).href
     const child = spawn(
       process.execPath,
-      ['--import', tsxLoader, join(REPO_ROOT, 'apps/cli/src/bin.ts'), 'web',
-        ...mode === 'ptc' ? ['--patch', join(REPO_ROOT, 'apps/cli/config/examples/ptc.yml')] : [],
-        '--no-open', '--port', '0',
-      ],
+      ['--import', tsxLoader, join(REPO_ROOT, 'apps/cli/src/bin.ts'), 'web', '--no-open', '--port', '0'],
       {
         cwd: workspace,
         env: {
           ...process.env,
-          DEEPSEEK_API_KEY: 'keyless-web-ptc',
+          DEEPSEEK_API_KEY: 'keyless-web-code-mode',
           DEEPSEEK_BASE_URL: `http://127.0.0.1:${address.port}`,
-          DSH_TOOLS_MODE: mode === 'native' ? 'ptc' : 'native',
+          DSH_TOOLS_MODE: 'code',
           DSH_HOME: join(workspace, '.dsh'),
           DSH_AGENTS_HOME: join(workspace, '.agents'),
           TSX_TSCONFIG_PATH: join(REPO_ROOT, 'tsconfig.json'),
@@ -570,36 +438,22 @@ describe('dsh web keyless CLI smoke', () => {
     )
     try {
       const baseUrl = await waitForReadyLine(child)
-      const created = await remoteRpc<{ sessionId: string }>(baseUrl, 'session/create', { request: {} })
-      // Title requests share the provider; exercise auxiliary-first arrival explicitly.
-      await fetch(`http://127.0.0.1:${address.port}`, {
-        method: 'POST',
-        body: JSON.stringify({ messages: [{
-          role: 'user',
-          content: [{ type: 'text', text: `${TITLE_PROMPT_MARKER}\n${JSON.stringify([promptMarker])}` }],
-        }] }),
-      }).then(response => response.text())
-      await remoteRpc<{ accepted: true }>(baseUrl, 'session/prompt', { request: {
-        requestId: randomUUID(),
+      const created = await rpc<{ sessionId: string }>(baseUrl, 'session.create', {})
+      await rpc<{ accepted: true }>(baseUrl, 'session.prompt', {
         sessionId: created.sessionId,
         mode: 'queue',
-        content: [{ type: 'text', text: promptMarker }],
-      } })
+        content: [{ type: 'text', text: 'go' }],
+      })
       const captured = await Promise.race([
         providerRequest,
         new Promise<never>((_resolve, reject) => {
           setTimeout(() => { reject(new Error('provider request not received in 10s')) }, 10_000).unref()
         }),
       ])
-      if (mode === 'ptc') {
-        expect(captured.tools?.map(tool => tool.name)).toEqual(['run_code'])
-        expect(captured.system).toContain('## Writing code for run_code')
-        expect(captured.system).toContain('tools.bash: (args:')
-      } else {
-        expect(captured.tools?.map(tool => tool.name)).not.toContain('run_code')
-        expect(captured.tools?.length).toBeGreaterThan(0)
-        expect(captured.system).not.toContain('## Writing code for run_code')
-      }
+      expect(captured.tools?.map(tool => tool.function?.name)).toEqual(['run_code'])
+      const system = captured.messages?.find(message => message.role === 'system')
+      expect(system?.content).toContain('## Writing code for run_code')
+      expect(system?.content).toContain('declare const tools')
     } finally {
       const closed = child.exitCode === null
         ? new Promise<void>((resolveClose) => { child.once('close', () => { resolveClose() }) })
@@ -619,8 +473,6 @@ describe.skipIf(!process.env.DEEPSEEK_API_KEY || notReady.length > 0)('web smoke
   let browser: Browser
   let page: Page
   const pageErrors: string[] = []
-  // The product boot only warns about inactive optional entries; this lane requires the whole composition.
-  const bootWarnings: string[] = []
 
   beforeAll(async () => {
     requireDist()
@@ -657,9 +509,6 @@ describe.skipIf(!process.env.DEEPSEEK_API_KEY || notReady.length > 0)('web smoke
     browser = await chromium.launch()
     page = await newEnglishPage(browser)
     page.on('pageerror', e => pageErrors.push(String(e)))
-    page.on('console', (message) => {
-      if (message.text().startsWith('web boot: warning')) bootWarnings.push(message.text())
-    })
     await page.goto(baseUrl, { waitUntil: 'load' })
   }, 120_000)
 
@@ -678,7 +527,6 @@ describe.skipIf(!process.env.DEEPSEEK_API_KEY || notReady.length > 0)('web smoke
     onTestFailed(() => saveFailureShot(page, 'w5-cold-start'))
     await page.waitForSelector('[class*="frame"]', { timeout: 30_000 })
     expect(await page.locator('text=Failed to load plugins').count()).toBe(0)
-    expect(bootWarnings).toEqual([])
     const template = await page.locator('[class*="frame"]').evaluate(el => getComputedStyle(el).gridTemplateColumns)
     expect(template.split(' ').length).toBe(3)
     await screen(page, '01-cold-start')
@@ -691,7 +539,7 @@ describe.skipIf(!process.env.DEEPSEEK_API_KEY || notReady.length > 0)('web smoke
     // step mounts and the page is immediately interactive.
     // Fresh world: connect a Workspace so the composer starts live.
     await connectFreshWorkspace(page, sessionsDir)
-    const input = page.locator('[data-composer-input]').first()
+    const input = page.locator('textarea').first()
     await input.waitFor({ timeout: 10_000 })
     const productTitle = await page.title()
     await screen(page, '02-empty-state')
@@ -707,18 +555,10 @@ describe.skipIf(!process.env.DEEPSEEK_API_KEY || notReady.length > 0)('web smoke
       productTitle,
       { timeout: 15_000 },
     )
-    await expect.poll(async () => (await remoteRpc<{ items: { sessionId: string }[] }>(
-      baseUrl,
-      'session/list',
-      { _request: {} },
-    )).items.length, {
+    await expect.poll(async () => (await rpc<{ items: { sessionId: string }[] }>(baseUrl, 'session.list', {})).items.length, {
       timeout: 15_000,
     }).toBe(1)
-    const sessions = await remoteRpc<{ items: { sessionId: string }[] }>(
-      baseUrl,
-      'session/list',
-      { _request: {} },
-    )
+    const sessions = await rpc<{ items: { sessionId: string }[] }>(baseUrl, 'session.list', {})
     const sessionId = sessions.items[0]?.sessionId
     if (sessionId === undefined) throw new Error('created Web session was not listed')
     const durableTitle = await waitForProviderTitle(baseUrl, sessionId)
@@ -751,7 +591,7 @@ describe.skipIf(!process.env.DEEPSEEK_API_KEY || notReady.length > 0)('web smoke
 
   it('bash differential rendering: tool row click leaves the default details column closed', async () => {
     onTestFailed(() => saveFailureShot(page, 'w5-tool-details'))
-    const input = page.locator('[data-composer-input]').first()
+    const input = page.locator('textarea').first()
     await input.fill('请用 bash 工具运行命令 echo w5marker 然后告诉我结果')
     await input.press('Enter')
     // Wait for the tool ROW, not response text (the reply echoes any marker).
@@ -762,7 +602,7 @@ describe.skipIf(!process.env.DEEPSEEK_API_KEY || notReady.length > 0)('web smoke
     await toolRow.waitFor({ timeout: 120_000 })
     await screen(page, '08-bash-round')
     expect(await detailsTrack(page)).toBe(0)
-    await toolRow.locator('[data-disclosure-row]').click()
+    await toolRow.click()
     // Tool rows do not drive layout.openDetails; the default column stays closed.
     expect(await detailsTrack(page)).toBe(0)
     await screen(page, '09-details-closed')

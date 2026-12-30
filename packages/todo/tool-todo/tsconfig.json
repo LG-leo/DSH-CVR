@@ -15,9 +15,6 @@
       "path": "../../../vendor/cordis"
     },
     {
-      "path": "../../../vendor/schemastery"
-    },
-    {
       "path": "../../core/tools"
     },
     {
@@ -27,13 +24,10 @@
       "path": "../../core/session"
     },
     {
-      "path": "../../core/session-store"
-    },
-    {
-      "path": "../../llm/llm"
-    },
-    {
       "path": "../../session/session-projection"
+    },
+    {
+      "path": "../../runtime-diagnostics/invariants"
     }
   ]
 }

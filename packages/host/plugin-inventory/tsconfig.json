@@ -9,25 +9,25 @@
   ],
   "references": [
     {
-      "path": "../../boot/app-boot"
-    },
-    {
-      "path": "../../util/package-manifest"
-    },
-    {
       "path": "../../../vendor/cordis"
     },
     {
       "path": "../../../vendor/loader"
     },
     {
-      "path": "../../preset/agent-preset-registry"
+      "path": "../../client/modules"
     },
     {
       "path": "../../util/brand"
     },
     {
       "path": "../../typert/protocol"
+    },
+    {
+      "path": "../../runtime-diagnostics/invariants"
+    },
+    {
+      "path": "../../skill/skill"
     }
   ]
 }

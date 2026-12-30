@@ -18,13 +18,10 @@
       "path": "../../../vendor/schemastery"
     },
     {
-      "path": "../../util/error"
+      "path": "../../llm/llm"
     },
     {
-      "path": "../../typert/protocol"
-    },
-    {
-      "path": "../../util/package-manifest"
+      "path": "../../runtime-diagnostics/invariants"
     }
   ]
 }

@@ -9,16 +9,13 @@ import { Context, Service } from '@deepseek-ai/cordis'
 import { z } from 'zod'
 import type {
   InvocationDescriptor,
-  RemoteAccessResourceKind,
-  TypertClientContextAdapter,
+  TypertClientContextBinder,
   TypertContextMap,
   TypertContextRegistry,
   TypertContextWire,
   TypertDisposer,
-  TypertHostContextAdapter,
+  TypertHostContextProvider,
   TypertHostContextResolver,
-  TypertResourceDeclaration,
-  TypertResourceRegistry,
   TypertLocalRegistry,
   TypertLookupHost,
   TypertLookupDefinition,
@@ -38,7 +35,6 @@ import type {
   TypertFace,
   TypertPackageFilter,
   TypertPackageRecord,
-  TypertSchemaFactory,
   TypertSchemaFilter,
   TypertSchemaRecord,
 } from './types.ts'
@@ -258,8 +254,6 @@ class LookupStore {
     return {
       parameter: provider.parameter,
       wire: provider.wire,
-      // oxlint-disable-next-line typescript/no-unnecessary-condition -- domain packages merge resource kinds into TypertResourceMap.
-      ...provider.resource === undefined ? {} : { resource: provider.resource },
       hostTypeSymbol: provider.hostTypeSymbol,
       wireTypeSymbol: provider.wireTypeSymbol,
       resolve: id => resolver.resolve(id),
@@ -340,9 +334,9 @@ function lookupDefinitionEquals(left: TypertLookupDefinition, right: TypertLooku
 }
 
 class ContextStore {
-  private readonly hosts = new Map<string, ProviderEntry<TypertHostContextAdapter>>()
+  private readonly hosts = new Map<string, ProviderEntry<TypertHostContextProvider>>()
   private readonly hostResolvers = new Map<string, ProviderEntry<HostContextResolverEntry>>()
-  private readonly clients = new Map<string, ProviderEntry<TypertClientContextAdapter>>()
+  private readonly clients = new Map<string, ProviderEntry<TypertClientContextBinder>>()
   private readonly changes: ChangeSource
 
   constructor(report: ReportObserverError) {
@@ -353,32 +347,30 @@ class ContextStore {
     return {
       registerHost: <K extends Extract<keyof TypertContextMap, string>>(
         key: K,
-        adapter: TypertHostContextAdapter<TypertContextWire<TypertContextMap[K]>>,
-      ) => this.registerHost(ctx, key, adapter),
+        provider: TypertHostContextProvider<TypertContextWire<TypertContextMap[K]>>,
+      ) => this.registerHost(ctx, key, provider),
       configureHost: <K extends Extract<keyof TypertContextMap, string>>(
         key: K,
         resolver: TypertHostContextResolver<TypertContextWire<TypertContextMap[K]>>,
       ) => this.configureHost(ctx, key, resolver),
       registerClient: <K extends Extract<keyof TypertContextMap, string>>(
         key: K,
-        adapter: TypertClientContextAdapter<TypertContextWire<TypertContextMap[K]>>,
-      ) => this.registerClient(ctx, key, adapter),
+        binder: TypertClientContextBinder<TypertContextWire<TypertContextMap[K]>>,
+      ) => this.registerClient(ctx, key, binder),
       getHost: key => this.getHost(key),
       getClient: key => this.clients.get(key)?.provider,
       subscribe: listener => this.changes.subscribe(ctx, listener),
     }
   }
 
-  private getHost(key: string): TypertHostContextAdapter | undefined {
-    const adapter = this.hosts.get(key)?.provider
-    if (adapter === undefined) return undefined
+  private getHost(key: string): TypertHostContextProvider | undefined {
+    const provider = this.hosts.get(key)?.provider
+    if (provider === undefined) return undefined
     const resolver = this.hostResolvers.get(key)?.provider
-    if (resolver === undefined) return adapter
+    if (resolver === undefined) return provider
     return {
-      wire: adapter.wire,
-      wireTypeSymbol: adapter.wireTypeSymbol,
-      // oxlint-disable-next-line typescript/no-unnecessary-condition -- domain packages merge resource kinds into TypertResourceMap.
-      ...adapter.resource === undefined ? {} : { resource: adapter.resource },
+      wire: provider.wire,
+      wireTypeSymbol: provider.wireTypeSymbol,
       resolve: id => resolver.resolve(id),
     }
   }
@@ -407,16 +399,16 @@ class ContextStore {
     }, `typert.contexts.configureHost(${JSON.stringify(key)})`)
   }
 
-  private registerHost<Wire>(ctx: Context, key: string, adapter: TypertHostContextAdapter<Wire>): TypertDisposer {
+  private registerHost<Wire>(ctx: Context, key: string, provider: TypertHostContextProvider<Wire>): TypertDisposer {
     validateSegment('Context key', key)
-    validateWireName('Context wire field', adapter.wire)
-    validateNonempty('Context wire type symbol', adapter.wireTypeSymbol)
-    return this.registerProvider(ctx, this.hosts, 'host-context', key, adapter)
+    validateWireName('Context wire field', provider.wire)
+    validateNonempty('Context wire type symbol', provider.wireTypeSymbol)
+    return this.registerProvider(ctx, this.hosts, 'host-context', key, provider)
   }
 
-  private registerClient<Wire>(ctx: Context, key: string, adapter: TypertClientContextAdapter<Wire>): TypertDisposer {
+  private registerClient<Wire>(ctx: Context, key: string, binder: TypertClientContextBinder<Wire>): TypertDisposer {
     validateSegment('Context key', key)
-    return this.registerProvider(ctx, this.clients, 'client-context', key, adapter)
+    return this.registerProvider(ctx, this.clients, 'client-context', key, binder)
   }
 
   private registerProvider<Provider>(
@@ -446,73 +438,18 @@ interface HostContextResolverEntry {
   resolve(id: unknown): Promise<Context | undefined>
 }
 
-/** The built-in identity-less resource kind; no declared resource kind may take its name. */
-const GLOBAL_RESOURCE_KIND = 'global' satisfies RemoteAccessResourceKind
-
-class ResourceStore {
-  private readonly declarations = new Map<string, ProviderEntry<TypertResourceDeclaration>>()
-  private readonly changes: ChangeSource
-
-  constructor(report: ReportObserverError) {
-    this.changes = new ChangeSource(report)
-  }
-
-  view(ctx: Context): TypertResourceRegistry {
-    return {
-      register: (kind, declaration) => this.register(ctx, kind, declaration),
-      get: kind => this.declarations.get(kind)?.provider,
-      entries: () => [...this.declarations].map(([kind, entry]) => Object.freeze({ kind, ...entry.provider })),
-      subscribe: listener => this.changes.subscribe(ctx, listener),
-    }
-  }
-
-  private register(ctx: Context, kind: string, declaration: TypertResourceDeclaration): TypertDisposer {
-    validateSegment('resource kind', kind)
-    if (kind === GLOBAL_RESOURCE_KIND) {
-      throw new Error(`typert: resource kind "${GLOBAL_RESOURCE_KIND}" is reserved for the built-in global resource`)
-    }
-    if (this.declarations.has(kind)) throw new Error(`typert: resource kind "${kind}" is already registered`)
-    // Copy by branch so a prototype method cannot vanish in a spread; an opaque declaration fails here
-    // rather than resolving every call of this kind to the global resource.
-    const resolve = declaration.resolve
-    const field = declaration.field
-    let provider: TypertResourceDeclaration
-    if (resolve !== undefined) {
-      provider = { resolve }
-    } else if (field !== undefined) {
-      validateWireName('resource field', field)
-      provider = { field }
-    } else {
-      throw new Error(`typert: resource kind "${kind}" declares neither a field nor a resolve function`)
-    }
-    const entry: ProviderEntry<TypertResourceDeclaration> = { provider, owner: {} }
-    const { declarations, changes } = this
-    return ctx.effect(function* () {
-      declarations.set(kind, entry)
-      changes.emit({ kind: 'resource', key: kind })
-      yield () => {
-        /* v8 ignore next -- duplicate registration is rejected, so this effect remains the kind's unique owner. */
-        if (declarations.get(kind) !== entry) return
-        declarations.delete(kind)
-        changes.emit({ kind: 'resource', key: kind })
-      }
-    }, `typert.resources.register(${JSON.stringify(kind)})`)
-  }
-}
-
 /**
  * Registry of generated schemas, package reflection, invocations, and Remote
  * dependency providers.
  * @typert service typert
  */
 export class TypertRegistry extends Service implements TypertRegistryContract {
-  private readonly schemas = new Map<string, TypertSchemaFactoryRecord>()
+  private readonly schemas = new Map<string, TypertSchemaRecord>()
   private readonly packages = new Map<string, TypertPackageRecord>()
   private readonly localStore: DescriptorStore
   private readonly remoteStore: RemoteStore
   private readonly lookupStore: LookupStore
   private readonly contextStore: ContextStore
-  private readonly resourceStore: ResourceStore
 
   constructor(ctx: Context) {
     super(ctx, 'typert')
@@ -524,7 +461,6 @@ export class TypertRegistry extends Service implements TypertRegistryContract {
     this.remoteStore = new RemoteStore(new DescriptorStore('remote', report))
     this.lookupStore = new LookupStore(report)
     this.contextStore = new ContextStore(report)
-    this.resourceStore = new ResourceStore(report)
   }
 
   /** Current-environment invocation definitions. */
@@ -548,14 +484,9 @@ export class TypertRegistry extends Service implements TypertRegistryContract {
     return this.lookupStore.view(this.ctx)
   }
 
-  /** Host and Client Context adapters. */
+  /** Host Context providers and Client Context binders. */
   get contexts(): TypertContextRegistry {
     return this.contextStore.view(this.ctx)
-  }
-
-  /** Default wire fields of resource kinds. */
-  get resources(): TypertResourceRegistry {
-    return this.resourceStore.view(this.ctx)
   }
 
   /**
@@ -591,22 +522,21 @@ export class TypertRegistry extends Service implements TypertRegistryContract {
   /**
    * Look up one schema by `<package>#<name>`.
    * @param key - global schema key.
-   * @returns a record containing the cached schema, or `undefined` when absent.
+   * @returns the live schema record, or `undefined` when absent.
    */
   get(key: string): TypertSchemaRecord | undefined {
-    const record = this.schemas.get(key)
-    return record === undefined ? undefined : materializeSchema(record)
+    return this.schemas.get(key)
   }
 
   /**
    * Resolve one required schema.
    * @param key - global schema key.
-   * @returns a record containing the cached schema.
+   * @returns the live schema record.
    * @throws when the key is malformed, the package face is absent, or the schema is not contributed.
    */
   resolve(key: string): TypertSchemaRecord {
     const record = this.schemas.get(key)
-    if (record !== undefined) return materializeSchema(record)
+    if (record !== undefined) return record
     const hash = key.indexOf('#')
     if (hash <= 0 || hash === key.length - 1) {
       throw new Error(`typert: invalid schema key "${key}" — expected "<package>#<name>"`)
@@ -623,10 +553,10 @@ export class TypertRegistry extends Service implements TypertRegistryContract {
   /**
    * Enumerate live schemas in registration order.
    * @param filter - optional package and face restriction.
-   * @returns matching records containing the cached schemas.
+   * @returns matching schema records.
    */
   list(filter: TypertSchemaFilter = {}): TypertSchemaRecord[] {
-    return [...this.schemas.values()].filter(record => matches(record, filter)).map(materializeSchema)
+    return [...this.schemas.values()].filter(record => matches(record, filter))
   }
 
   /**
@@ -676,14 +606,11 @@ export class TypertRegistry extends Service implements TypertRegistryContract {
     }
   }
 
-  private validateSchemas(contribution: TypertContribution): TypertSchemaFactoryRecord[] {
-    const records: TypertSchemaFactoryRecord[] = []
+  private validateSchemas(contribution: TypertContribution): TypertSchemaRecord[] {
+    const records: TypertSchemaRecord[] = []
     const batch = new Set<string>()
     for (const schema of contribution.schemas) {
       validateSegment('schema name', schema.name)
-      if (typeof schema.create !== 'function') {
-        throw new Error(`typert: schema "${schema.name}" has no create() factory`)
-      }
       const key = typertKey(contribution.package, schema.name)
       if (batch.has(key) || this.schemas.has(key)) {
         throw new Error(`typert: schema "${key}" is already registered`)
@@ -697,24 +624,6 @@ export class TypertRegistry extends Service implements TypertRegistryContract {
       })
     }
     return records
-  }
-}
-
-interface TypertSchemaFactoryRecord extends TypertSchemaFactory {
-  readonly package: string
-  readonly face: TypertFace
-  readonly key: string
-  value?: z.ZodType
-}
-
-function materializeSchema(record: TypertSchemaFactoryRecord): TypertSchemaRecord {
-  const schema = record.value ??= record.create()
-  return {
-    name: record.name,
-    schema,
-    package: record.package,
-    face: record.face,
-    key: record.key,
   }
 }
 
@@ -760,11 +669,6 @@ function validateInvocation(descriptor: InvocationDescriptor): void {
   if (cancellation !== undefined && cancellation.parameter !== 'signal') {
     throw new Error(`typert: invocation "${descriptor.id}" cancellation parameter must be "signal"`)
   }
-  const mode = descriptor.mode as string | undefined
-  if (mode !== undefined && mode !== 'stream') {
-    throw new Error(`typert: invocation "${descriptor.id}" mode must be "stream"`)
-  }
-  if (descriptor.uplink !== undefined) validateCodec(descriptor.uplink.codec, `${descriptor.id} uplink`)
   if (descriptor.scope !== undefined) {
     if (descriptor.invocation.kind !== 'direct') {
       throw new Error(`typert: invocation "${descriptor.id}" Context receiver cannot declare a direct scope projection`)
@@ -793,8 +697,8 @@ function validateInvocation(descriptor: InvocationDescriptor): void {
 function validateCodec(codec: InvocationDescriptor['result'], subject: string): void {
   if (codec.mode === 'src-json') return
   validateNonempty(`${subject} type symbol`, codec.typeSymbol)
-  if (typeof codec.create !== 'function') {
-    throw new Error(`typert: ${subject} strict codec has no create() factory`)
+  if (typeof codec.schema.parse !== 'function') {
+    throw new Error(`typert: ${subject} strict codec has no parse() method`)
   }
 }
 

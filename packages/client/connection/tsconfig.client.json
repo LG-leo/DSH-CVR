@@ -9,25 +9,17 @@
     "src/api-path.ts",
     "src/client/api.ts",
     "src/client/connection.ts",
+    "src/client/fixture.ts",
     "src/client/index.ts",
     "src/client/random-uuid.ts",
     "src/client/rpc.ts",
-    "src/client/socket.ts",
-    "src/connect-protocol.ts",
+    "src/client/web-api-client.ts",
     "src/loopback-hostname.ts",
-    "src/recovery-config.ts",
-    "src/rpc.ts",
-    "src/types.ts"
+    "src/rpc.ts"
   ],
   "references": [
     {
-      "path": "../config"
-    },
-    {
       "path": "../../../vendor/cordis"
-    },
-    {
-      "path": "../../../vendor/schemastery"
     },
     {
       "path": "../../attachment/attachment"
@@ -36,13 +28,19 @@
       "path": "../../core/session"
     },
     {
-      "path": "../../credentials/credentials"
+      "path": "../../core/tools"
+    },
+    {
+      "path": "../../host/apiproxy"
+    },
+    {
+      "path": "../../interaction/commands"
     },
     {
       "path": "../../llm/llm"
     },
     {
-      "path": "../../typert/protocol"
+      "path": "../../runtime-diagnostics/invariants"
     },
     {
       "path": "../../util/brand"

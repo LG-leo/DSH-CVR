@@ -1,13 +1,9 @@
 /** Current-surface projection and byte-bounded rendering. */
 
-import { extractTextContent } from '@deepseek-ai/dsh-llm/message'
-
 import { isCompactCheckpointSource } from '@deepseek-ai/dsh-compaction'
 import type { SessionSurfaceSnapshot } from '@deepseek-ai/dsh-session-query'
+import { assertNever } from '@deepseek-ai/dsh-llm'
 import { TextRetainer } from '@deepseek-ai/dsh-output-retention'
-import { assertNever } from '@deepseek-ai/dsh-util-values'
-import { SessionSeq } from '@deepseek-ai/dsh-session'
-import type { OptionalSessionSeq, SessionId } from '@deepseek-ai/dsh-session'
 import { stringifyTagSafeJson } from './serialization.ts'
 import type { ReferencedConversationItem } from './types.ts'
 
@@ -19,10 +15,10 @@ interface ProjectedItem extends ReferencedConversationItem {
 
 /** Snapshot data serialized inside the untrusted prompt. */
 export interface ReferencedSessionData {
-  sessionId: SessionId
+  sessionId: string
   label: string
   cwd: string | null
-  capturedThroughSeq: OptionalSessionSeq
+  capturedThroughSeq: number | null
   conversation: ReferencedConversationItem[]
 }
 
@@ -44,17 +40,15 @@ function projectSessionConversation(snapshot: SessionSurfaceSnapshot): Projected
       case 'user/message': {
         const checkpoint = isCompactCheckpointSource(event.data.source)
         if (!checkpoint && event.data.source.kind !== 'user') break
-        const text = extractTextContent(event.data.content, { separator: '\n' })
+        const text = textContent(event.data.content)
         if (text !== '') conversation.push({ role: 'user', text, checkpoint, originalText: text, omittedBytes: 0 })
         break
       }
       case 'assistant/message': {
-        const text = extractTextContent(event.data.message.content, { separator: '\n' })
+        const text = textContent(event.data.message.content)
         if (text !== '') conversation.push({ role: 'assistant', text, checkpoint: false, originalText: text, omittedBytes: 0 })
         break
       }
-      case 'developer/message':
-      case 'system/message':
       case 'tool/result':
         break
       /* v8 ignore next 2 -- SurfaceEventType is closed and every variant is handled above. */
@@ -70,13 +64,13 @@ function projectSessionConversation(snapshot: SessionSurfaceSnapshot): Projected
  * @param snapshot - current-surface source observation.
  * @param label - host-provided display label serialized with the source.
  * @param maxBytes - maximum UTF-8 bytes for the serialized data object.
- * @returns full projected data, retained preview and stats, or `undefined` when fixed data cannot fit.
+ * @returns retained data and stats, or `undefined` when fixed data cannot fit.
  */
 export function retainReferencedSession(
   snapshot: SessionSurfaceSnapshot,
   label: string,
   maxBytes: number,
-): { data: ReferencedSessionData; fullData: ReferencedSessionData; stats: ReferenceRetentionStats } | undefined {
+): { data: ReferencedSessionData; stats: ReferenceRetentionStats } | undefined {
   const original = projectSessionConversation(snapshot)
   const retained = original.map(item => ({ ...item }))
   let omittedMessages = 0
@@ -85,12 +79,9 @@ export function retainReferencedSession(
     sessionId: snapshot.session.id,
     label,
     cwd: snapshot.session.cwd ?? null,
-    capturedThroughSeq: snapshot.capturedThroughSeq === null
-      ? null
-      : SessionSeq(snapshot.capturedThroughSeq),
+    capturedThroughSeq: snapshot.capturedThroughSeq,
     conversation: retained.map(({ role, text }) => ({ role, text })),
   })
-  const fullData = data()
   const size = (): number => Buffer.byteLength(stringifyTagSafeJson(data()), 'utf8')
 
   while (size() > maxBytes) {
@@ -135,7 +126,6 @@ export function retainReferencedSession(
   const omittedBytes = retainedOmittedBytes + droppedOmittedBytes
   return {
     data: data(),
-    fullData,
     stats: {
       compacted,
       originalMessages: original.length,
@@ -145,6 +135,10 @@ export function retainReferencedSession(
       truncated: omittedMessages > 0 || omittedBytes > 0,
     },
   }
+}
+
+function textContent(content: readonly { type: string; text?: string }[]): string {
+  return content.flatMap(block => block.type === 'text' && typeof block.text === 'string' ? [block.text] : []).join('\n')
 }
 
 function truncateWithNotice(text: string, maxOutputBytes: number): { text: string; omittedBytes: number } {

@@ -1,24 +1,27 @@
-/** Welcome acknowledgement stored in the plugin configuration. */
-import type {} from '@deepseek-ai/dsh-settings'
+/** Host loader entry for the browser implementation exported from `./client`. */
 
-import type { Volatile, Context } from '@deepseek-ai/cordis'
-
+import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
+import { settingsNamespace } from '@deepseek-ai/dsh-settings'
 
-/** Runtime preferences projected to the browser. */
-export interface Config {
-  /** Last acknowledged welcome notice version. */
-  welcomeNoticeVersion: Volatile<string | undefined>
+/** Durable settings namespace for product-wide GUI onboarding facts. */
+const ONBOARDING_SETTINGS_NAMESPACE = 'ui-onboarding'
+
+interface OnboardingSettings {
+  /** Last version acknowledged by the current product welcome step. */
+  welcomeNoticeVersion?: string
 }
 
-/** Live welcome preference. */
-export const Config = z.object({
-  welcomeNoticeVersion: z.string().volatile(),
+const OnboardingSettingsSchema: z<OnboardingSettings> = z.object({
+  welcomeNoticeVersion: z.string(),
 })
 
-/** The browser consumes the configuration form projection.
- * @param ctx Plugin context used for optional settings presentation.
- */
+/** Register the durable GUI-onboarding section when a settings provider exists. */
 export function apply(ctx: Context): void {
-  ctx.inject(['settings'], (child) => { child.effect(() => child.settings.configure({ auto: false }, ctx.fiber)) })
+  ctx.inject(['settings'], (settingsCtx) => {
+    settingsCtx.settings.register(
+      settingsNamespace(ONBOARDING_SETTINGS_NAMESPACE),
+      OnboardingSettingsSchema,
+    )
+  })
 }

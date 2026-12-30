@@ -4,12 +4,12 @@
  * control.
  */
 
-import { useCallback, useEffect, useState } from 'react'
-import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { useEffect, useState } from 'react'
+import type { SnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import {
-  IconChevronDownOutlineRegular, Menu, RiskConfirmation,
-} from '@deepseek-ai/dsh-client-ui-primitives/client'
+  IconChevronDownOutline14, Menu, RiskConfirmation,
+} from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PermissionSettingsState } from './settings-store.ts'
 import type { PermissionSettingsKey } from './locales.ts'
 import { displayPermissionPreset, FULL_ACCESS_PRESET } from './presentation.ts'
@@ -29,7 +29,7 @@ export interface PermissionRowInjected {
 
 /** Full component props. */
 export type PermissionRowProps =
-  PropsRuntime<'settings.general.group.display.item'>
+  PropsRuntime<'settings.general.item'>
   & PropsLocale<'settings.permission'>
   & InjectFace<PermissionRowInjected>
 
@@ -55,33 +55,12 @@ export function PermissionRow({ load, select, usePermission, t }: PermissionRowP
     setConfirmingFullAccess(false)
   }, [state.status, state.writable])
 
-  const closeMenu = useCallback(() => { setOpen(false) }, [])
-  const selectPreset = useCallback((id: string): void => {
-    setOpen(false)
-    if (id === state.currentValue) return
-    if (id === FULL_ACCESS_PRESET) {
-      setAcknowledged(false)
-      setConfirmingFullAccess(true)
-      return
-    }
-    void select(id)
-  }, [select, state.currentValue])
-  const cancelFullAccess = useCallback((): void => {
-    setAcknowledged(false)
-    setConfirmingFullAccess(false)
-  }, [])
-  const confirmFullAccess = useCallback((): void => {
-    setAcknowledged(false)
-    setConfirmingFullAccess(false)
-    void select(FULL_ACCESS_PRESET)
-  }, [select])
-
   if (state.status === 'unavailable') return null
   const selected = state.options.find(option => option.id === state.currentValue)
   const busy = state.status === 'loading' || state.status === 'saving' || confirmingFullAccess
-  const optionLabel = (option: PermissionSettingsState['options'][number]): string =>
-    displayPermissionPreset(option.id, option.label, t)
-  const label = selected !== undefined ? optionLabel(selected) : (busy ? t('loading') : t('unavailable'))
+  const label = selected === undefined
+    ? (busy ? t('loading') : t('unavailable'))
+    : displayPermissionPreset(selected.id, selected.label, t)
   const description: string = state.error ?? t('description')
 
   return (
@@ -93,10 +72,22 @@ export function PermissionRow({ load, select, usePermission, t }: PermissionRowP
         </div>
         <Menu
           open={open}
-          onClose={closeMenu}
-          items={state.options.map(option => ({ id: option.id, label: optionLabel(option) }))}
+          onClose={() => { setOpen(false) }}
+          items={state.options.map(option => ({
+            id: option.id,
+            label: displayPermissionPreset(option.id, option.label, t),
+          }))}
           selectedId={state.currentValue}
-          onSelect={selectPreset}
+          onSelect={(id) => {
+            setOpen(false)
+            if (id === state.currentValue) return
+            if (id === FULL_ACCESS_PRESET) {
+              setAcknowledged(false)
+              setConfirmingFullAccess(true)
+              return
+            }
+            void select(id)
+          }}
           align="end"
           portal
           anchor={(
@@ -109,7 +100,7 @@ export function PermissionRow({ load, select, usePermission, t }: PermissionRowP
               onClick={() => { setOpen(value => !value) }}
             >
               {label}
-              <IconChevronDownOutlineRegular className={css.chevron} />
+              <IconChevronDownOutline14 className={css.chevron} />
             </button>
           )}
         />
@@ -120,19 +111,25 @@ export function PermissionRow({ load, select, usePermission, t }: PermissionRowP
         description={t('confirm.description')}
         acknowledgeLabel={t('confirm.acknowledge')}
         cancelLabel={t('confirm.cancel')}
-        closeLabel={t('close')}
         confirmLabel={t('confirm.enable')}
         acknowledged={acknowledged}
         disabled={!state.writable || state.status === 'saving'}
         onAcknowledgedChange={setAcknowledged}
-        onCancel={cancelFullAccess}
-        onConfirm={confirmFullAccess}
+        onCancel={() => {
+          setAcknowledged(false)
+          setConfirmingFullAccess(false)
+        }}
+        onConfirm={() => {
+          setAcknowledged(false)
+          setConfirmingFullAccess(false)
+          void select(FULL_ACCESS_PRESET)
+        }}
       />
     </>
   )
 }
 
-declare module '@deepseek-ai/dsh-client-ui-slots/client' {
+declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
     /** Permission row copy. */
     'settings.permission': PermissionSettingsKey

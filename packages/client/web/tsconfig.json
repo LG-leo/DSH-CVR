@@ -9,23 +9,25 @@
   ],
   "references": [
     {
-      "path": "../store"
-    },
-    {
       "path": "../../../vendor/cordis"
     },
     {
       "path": "../../../vendor/loader"
     },
     {
-      "path": "../modules/tsconfig.client.json"
+      "path": "../modules"
     },
-    { "path": "../../util/package-manifest" },
+    {
+      "path": "../ui-slots"
+    },
+    {
+      "path": "../ui-primitives"
+    },
     {
       "path": "../ui-renderer"
     },
     {
-      "path": "../../host/webserver/tsconfig.client.json"
+      "path": "../../runtime-diagnostics/invariants"
     }
   ],
   "exclude": [

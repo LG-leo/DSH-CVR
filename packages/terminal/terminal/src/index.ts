@@ -6,8 +6,7 @@
 
 import { Context, Service } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { TerminalBackendCleanupError, TerminalError } from './error.ts'
-import { brandString } from '@deepseek-ai/dsh-brand'
+import { TerminalBackendCleanupError } from './types.ts'
 import type {
   TerminalBackend,
   TerminalBackendSession,
@@ -33,7 +32,6 @@ export type {
   TerminalSendRead,
   TerminalSendRequest,
   TerminalSendResult,
-  TerminalSessionControl,
   TerminalSessionSnapshot,
   TerminalSessionStatus,
   TerminalSignal,
@@ -42,7 +40,7 @@ export type {
   TerminalSpawnResult,
   TerminalWaitReason,
 } from './types.ts'
-export { TerminalBackendCleanupError, TerminalError, type TerminalErrorCode } from './error.ts'
+export { TerminalBackendCleanupError } from './types.ts'
 
 /** Opaque identity minted by {@link TerminalSessionService} for one live PTY session. */
 export type TerminalSessionId = TerminalSessionIdValue
@@ -50,6 +48,25 @@ export type TerminalSessionId = TerminalSessionIdValue
 declare module '@deepseek-ai/cordis' {
   interface Context {
     terminals: TerminalSessionService
+  }
+}
+
+/** Machine-routable PTY service failures. */
+export type TerminalErrorCode =
+  | 'DUPLICATE_BACKEND'
+  | 'DUPLICATE_NAME'
+  | 'FOREIGN_SESSION'
+  | 'NO_BACKEND'
+  | 'NO_SESSION'
+  | 'OWNER_NOT_LIVE'
+  | 'SEND_ACTIVE'
+  | 'SERVICE_DISPOSING'
+
+/** Error carrying a stable {@link TerminalErrorCode}. */
+export class TerminalError extends Error {
+  constructor(message: string, readonly code: TerminalErrorCode) {
+    super(message)
+    this.name = 'TerminalError'
   }
 }
 
@@ -146,7 +163,7 @@ export class TerminalSessionService extends Service {
     const backendSignal = signal === undefined
       ? spawnReservation.signal
       : AbortSignal.any([signal, spawnReservation.signal])
-    const sessionId = brandString<TerminalSessionId>(`pty-${++this.nextId}`)
+    const sessionId = TerminalSessionId(`pty-${++this.nextId}`)
     let session: TerminalBackendSession | undefined
     let cleanupFailure: { error: unknown } | undefined
     try {
@@ -225,7 +242,7 @@ export class TerminalSessionService extends Service {
    */
   startSend(owner: Agent, id: TerminalSessionId, request: TerminalSendRequest): TerminalSendOperation {
     const record = this.expectOwned(owner, id)
-    if (record.closing !== undefined) throw new TerminalError(`PTY session ${id} is closing`, 'SESSION_CLOSING')
+    if (record.closing !== undefined) throw new Error(`PTY session ${id} is closing`)
     if (record.active !== undefined) throw new TerminalError(`PTY session ${id} already has an active send`, 'SEND_ACTIVE')
     const operation = record.session.startSend(request)
     record.active = operation
@@ -383,7 +400,6 @@ export class TerminalSessionService extends Service {
       type: record.type,
       ...record.session.pid !== undefined ? { pid: record.session.pid } : {},
       status: record.session.status(),
-      ...record.session.control !== undefined ? { control: record.session.control } : {},
       ...motd !== undefined ? { motd } : {},
     }
   }

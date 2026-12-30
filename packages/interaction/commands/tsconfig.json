@@ -30,16 +30,13 @@
       "path": "../../core/session"
     },
     {
-      "path": "../../core/session-store"
-    },
-    {
       "path": "../../util/brand"
     },
     {
-      "path": "../../typert/protocol"
+      "path": "../../runtime-diagnostics/invariants"
     },
     {
-      "path": "../../util/crypto"
+      "path": "../../typert/protocol"
     }
   ]
 }

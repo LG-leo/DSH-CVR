@@ -1,93 +1,73 @@
 /**
- * Handles bare /permission and shares the composer's catalog and full-access confirmation. Submit through
- * the Host command and treat the Session projection as confirmation. Settings changes the default for
- * future Sessions only.
- * @see [The picker](../../README.md#the-picker)
+ * Permission preset plugin, browser half — a popupSelect DECORATION hung on
+ * the host `/permission` command: one flat list of presets, current value
+ * marked active, a pick executes the switch. The decoration owns only the
+ * bare invocation; the host command keeps its catalog row, the argued path
+ * (`/permission <preset>` still switches directly), and the lifecycle
+ * logging. Options and the active mark read the session's `permissions`
+ * projection (the same host-computed select the composer chip renders); a
+ * pick submits the `/permission <preset>` command line, so both surfaces
+ * write through one path and the pushed projection frame is the one
+ * confirmation. Built-in labels follow the active locale, while custom host
+ * names pass through. The full-access row carries the same explicit risk gate
+ * as the composer chip; the shared popup shell owns the modal mechanics.
+ * The General-settings row separately writes the default preset for sessions
+ * created later through the host Settings API.
  */
-import type { Context as ClientContext } from '@deepseek-ai/cordis'
-import type { SessionFace } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
-import type { PermissionCatalog, PermissionSelection } from '@deepseek-ai/dsh-permission-presets/client'
-// Direct dependency: catalog settlements are fenced by the actual connection
-// generation rather than by a parallel domain counter.
-import type {} from '@deepseek-ai/dsh-client-connection/client'
+import type { ConnectionHandle } from '@deepseek-ai/dsh-api-remotes/client'
 // Type-only: pulls the locale plugin's Context merge (ctx.locale).
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 // Type-only: the settings slot types (this package registers a General row).
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
-import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
-import type {} from '@deepseek-ai/dsh-client-ui-session/client'
-import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 // Type-only: pulls the ctx.remote merge and the forwarded-event key face
 // (the settings invalidation rides the allowlist) into this program.
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
+import type { ClientContext, SessionFace } from '@deepseek-ai/dsh-client-runtime/client'
 import type { CommandUiContract, SelectOption } from '@deepseek-ai/dsh-client-ui-commands/client'
 import type { ClientSessionContext } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
-import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { PermissionCatalogDirectory } from './catalog.ts'
-import { PermissionSelect } from './PermissionSelect.tsx'
-import type { PermissionSelectInjected } from './PermissionSelect.tsx'
+import type { PermissionSelect } from '@deepseek-ai/dsh-permission-presets/client'
 import { PermissionRow } from './PermissionRow.tsx'
 import type { PermissionRowInjected } from './PermissionRow.tsx'
 import {
-  accessEn, accessJa, accessEs, accessFr, accessDe, accessRu, accessPt, accessZh, en, ja, es, fr, de, ru, pt, PERMISSION_ACCESS_NS, zh,
+  accessEn, accessZh, en, zh,
 } from './locales.ts'
 import {
-  AUTO_REVIEW_PRESET, displayPermissionPreset, FULL_ACCESS_PRESET,
+  displayPermissionPreset, FULL_ACCESS_PRESET,
 } from './presentation.ts'
 import { PermissionPresetSettingsController } from './settings-store.ts'
 
 export type { PermissionRowInjected, PermissionRowProps } from './PermissionRow.tsx'
-export type { PermissionCatalogState } from './catalog.ts'
-export type { PermissionSelectInjected, PermissionSelectProps } from './PermissionSelect.tsx'
 export type {
   PermissionDefaultOption, PermissionSettingsState,
 } from './settings-store.ts'
 
 /** Required services (cordis fiber inject). */
-export const inject = [
-  'commandUi', 'connection', 'sessions', 'slots', 'locale', 'remote',
-  'remote:permissionPresets', 'remote:settings',
-  'configForms', 'settingsSchema',
-]
+export const inject = ['commandUi', 'sessions', 'slots', 'locale', 'connection', 'remote', 'settingsScope', 'settingsSchema']
 
-declare module '@deepseek-ai/dsh-client-ui-slots/client' {
-  interface LocaleNamespaceMap {
-    /** Current-session permission picker and confirmation copy. */
-    'permission.access': keyof typeof accessEn
-  }
-}
+const ACCESS_NS = 'permission.access'
 
 /** Read one session's current permissions projection value (undefined = capability absent). */
-function selectionOf(session: SessionFace | undefined): PermissionSelection | undefined {
-  return session?.projections.faceOf('permissions').getSnapshot() as PermissionSelection | undefined
+function selectOf(session: SessionFace | undefined): PermissionSelect | undefined {
+  return session?.projections.faceOf('permissions').getSnapshot() as PermissionSelect | undefined
 }
 
-/** Join the process catalog with one Session's current value. */
-function optionsOf(
-  catalog: PermissionCatalog,
-  currentValue: string,
-  t: TranslateNS<typeof PERMISSION_ACCESS_NS>,
-): SelectOption[] {
-  return catalog.options
+/** Flatten the projection select into popup rows; `custom` is display state, never a target. */
+function optionsOf(value: PermissionSelect, t: (key: string) => string): SelectOption[] {
+  return value.options
+    .filter(option => option.value !== 'custom')
     .map(option => ({
       id: option.value,
-      label: option.value === AUTO_REVIEW_PRESET
-        ? t('auto.label')
-        : displayPermissionPreset(option.value, option.name, t),
-      ...(option.value === AUTO_REVIEW_PRESET ? { badge: t('auto.badge') } : {}),
-      ...(option.value === AUTO_REVIEW_PRESET
-        ? { detail: t('auto.description') }
-        : option.description !== undefined ? { detail: option.description } : {}),
-      ...(option.value === currentValue ? { active: true } : {}),
-      ...(option.value === FULL_ACCESS_PRESET || option.value === AUTO_REVIEW_PRESET
+      label: displayPermissionPreset(option.value, option.name, t),
+      ...(option.description !== undefined ? { detail: option.description } : {}),
+      ...(option.value === value.currentValue ? { active: true } : {}),
+      ...(option.value === FULL_ACCESS_PRESET
         ? {
           confirmation: {
-            title: t(option.value === AUTO_REVIEW_PRESET ? 'auto.confirm.title' : 'confirm.title'),
-            description: t(option.value === AUTO_REVIEW_PRESET ? 'auto.confirm.description' : 'confirm.description'),
-            acknowledgeLabel: t(option.value === AUTO_REVIEW_PRESET ? 'auto.confirm.acknowledge' : 'confirm.acknowledge'),
+            title: t('confirm.title'),
+            description: t('confirm.description'),
+            acknowledgeLabel: t('confirm.acknowledge'),
             cancelLabel: t('confirm.cancel'),
-            confirmLabel: t(option.value === AUTO_REVIEW_PRESET ? 'auto.confirm.enable' : 'confirm.enable'),
+            confirmLabel: t('confirm.enable'),
           },
         }
         : {}),
@@ -102,49 +82,46 @@ function optionsOf(
 export function apply(ctx: ClientContext): void {
   const command = ctx.get('commandUi') as CommandUiContract
   const sessions = ctx.sessions
-  const accessDictionaries = {
-    zh: accessZh,
-    en: accessEn,
-    ja: accessJa,
-    es: accessEs,
-    fr: accessFr,
-    de: accessDe,
-    ru: accessRu,
-    pt: accessPt,
-  }
-  ctx.effect(
-    () => ctx.locale.register(PERMISSION_ACCESS_NS, accessDictionaries),
-    'ui-permission: current-session dictionaries',
-  )
-  const t = ctx.locale.bind(PERMISSION_ACCESS_NS)
+  // This optional bundle and ui-conversation can load independently, so each
+  // owns the same safety copy under its own locale namespace.
+  /* jscpd:ignore-start */
+  ctx.effect(() => {
+    const disposers = [
+      ctx.locale.register(ACCESS_NS, 'zh', {
+        'preset.readOnly': accessZh['preset.readOnly'],
+        'preset.workspaceWrite': accessZh['preset.workspaceWrite'],
+        'preset.fullAccess': accessZh['preset.fullAccess'],
+        'confirm.title': accessZh['confirm.title'],
+        'confirm.description': accessZh['confirm.description'],
+        'confirm.acknowledge': accessZh['confirm.acknowledge'],
+        'confirm.cancel': accessZh['confirm.cancel'],
+        'confirm.enable': accessZh['confirm.enable'],
+      }),
+      ctx.locale.register(ACCESS_NS, 'en', {
+        'preset.readOnly': accessEn['preset.readOnly'],
+        'preset.workspaceWrite': accessEn['preset.workspaceWrite'],
+        'preset.fullAccess': accessEn['preset.fullAccess'],
+        'confirm.title': accessEn['confirm.title'],
+        'confirm.description': accessEn['confirm.description'],
+        'confirm.acknowledge': accessEn['confirm.acknowledge'],
+        'confirm.cancel': accessEn['confirm.cancel'],
+        'confirm.enable': accessEn['confirm.enable'],
+      }),
+    ]
+    return () => { for (const dispose of disposers) dispose() }
+  }, 'ui-permission: localized preset and full-access confirmation dictionaries')
+  /* jscpd:ignore-end */
+  const t = ctx.locale.bind(ACCESS_NS)
   const sessionFor = (session: ClientSessionContext): SessionFace | undefined =>
     sessions.binding(session.sessionId)?.session
-  const submit = async (sessionId: SessionId, preset: string): Promise<boolean> => {
-    const live = sessions.binding(sessionId)?.session
-    if (live === undefined) throw new Error('this session is not materialized yet')
-    const result = await live.command(`/permission ${preset}`)
-    if (!result.ok) {
-      throw new Error(`permission switch failed: ${result.error.code}: ${result.error.message}`)
-    }
-    if (!result.value.matched) throw new Error('the host offers no /permission command')
-    return true
-  }
 
-  const catalog = new PermissionCatalogDirectory(ctx)
-  ctx.effect(() => () => { catalog.dispose() }, 'ui-permission: process catalog directory')
-  ctx.effect(
-    // Only an invalidation makes displayed options stale; publishing the result
-    // of a read a displayed picker waits for must leave it open with its failure
-    // and retry state intact.
-    () => catalog.invalidations.subscribe(() => { command.dismiss('permission') }),
-    'ui-permission: dismiss stale slash choices',
-  )
+  ctx.effect(() => ctx.locale.register('settings.permission', { zh, en }), 'ui-permission: settings row dictionaries')
 
-  ctx.effect(() => ctx.locale.register('settings.permission', { zh, en, ja, es, fr, de, ru, pt }), 'ui-permission: settings row dictionaries')
-
-  // The shared ConfigForm mirror updates after document commits and reconnects.
+  const connection = ctx.get('connection') as ConnectionHandle
+  // The row follows the shared describe mirror, whose owning plugin already
+  // refreshes it on document commits and reconnects.
   const controller = new PermissionPresetSettingsController(
-    ctx.configForms.describe(), ctx, catalog)
+    ctx.settingsScope.describe(), connection.api, ctx.settingsSchema)
   const load = (): Promise<void> => controller.load()
   const select = (preset: string): Promise<void> => controller.select(preset)
   const injected = (): PermissionRowInjected => ({
@@ -155,37 +132,34 @@ export function apply(ctx: ClientContext): void {
 
   ctx.effect(() => () => { controller.dispose() }, 'ui-permission: settings row directory')
 
-  ctx.slots.inject('settings.general.group.display.item', () => ctx.slots.register({
-    name: 'settings.general.group.display.item',
+  ctx.slots.inject('settings.general.item', () => ctx.slots.register({
+    name: 'settings.general.item',
     id: 'permission',
-    order: 0,
+    order: -20,
     locale: 'settings.permission',
     inject: injected,
   }, PermissionRow))
 
-  ctx.slots.inject('conversation.input.permission', () => ctx.slots.register({
-    name: 'conversation.input.permission',
-    locale: PERMISSION_ACCESS_NS,
-    inject: (sessionId: SessionId): PermissionSelectInjected => ({
-      hooks: { permissionCatalog: catalog.store },
-      select: preset => submit(sessionId, preset),
-    }),
-  }, PermissionSelect))
-
   ctx.effect(() => command.decorate({
     name: 'permission',
-    // The Session's current value alone decides availability. A missing catalog
-    // surfaces through `options()`, which keeps the picker's own retry entry
-    // reachable after a failed read instead of hiding the command.
-    available: session => selectionOf(sessionFor(session)) !== undefined,
+    // The picker exists exactly while the projection does: a permission-less
+    // host serves no key and the bare invocation falls through to the host
+    // command (which is absent too — the line simply misses).
+    available: session => selectOf(sessionFor(session)) !== undefined,
     ui: {
       kind: 'popupSelect',
-      options: async (session) => {
-        const selection = selectionOf(sessionFor(session))
-        if (selection === undefined) throw new Error('permission presets are not available on this host')
-        return optionsOf(await catalog.load(), selection.currentValue, t)
+      options: (session) => {
+        const value = selectOf(sessionFor(session))
+        if (value === undefined) throw new Error('permission presets are not available on this host')
+        return Promise.resolve(optionsOf(value, t))
       },
-      onSelect: (option, session) => submit(session.sessionId, option.id).then(() => undefined),
+      onSelect: async (option, session) => {
+        const live = sessionFor(session)
+        if (live === undefined) throw new Error('this session is not materialized yet')
+        const result = await live.command(`/permission ${option.id}`)
+        if (!result.ok) throw new Error(`permission switch failed: ${result.error.code}: ${result.error.message}`)
+        if (!result.value.matched) throw new Error('the host offers no /permission command')
+      },
     },
   }), 'ui-permission: /permission decoration')
 }

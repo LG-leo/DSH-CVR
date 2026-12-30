@@ -9,9 +9,6 @@
   ],
   "references": [
     {
-      "path": "../../util/brand"
-    },
-    {
       "path": "../../../vendor/cosmokit"
     },
     {
@@ -24,10 +21,10 @@
       "path": "../../core/session"
     },
     {
-      "path": "../../core/session-store"
+      "path": "../../session/session-persistence"
     },
     {
-      "path": "../../session/session-persistence"
+      "path": "../../runtime-diagnostics/invariants"
     },
     {
       "path": "../session-query"

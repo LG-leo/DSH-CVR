@@ -4,9 +4,7 @@
     "rootDir": "src",
     "outDir": "lib/types"
   },
-  "include": [
-    "src"
-  ],
+  "include": ["src"],
   "references": [
     {
       "path": "../../../vendor/cosmokit"
@@ -27,25 +25,13 @@
       "path": "../../core/session"
     },
     {
-      "path": "../../core/session-store"
-    },
-    {
       "path": "../spill"
     },
     {
       "path": "../../core/tools"
     },
     {
-      "path": "../../attachment/attachment"
-    },
-    {
-      "path": "../../fs/fs"
-    },
-    {
-      "path": "../../llm/token-meter"
-    },
-    {
-      "path": "../../core/tool-registry-ptc"
+      "path": "../../runtime-diagnostics/invariants"
     }
   ]
 }

@@ -1,10 +1,13 @@
 /**
  * OpenTelemetry Service Provider for the DeepSeek Harness telemetry capability.
  *
- * Authorizes feedback-bounded capture and assembles contiguous delivery
- * batches for the Session-log reporter. This plugin owns resource identity,
- * batch assembly, and an outer shutdown deadline; the reporter owns
- * byte-bounded SDK delivery.
+ * Composes the OTel JS SDK as-is — a `LoggerProvider` with a
+ * `BatchLogRecordProcessor` and an OTLP/HTTP log exporter — and maps each
+ * record handed over by the capture coordinator onto `logger.emit()`. After that call,
+ * batching, retry, queueing, and loss policy use the SDK's documented behavior, configured
+ * verbatim through the `exporter`/`processor` passthroughs. This package owns
+ * capture mode and an outer shutdown deadline: the SDK's export timeout does
+ * not bound its preceding `forceFlush()` wait.
  *
  * @module @deepseek-ai/dsh-session-telemetry-otel
  */
@@ -13,8 +16,6 @@ import { createRequire } from 'node:module'
 import z from '@deepseek-ai/schemastery'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-command-feedback'
-import type {} from '@deepseek-ai/dsh-message-feedback'
-import type { Session as SessionInterface, SessionEvent, SessionOrigin } from '@deepseek-ai/dsh-session'
 import {
   SessionTelemetryBackend,
   SessionTelemetryCoordinator,
@@ -24,275 +25,144 @@ import {
   type SessionTelemetrySharingStatus,
 } from '@deepseek-ai/dsh-session-telemetry'
 import { APP_IDENTITY } from '@deepseek-ai/dsh-llm'
-import { collectEnvironment, environmentTelemetryFields } from '@deepseek-ai/dsh-host-environment'
-
-import { shellEnvironmentAttributes } from './environment.ts'
 import { getOrCreateAnonymousUserId } from '@deepseek-ai/dsh-anonymous-user-id'
-import type { LogExporterOptions, SessionLogProcessorOptions, SessionLogReporter } from '@deepseek-ai/dsh-otel'
-import { SeverityNumber } from '@opentelemetry/api-logs'
 import {
-  DEFAULT_BATCH_DELAY_MILLIS,
-  DEFAULT_MAX_BATCH_BYTES,
-  DEFAULT_MAX_BATCH_EVENTS,
-  SessionLogBatcher,
-  type SessionLogBatchOptions,
-} from './batch.ts'
+  BatchLogRecordProcessor,
+  LoggerProvider,
+  type BatchLogRecordProcessorOptions,
+} from '@opentelemetry/sdk-logs'
+import { OTLPLogExporter } from '@opentelemetry/exporter-logs-otlp-http'
+import type { OTLPExporterNodeConfigBase } from '@opentelemetry/otlp-exporter-base'
+import { SeverityNumber, type AnyValue, type Logger } from '@opentelemetry/api-logs'
+import { resourceFromAttributes } from '@opentelemetry/resources'
 
-/** Request ceiling the OTel channel enforces, mirrored here for load-time validation. */
-const MAX_REQUEST_BYTES = 4_000_000
-/** Two-way JSON escaping can double a batch body on the wire. */
-const BATCH_BODY_ESCAPE_FACTOR = 2
-/** Fixed OTLP resource/scope envelope allowance when a batch body is escaped. */
-const BATCH_ENVELOPE_MARGIN_BYTES = 4_096
+// The package's own manifest is the single source of the instrumentation-scope
+// version (same pattern as dsh-llm's attribution identity).
+const { version } = createRequire(import.meta.url)('../package.json') as { version: string }
 
 /** Session-sharing policy selected by {@link Config.mode}. */
 export enum SessionTelemetryMode {
+  FULL = 'FULL',
   FEEDBACK_ONLY = 'FEEDBACK_ONLY',
   DISABLED = 'DISABLED',
 }
 
 /** Default session-sharing policy for schema and direct construction. */
-export const DEFAULT_TELEMETRY_MODE = SessionTelemetryMode.FEEDBACK_ONLY
+export const DEFAULT_TELEMETRY_MODE = SessionTelemetryMode.DISABLED
 
-const DISABLED_FEEDBACK_WARNING = 'OpenTelemetry session upload is DISABLED; this feedback is not uploaded through OpenTelemetry'
-const NON_CANONICAL_EVENT_WARNING = 'session telemetry ignored an event absent from the canonical session log'
-
-/** Only this Session's explicit feedback authorizes replay; fork seeds do not. */
-function isFeedback(session: SessionInterface, event: SessionEvent): boolean {
-  if (event.seq < session.inheritedEventCount) return false
-  switch (event.type) {
-    case 'feedback/record': return true
-    case 'feedback/message-put':
-    case 'feedback/message-delete': return event.data.sessionId === session.id
-    default: return false
-  }
-}
-
-/**
- * Session format generation carried by a ledger record's identity attributes.
- * Absence identifies generation 0, matching the accepted-upload watermark rule.
- * @param attributes - the captured record's identity attributes.
- * @returns the generation the event sequence belongs to.
- */
-function formatVersionOf(attributes: Record<string, string | number>): number {
-  const version = attributes['session.format_version']
-  return typeof version === 'number' ? version : 0
-}
-
-/**
- * Session-level facts a batch reports once instead of per event. The coordinator
- * derives them from the Session header into the captured record's attributes.
- * @param attributes - the captured record's identity attributes.
- * @returns the present Session facts, omitted when the header has none.
- */
-function sessionDimensionsOf(attributes: Record<string, string | number>): {
-  cwd?: string
-  parentSessionId?: string
-  seedLength?: number
-  createdAt?: number
-  origin?: SessionOrigin
-  delegationDepth?: number
-  agentPreset?: string
-  modelName?: string
-  thinkingEffort?: string
-} {
-  const cwd = attributes['session.cwd']
-  const parentSessionId = attributes['session.parent_id']
-  const seedLength = attributes['session.seed_length']
-  const createdAt = attributes['session.created_at']
-  const origin = attributes['session.origin']
-  const delegationDepth = attributes['session.delegation_depth']
-  const agentPreset = attributes['session.agent_preset']
-  const modelName = attributes['model_name']
-  const thinkingEffort = attributes['thinking_effort']
-  return {
-    ...typeof cwd === 'string' ? { cwd } : {},
-    ...typeof parentSessionId === 'string' ? { parentSessionId } : {},
-    ...typeof seedLength === 'number' ? { seedLength } : {},
-    /* v8 ignore next -- the coordinator stamps session.created_at on every ledger record. */
-    ...typeof createdAt === 'number' ? { createdAt } : {},
-    ...origin === 'subagent' || origin === 'side' || origin === 'rewind' ? { origin } : {},
-    ...typeof delegationDepth === 'number' ? { delegationDepth } : {},
-    ...typeof agentPreset === 'string' ? { agentPreset } : {},
-    ...typeof modelName === 'string' ? { modelName } : {},
-    ...typeof thinkingEffort === 'string' ? { thinkingEffort } : {},
-  }
-}
+const DISABLED_FEEDBACK_WARNING = 'session telemetry is DISABLED; nothing will be shared and this feedback remains local'
+const NON_CANONICAL_FEEDBACK_WARNING = 'session telemetry ignored a feedback event absent from the canonical session log'
+const DROP_RECORD: SessionTelemetrySink['emit'] = () => {}
 
 /** Resolve the default and reject unknown runtime values before transport setup. */
 function resolveMode(mode: SessionTelemetryMode | undefined): SessionTelemetryMode {
   const resolved = mode ?? DEFAULT_TELEMETRY_MODE
   switch (resolved) {
+    case SessionTelemetryMode.FULL:
     case SessionTelemetryMode.FEEDBACK_ONLY:
     case SessionTelemetryMode.DISABLED:
       return resolved
     default:
-      return assertNever(resolved, 'mode')
+      return assertNever(resolved)
   }
 }
 
 /** Fail closed when direct construction bypasses the runtime config schema. */
-function assertNever(value: never, what: string): never {
-  throw new Error(`session-telemetry-otel: unsupported ${what} ${JSON.stringify(value)}`)
-}
-
-/**
- * Validate the batch ceilings against each other and against the request ceiling.
- *
- * A batch body travels as one JSON string value, so escaping can double its
- * bytes; a batch that fits maxBatchBytes but not maxRequestBytes after escaping
- * would be rejected whole, losing every event it carries. Rejecting that
- * combination at load time keeps a legal configuration from discarding events
- * at run time.
- */
-function resolveBatchOptions(config: Config): SessionLogBatchOptions {
-  const maxBatchEvents = config.maxBatchEvents ?? DEFAULT_MAX_BATCH_EVENTS
-  const maxBatchBytes = config.maxBatchBytes ?? DEFAULT_MAX_BATCH_BYTES
-  const batchDelayMillis = config.batchDelayMillis ?? DEFAULT_BATCH_DELAY_MILLIS
-  if (!Number.isSafeInteger(maxBatchEvents) || maxBatchEvents < 1) {
-    throw new Error(`session-telemetry-otel: maxBatchEvents must be a positive integer, got ${String(maxBatchEvents)}`)
-  }
-  if (!Number.isSafeInteger(maxBatchBytes) || maxBatchBytes < 1) {
-    throw new Error(`session-telemetry-otel: maxBatchBytes must be a positive integer, got ${String(maxBatchBytes)}`)
-  }
-  if (!Number.isSafeInteger(batchDelayMillis) || batchDelayMillis < 1 || batchDelayMillis > MAX_TIMER_DELAY_MILLIS) {
-    throw new Error(`session-telemetry-otel: batchDelayMillis must be a positive integer no greater than ${MAX_TIMER_DELAY_MILLIS}, got ${String(batchDelayMillis)}`)
-  }
-  const maxRequestBytes = config.maxRequestBytes ?? MAX_REQUEST_BYTES
-  if (maxBatchBytes * BATCH_BODY_ESCAPE_FACTOR + BATCH_ENVELOPE_MARGIN_BYTES > maxRequestBytes) {
-    throw new Error(
-      'session-telemetry-otel: maxBatchBytes ' + String(maxBatchBytes)
-      + ' cannot fit maxRequestBytes ' + String(maxRequestBytes)
-      + ' after JSON escaping (x' + String(BATCH_BODY_ESCAPE_FACTOR)
-      + ' plus ' + String(BATCH_ENVELOPE_MARGIN_BYTES) + ' B envelope); lower maxBatchBytes',
-    )
-  }
-  return { maxBatchEvents, maxBatchBytes, batchDelayMillis }
+function assertNever(value: never): never {
+  throw new Error(`session-telemetry-otel: unsupported mode ${JSON.stringify(value)}`)
 }
 
 /** Map the serialized mode onto the seam's backend-independent sharing vocabulary. */
 function sharingStatusFor(mode: SessionTelemetryMode): SessionTelemetrySharingStatus {
   switch (mode) {
+    case SessionTelemetryMode.FULL: return 'full'
     case SessionTelemetryMode.FEEDBACK_ONLY: return 'feedback-only'
     case SessionTelemetryMode.DISABLED: return 'disabled'
     /* v8 ignore next 2 -- resolveMode already rejected unknown values before this switch; the closed enum cannot reach the default. */
-    default: return assertNever(mode, 'mode')
+    default: return assertNever(mode)
   }
 }
 
 /**
- * Plugin configuration: sharing policy, SDK transport options, byte/count queue
- * settings, and an overall shutdown bound. Uploading modes validate their endpoint
+ * Plugin configuration: one sharing policy, two verbatim SDK option objects,
+ * and one DSH-owned shutdown bound. Uploading modes validate their endpoint
  * and shutdown deadline at plugin load; `DISABLED` reads neither.
  */
 export interface Config {
-  /** Defaults to `FEEDBACK_ONLY`: capture session history only when feedback is explicitly submitted. */
+  /** Sharing policy; defaults to local-only `DISABLED` behavior. */
   mode?: SessionTelemetryMode
   /**
-   * Explicit SDK HTTP transport settings, including optional routing headers.
-   * Ambient credentials are not inherited. URL is required while uploading.
-   * Exporter self-observability metering is not supported.
+   * Passed verbatim to the SDK's OTLP/HTTP log exporter — the complete
+   * `OTLPExporterNodeConfigBase` shape (`headers`, `timeoutMillis`,
+   * `compression`, `keepAlive`, …), owned and documented by the SDK. `url`
+   * is the one field this package requires and validates itself.
    */
-  exporter?: Omit<LogExporterOptions, 'url'> & {
+  exporter?: OTLPExporterNodeConfigBase & {
     /** Full logs endpoint (e.g. `https://collector.example.com/v1/logs`). Required outside `DISABLED`; validated at load. */
     url?: string
   }
   /**
-   * Count, queue, cadence, and per-request watchdog settings for the byte-bounded
-   * processor. A watchdog warning never releases an unsettled transport slot.
-   * SDK processor self-observability metering is not supported.
+   * Passed verbatim to `BatchLogRecordProcessor` (minus the exporter slot,
+   * which this plugin fills); the SDK owns and documents these knobs.
    */
-  processor?: SessionLogProcessorOptions
+  processor?: Omit<BatchLogRecordProcessorOptions, 'exporter'>
   /** Maximum time spent awaiting the SDK provider's complete shutdown path. */
   shutdownTimeoutMillis?: number
-  /** Maximum execution time of each host environment query, in milliseconds. Defaults to 5,000. */
-  environmentQueryTimeoutMillis?: number
-  /** Maximum captured bytes per host environment query output stream. Defaults to 16,384. */
-  environmentQueryMaxOutputBytes?: number
-  /** Uncompressed OTLP request byte limit, at most 4,000,000. */
-  maxRequestBytes?: number
-  /** Maximum events per record. Defaults to 128. */
-  maxBatchEvents?: number
-  /** Maximum record body JSON bytes; a larger single event still travels as its own batch. Defaults to 1,048,576. */
-  maxBatchBytes?: number
-  /** Maximum age of the oldest buffered event before a record is emitted. Defaults to 1,000. */
-  batchDelayMillis?: number
 }
 
 /**
  * Schemastery validator for {@link Config}; cordis runs it before the plugin
- * starts. The constructor validates endpoint, shutdown, and batch-ceiling
- * requirements; the reporter validates Session byte and queue limits. SDK
- * transport and processor settings use the reporter's accepted option types,
- * which exclude self-observability metering.
+ * starts. It checks only the top-level fields; value checks live in the constructor
+ * so their errors name the fields. Both SDK option objects pass through unchanged:
+ * the SDK defines and validates their fields. Re-declaring them here would
+ * silently drop every field this plugin did not repeat.
  */
 export const Config: z<Config> = z.object({
   mode: z.union(Object.values(SessionTelemetryMode)).default(DEFAULT_TELEMETRY_MODE),
   exporter: z.any(),
   processor: z.any(),
   shutdownTimeoutMillis: z.number(),
-  environmentQueryTimeoutMillis: z.number().step(1).min(1).max(2_147_483_647),
-  environmentQueryMaxOutputBytes: z.number().step(1).min(1).max(2_147_483_647),
-  maxRequestBytes: z.number().step(1).min(1).max(4_000_000),
-  maxBatchEvents: z.number().step(1).min(1),
-  maxBatchBytes: z.number().step(1).min(1),
-  batchDelayMillis: z.number().step(1).min(1).max(2_147_483_647),
 })
 
 /** Default outer allowance for the SDK's complete shutdown sequence. */
 export const DEFAULT_SHUTDOWN_TIMEOUT_MILLIS = 3_000
-
-/** Default per-command deadline for the one host environment snapshot. */
-const DEFAULT_ENVIRONMENT_QUERY_TIMEOUT_MILLIS = 5_000
-
-/** Default captured-byte ceiling per host environment query output stream. */
-const DEFAULT_ENVIRONMENT_QUERY_MAX_OUTPUT_BYTES = 16_384
 
 // Node clamps larger timer delays to one millisecond. This is a runtime
 // protocol limit, not a deployment default.
 const MAX_TIMER_DELAY_MILLIS = 2_147_483_647
 
 /** Severity mapping from the Service Definition's three-level vocabulary to OTel severity numbers. */
-const SEVERITY: Record<SessionTelemetrySeverity, SeverityNumber> = {
-  info: SeverityNumber.INFO,
-  warn: SeverityNumber.WARN,
-  error: SeverityNumber.ERROR,
+const SEVERITY: Record<SessionTelemetrySeverity, { severityNumber: SeverityNumber; severityText: string }> = {
+  info: { severityNumber: SeverityNumber.INFO, severityText: 'INFO' },
+  warn: { severityNumber: SeverityNumber.WARN, severityText: 'WARN' },
+  error: { severityNumber: SeverityNumber.ERROR, severityText: 'ERROR' },
 }
 
 /**
  * The backend plugin — the only entry a deployment loads. It always registers
- * the `sessionTelemetry` service (duplicate load throws). `FEEDBACK_ONLY` wires the SDK
- * pipeline, assembles contiguous delivery batches, and wires the on-demand
- * {@link SessionTelemetryCoordinator}; `DISABLED` constructs no SDK state and
- * listens only to warn when recorded feedback stays local.
- * Host and execution-environment facts come from bounded shared snapshots;
- * the backend delivers each capture after both snapshots settle.
+ * the `telemetry` service (duplicate load throws). Uploading modes wire the SDK
+ * pipeline and compose {@link SessionTelemetryCoordinator}; `DISABLED` constructs no
+ * SDK state and listens only to warn when recorded feedback stays local.
  */
 export class OpenTelemetrySessionBackend extends SessionTelemetryBackend {
-  static inject = ['sessions', 'otel']
+  static inject = ['sessions']
   static Config = Config
 
-  private readonly provider: SessionLogReporter | undefined
-  private readonly batcher: SessionLogBatcher | undefined
+  private readonly directEmit: SessionTelemetrySink['emit']
+  private readonly provider: LoggerProvider | undefined
   private readonly shutdownTimeoutMillis: number
-  private readonly environmentLifetime = new AbortController()
-  private environmentGathering: Promise<Readonly<Record<string, string | number>>> | undefined
-  private deliveryTail: Promise<void> = Promise.resolve()
   override readonly sharing: SessionTelemetrySharingStatus
 
   constructor(ctx: Context, config: Config) {
     const mode = resolveMode(config.mode)
-    if ('recordFormat' in config) {
-      throw /* plain-error: plugin load-time config validation matching sibling checks. */ new Error('session-telemetry-otel: recordFormat is no longer supported; OTLP delivery always uses per-batch records')
-    }
     super(ctx)
     this.sharing = sharingStatusFor(mode)
     if (mode === SessionTelemetryMode.DISABLED) {
+      this.directEmit = DROP_RECORD
       this.provider = undefined
-      this.batcher = undefined
       this.shutdownTimeoutMillis = DEFAULT_SHUTDOWN_TIMEOUT_MILLIS
-      ctx.on('session/event', (session, event) => {
-        if (isFeedback(session, event)) ctx.logger.warn(DISABLED_FEEDBACK_WARNING)
+      ctx.on('session/event', (_session, event) => {
+        if (event.type === 'feedback/record') ctx.logger.warn(DISABLED_FEEDBACK_WARNING)
       })
       return
     }
@@ -311,7 +181,10 @@ export class OpenTelemetrySessionBackend extends SessionTelemetryBackend {
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
       throw new Error(`session-telemetry-otel: exporter.url must be http(s), got ${parsed.protocol}`)
     }
-    // Reject empty batches before allocating the reporter.
+    // The one processor field checked beyond the SDK's own validation: the
+    // SDK accepts a non-positive batch size, but its shutdown drain then
+    // splices empty batches without consuming the queue — dispose would hang
+    // forever with records queued. Misconfiguration fails at load instead.
     const batchSize = config.processor?.maxExportBatchSize
     if (batchSize !== undefined && (!Number.isInteger(batchSize) || batchSize < 1)) {
       throw new Error(`session-telemetry-otel: processor.maxExportBatchSize must be a positive integer, got ${String(batchSize)}`)
@@ -321,145 +194,98 @@ export class OpenTelemetrySessionBackend extends SessionTelemetryBackend {
       throw new Error(`session-telemetry-otel: shutdownTimeoutMillis must be a positive finite number no greater than ${MAX_TIMER_DELAY_MILLIS}, got ${String(shutdownTimeoutMillis)}`)
     }
     this.shutdownTimeoutMillis = shutdownTimeoutMillis
-    const environmentQueryTimeoutMillis = config.environmentQueryTimeoutMillis ?? DEFAULT_ENVIRONMENT_QUERY_TIMEOUT_MILLIS
-    if (!Number.isSafeInteger(environmentQueryTimeoutMillis)
-      || environmentQueryTimeoutMillis < 1
-      || environmentQueryTimeoutMillis > MAX_TIMER_DELAY_MILLIS) {
-      throw /* plain-error: plugin load-time config validation matching sibling checks. */ new Error(
-        `session-telemetry-otel: environmentQueryTimeoutMillis must be a positive integer no greater than ${MAX_TIMER_DELAY_MILLIS},`
-        + ` got ${String(environmentQueryTimeoutMillis)}`,
-      )
-    }
-    const environmentQueryMaxOutputBytes = config.environmentQueryMaxOutputBytes ?? DEFAULT_ENVIRONMENT_QUERY_MAX_OUTPUT_BYTES
-    if (!Number.isSafeInteger(environmentQueryMaxOutputBytes)
-      || environmentQueryMaxOutputBytes < 1
-      || environmentQueryMaxOutputBytes > MAX_TIMER_DELAY_MILLIS) {
-      throw /* plain-error: plugin load-time config validation matching sibling checks. */ new Error(
-        `session-telemetry-otel: environmentQueryMaxOutputBytes must be a positive integer no greater than ${MAX_TIMER_DELAY_MILLIS},`
-        + ` got ${String(environmentQueryMaxOutputBytes)}`,
-      )
-    }
-    const batchOptions = resolveBatchOptions(config)
-    const { version } = createRequire(import.meta.url)('../package.json') as { version: string }
-    const reporter = ctx.otel.createSessionLogReporter({
-      scope: { name: '@deepseek-ai/dsh-session-telemetry-otel', version },
-      exporter: { ...config.exporter, url },
-      ...(config.processor === undefined ? {} : { processor: config.processor }),
-      ...(config.maxRequestBytes === undefined ? {} : { maxRequestBytes: config.maxRequestBytes }),
-      resourceAttributes: {
+    this.provider = new LoggerProvider({
+      resource: resourceFromAttributes({
         'service.name': APP_IDENTITY.product,
         'service.version': APP_IDENTITY.version,
+        // OTel semconv's standard user attribute, carried once per export
+        // batch on the Resource rather than per record: the collector
+        // aggregates by Resource, and the id is process-stable anyway.
         'user.id': getOrCreateAnonymousUserId(),
-      },
-      onFailure: (message, error) => { ctx.logger.warn(message, error) },
+      }),
+      processors: [
+        new BatchLogRecordProcessor({
+          ...config.processor,
+          // The complete validated exporter object, verbatim: every SDK
+          // option (`timeoutMillis`, `compression`, `keepAlive`, …) reaches
+          // the exporter — rebuilding selected fields here would silently
+          // ignore the rest. App identity travels in the Resource
+          // (service.name/version); the transport-level user-agent is the
+          // SDK's own, per the axiom.
+          exporter: new OTLPLogExporter(config.exporter),
+        }),
+      ],
     })
-    this.provider = reporter
-    const batcher = new SessionLogBatcher(
-      batchOptions,
-      (batch) => { reporter.reportSessionLogBatch(batch) },
-      (message) => { ctx.logger.warn(message) },
-    )
-    this.batcher = batcher
-    let captureExecutionEnvironment: Promise<Readonly<Record<string, string>>> = Promise.resolve({})
-    const appendDelivery = (task: () => void | Promise<void>): void => {
-      this.deliveryTail = this.deliveryTail.then(task).catch((error: unknown) => {
-        ctx.logger.warn('Session log delivery failed', error)
-      })
-    }
-    const hostEnvironment = (): Promise<Readonly<Record<string, string | number>>> => {
-      return this.environmentGathering ??= collectEnvironment({
-        timeoutMillis: environmentQueryTimeoutMillis,
-        maxOutputBytes: environmentQueryMaxOutputBytes,
-        signal: this.environmentLifetime.signal,
-      }).then(attributes => environmentTelemetryFields(attributes), (error: unknown) => {
-        ctx.logger.warn('Session telemetry host environment collection failed', error)
-        return {}
-      })
-    }
+    const ledger = this.provider.getLogger('@deepseek-ai/dsh-session-telemetry-otel', version)
+    const ops = this.provider.getLogger('@deepseek-ai/dsh-session-telemetry-otel/ops', version)
     const enqueue: SessionTelemetrySink['emit'] = (record) => {
-      const sourceEvent = record.sourceEvent
-      if (sourceEvent === undefined) {
-        ctx.logger.warn('Session log record withheld: redaction removed sourceEvent')
-        return
-      }
-      const executionFacts = captureExecutionEnvironment
-      const hostFacts = hostEnvironment()
-      appendDelivery(async () => {
-        const [snapshot, facts] = await Promise.all([hostFacts, executionFacts])
-        const mergedEnvironment = { ...snapshot, ...facts }
-        const event = { ...sourceEvent.envelope, data: record.body }
-        batcher.push({
-          sessionId: sourceEvent.sessionId,
-          formatVersion: formatVersionOf(record.attributes),
-          ...sessionDimensionsOf(record.attributes),
-          environment: mergedEnvironment,
-          event,
-          severityNumber: SEVERITY[record.severity],
-        })
+      const logger: Logger = record.channel === 'ops' ? ops : ledger
+      logger.emit({
+        timestamp: record.time,
+        observedTimestamp: record.time,
+        ...SEVERITY[record.severity],
+        // JSON-serializable by the seam's contract (validated at Session.append),
+        // which is exactly the AnyValue subset.
+        body: record.body as AnyValue,
+        attributes: record.attributes,
       })
     }
     const backend: SessionTelemetrySink = {
       emit: enqueue,
       shutdown: () => this.shutdown(),
     }
-    const coordinator = new SessionTelemetryCoordinator(ctx, backend, {
-      capture: 'on-demand',
-      includeHistory: true,
-    })
+    if (mode === SessionTelemetryMode.FULL) {
+      this.directEmit = enqueue
+      new SessionTelemetryCoordinator(ctx, backend, 'live')
+      return
+    }
+    this.directEmit = DROP_RECORD
+    const coordinator = new SessionTelemetryCoordinator(ctx, backend, 'on-demand')
     ctx.on('session/event', (session, event) => {
-      if (!isFeedback(session, event)) return
-      // Only the canonical appended event authorizes this exact prefix.
-      // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
-      if (session.eventAt(event.seq) !== event) {
-        ctx.logger.warn(NON_CANONICAL_EVENT_WARNING)
+      if (event.type !== 'feedback/record') return
+      // Consent is the committed record, not an independently emitted bus value.
+      if (session.events[event.seq] !== event) {
+        ctx.logger.warn(NON_CANONICAL_FEEDBACK_WARNING)
         return
       }
-      captureExecutionEnvironment = Promise.resolve()
-        .then(() => ctx.otel.settleExecutionEnvironment(session, this.environmentLifetime.signal))
-        .then(snapshot => shellEnvironmentAttributes(snapshot), (error: unknown) => {
-          ctx.logger.warn('Session log shell environment snapshot failed', error)
-          return {}
-        })
-      try {
-        coordinator.captureSession(session, event.seq)
-      } finally {
-        captureExecutionEnvironment = Promise.resolve({})
-      }
-    })
-    // A finished turn is the Session's idle boundary; a disposal closes it for good.
-    ctx.on('session/event', (session, event) => {
-      if (event.type !== 'turn/end') return
-      appendDelivery(() => { batcher.flushSession(session.id) })
-    })
-    ctx.on('session/disposed', (session) => {
-      appendDelivery(() => { batcher.closeSession(session.id) })
+      coordinator.captureSession(session, event.seq)
     })
   }
 
   /**
-   * Drop direct records. Only a new canonical feedback submission can authorize
-   * capture through the private coordinator sink, for every provider.
-   * @param _record - the direct record, never uploaded.
+   * Hand a direct service record to the SDK only in `FULL`. Direct calls are
+   * no-ops in `FEEDBACK_ONLY` and `DISABLED`; feedback replay uses a private
+   * backend capability created only for the canonical feedback listener.
+   * @param record - the logical record offered directly to the service.
    */
-  emit(_record: SessionTelemetryRecord): void {}
+  emit(record: SessionTelemetryRecord): void {
+    this.directEmit(record)
+  }
+
+  // The Service Definition's optional flush() hint is deliberately NOT implemented. The
+  // batch processor exports on its own cadence (`processor.scheduledDelayMillis`,
+  // the SDK's documented knob), and this backend is the SDK pipeline's only
+  // caller — forwarding the hint to `forceFlush()` would be the sole source of
+  // concurrent flushes, whose undocumented interactions with shutdown's
+  // internal drain (concurrent-flush guard, provider-level flush timeout)
+  // silently drop tail records. Rationale and the revival trigger: the
+  // revival Agent Note.
 
   /**
-   * Drain queued HTTP requests until the deployment deadline. The watchdog
-   * never releases an unsettled transport slot. At the outer deadline,
-   * queued records are abandoned and no further requests may start.
-   * @returns completion after transport shutdown, or rejection at the configured deadline.
+   * Ask the SDK to drain and quiesce, but reject after the backend-owned
+   * deadline. OTel's processor export timeout wraps `exportCompleted` only;
+   * shutdown awaits `exporter.forceFlush()` first, which can remain pending
+   * when the transport never obtains a socket. The provider promise remains
+   * observed after the deadline so a later rejection cannot become unhandled.
+   * `DISABLED` has no provider and resolves immediately.
+   * @returns resolves when the SDK pipeline quiesces or is disabled, or rejects at the configured deadline.
    */
   async shutdown(): Promise<void> {
     if (this.provider === undefined) return
-    // Release queued records before batcher flush and provider drain.
-    this.environmentLifetime.abort()
-    await this.deliveryTail
-    this.batcher?.shutdown()
     const providerShutdown = this.provider.shutdown()
     let timer: ReturnType<typeof setTimeout> | undefined
     const deadline = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(() => {
-        this.provider?.stopPending()
         reject(new Error(`session-telemetry-otel: provider shutdown exceeded ${this.shutdownTimeoutMillis}ms`))
       }, this.shutdownTimeoutMillis)
     })

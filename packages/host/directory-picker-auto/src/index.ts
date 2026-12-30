@@ -1,18 +1,20 @@
 /**
- * Chooses and mounts the directory picker backend once at boot. Advertise the same choice to every
- * rendered page so the browser invokes the mounted provider.
- * @see [How the choice is made](../README.md#how-the-choice-is-made)
+ * Adaptive chooser of the directory-picker seam: resolves the host's
+ * situation once at boot (bind host, SSH launch, display session, Linux
+ * chooser binary) and mounts the matching interaction — `native` or `browse`
+ * — as real Loader entries in the in-memory root tree. Each interaction is a
+ * pair: the Host backend serving the seam capability and the client surface
+ * occupying ui-workspace's directory-flow holes. Both arrive as ordinary
+ * entries, so the surface is discovered exactly as a config-row's would be
+ * and one resolved choice still swaps both faces; pinning an interaction
+ * remains composing that pair directly instead of this row.
  * @module @deepseek-ai/dsh-host-directory-picker-auto
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-// Empty type imports carry the `connection`, `loader`, and `webServer` Context
-// merges for the reads below.
+// Empty type imports carry the `loader` and `webServer` Context merges for the reads below.
 import type {} from '@deepseek-ai/cordis-plugin-loader'
-import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-host-webserver'
-import { launchedThroughSsh, launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
-import { DIRECTORY_PICKER_BACKEND_KEY, type DirectoryPickerAdvertisement } from './advertisement.ts'
 import { canExecute, hasLinuxChooserBinary } from './probe.ts'
 import type { DirectoryPickerBackendKind } from './resolve.ts'
 import { resolveDirectoryPickerBackend } from './resolve.ts'
@@ -23,12 +25,8 @@ export { resolveDirectoryPickerBackend } from './resolve.ts'
 
 /** Cordis plugin name. */
 export const name = 'directory-picker-auto'
-/**
- * Required services: HTTP deployment settings (`webServer`), the Connection
- * trust policy (`connection`), and the entry tree the backend mounts into
- * (`loader`).
- */
-export const inject = ['webServer', 'connection', 'loader']
+/** Required services: the effective bind host (`webServer`) and the entry tree the backend mounts into (`loader`). */
+export const inject = ['webServer', 'loader']
 
 /**
  * Host backend package per resolved kind — fixed composition vocabulary, not a
@@ -42,58 +40,59 @@ export const BACKEND_PACKAGES: Record<DirectoryPickerBackendKind, string> = {
 }
 
 /**
- * Resolve the interaction from one boot-time sample, advertise it to every
- * rendered page, and mount its backend as a Loader entry. The effect's
- * disposer removes the entry and joins its fiber's teardown, so unloading
- * this plugin returns only after the backend (and its dependents) quiesced.
- * Browser-side surface registration is not tied to this fiber: both surfaces
- * are always registered Factory providers.
- * @param ctx - cordis context carrying the injected services.
+ * Client surface package per resolved kind, mounted with its backend so one
+ * resolved interaction still composes both faces. Declared as dependencies by
+ * every composing app for the same reason as {@link BACKEND_PACKAGES}. Only the
+ * specifier is referenced here — the packages belong to the Client program, so
+ * no import of them exists on this side and knip needs them ignored for this
+ * workspace.
+ */
+export const SURFACE_PACKAGES: Record<DirectoryPickerBackendKind, string> = {
+  native: '@deepseek-ai/dsh-client-ui-directory-picker-native',
+  browse: '@deepseek-ai/dsh-client-ui-directory-picker-browse',
+}
+
+/**
+ * Resolve the interaction from one boot-time sample and mount its backend and
+ * surface as Loader entries; the effect's disposer removes both entries and
+ * joins their fibers' teardown, so unloading this plugin returns only after
+ * both faces of the mounted interaction (and their dependents) quiesced.
+ * @param ctx - cordis context carrying the injected `webServer` and `loader`.
  */
 export async function apply(ctx: Context): Promise<void> {
   const backend = resolveDirectoryPickerBackend({
     bindHost: ctx.webServer.host,
-    allowsRemoteAuthorities: ctx.connection.allowsRemoteAuthorities,
     platform: process.platform,
-    ssh: launchedThroughSsh(launchEnvironmentOf(ctx)),
     env: process.env,
     linuxChooser: hasLinuxChooserBinary(process.env.PATH, canExecute),
   })
-
-  // The advertisement is a structured index-injection row: it travels with
-  // every rendered page, so the browser face reads it synchronously at
-  // activation without a request. It does not wait for the backend to mount.
-  const advertisement: DirectoryPickerAdvertisement = { kind: backend }
-  ctx.on('webserver/index-inject', (table) => {
-    table.push({ kind: 'global', name: DIRECTORY_PICKER_BACKEND_KEY, value: advertisement })
-  })
-
   await ctx.effect(async () => {
-    // Root-tree create: the Loader root is in-memory (commit() is a no-op), so
-    // the mounted backend row can never be persisted back into a config file.
-    const name = BACKEND_PACKAGES[backend]
-    const id = await ctx.loader.create({ name })
+    // Root-tree create: the Loader root is in-memory (write() is a no-op), so
+    // the mounted rows can never be persisted back into a config file. The
+    // backend lands first: the surface's browser half drives the capability
+    // the backend registers.
+    const ids: string[] = []
+    const unmount = async () => {
+      for (const id of [...ids].reverse()) {
+        // Tree teardown (group.stop) can have removed the entry already;
+        // nothing is left to unmount or await then.
+        if (ctx.loader.store[id] === undefined) continue
+        // remove() disposes the entry transactionally, so the chooser's unload
+        // signals completion only after that face quiesced.
+        await ctx.loader.remove(id)
+      }
+    }
     try {
-      const entry = ctx.loader.resolve(id)
-      if (entry.fiber === undefined) throw new Error(`directory-picker-auto: failed to load ${name}`)
-      await entry.fiber.await()
+      for (const name of [BACKEND_PACKAGES[backend], SURFACE_PACKAGES[backend]]) {
+        ids.push(await ctx.loader.create({ name }))
+      }
     } catch (cause) {
       // Setup owns the entries it created until it returns the disposer: leaving
       // the backend mounted would make a retry collide with its own
       // directoryPicker registration.
-      const disposal = ctx.loader.store[id]?.fiber?.dispose()
-      ctx.loader.remove(id)
-      await disposal
+      await unmount()
       throw cause
     }
-    return async () => {
-      // Tree teardown (group.stop) can have removed the entry already; nothing
-      // is left to unmount or await then.
-      const entry = ctx.loader.store[id]
-      if (entry === undefined) return
-      const disposal = entry.fiber?.dispose()
-      ctx.loader.remove(id)
-      await disposal
-    }
-  }, 'directory-picker-auto: backend entry')
+    return unmount
+  }, 'directory-picker-auto: interaction entries')
 }

@@ -9,7 +9,7 @@
   ],
   "references": [
     {
-      "path": "../error"
+      "path": "../../runtime-diagnostics/invariants"
     }
   ]
 }

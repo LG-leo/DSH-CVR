@@ -1,5 +1,5 @@
 /**
- * Minimal Codex app-server 0.153.4 protocol adapter. The shared JSON-RPC
+ * Minimal Codex app-server 0.147.0 protocol adapter. The shared JSON-RPC
  * transport owns framing and request correlation; this module owns only the
  * product methods, current thread/turn association, unattended approval
  * responses, and terminal-answer selection.
@@ -8,7 +8,6 @@
  */
 
 import type { Readable, Writable } from 'node:stream'
-import { errorMessage } from '@deepseek-ai/dsh-error'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { SubagentResult } from '@deepseek-ai/dsh-subagent'
 import { JsonRpcLineTransport } from '@deepseek-ai/dsh-sdk-protocol'
@@ -19,14 +18,7 @@ type JsonObject = Record<string, unknown>
 /** Product facts owned by the Codex wire after publication. */
 export interface CodexWireFailureFacts {
   readonly stage: 'turn-start' | 'turn'
-  readonly category:
-    | 'limit'
-    | 'access-policy'
-    | 'service'
-    | 'transport'
-    | 'product-error'
-    | 'invalid-result'
-    | 'unknown'
+  readonly category: string
   readonly httpStatus?: number | undefined
 }
 
@@ -41,6 +33,40 @@ const THREAD_PERMISSION_PARAMS: Readonly<Record<CodexPermissionMode, JsonObject>
     approvalPolicy: 'never',
     sandbox: 'danger-full-access',
   },
+}
+
+const STDERR_PERMISSION_SIGNATURES = [
+  {
+    text: 'approval policy is Never; reject command',
+    request: 'command execution',
+    decision: 'denied',
+    reason: 'Codex rejected an escalation because the selected policy never asks for approval',
+  },
+  {
+    text: 'recorded sandbox violation:',
+    request: 'sandbox execution',
+    decision: 'failed',
+    reason: 'Codex reported a sandbox violation',
+  },
+] as const
+
+const STDERR_SIGNATURE_TAIL_CHARS = Math.max(
+  ...STDERR_PERMISSION_SIGNATURES.map(signature => signature.text.length),
+) - 1
+
+function stderrSignatureTail(value: string): string {
+  for (
+    let length = Math.min(STDERR_SIGNATURE_TAIL_CHARS, value.length)
+    ; length > 0
+    ; length -= 1
+  ) {
+    const tail = value.slice(-length)
+    if (STDERR_PERMISSION_SIGNATURES.some(signature =>
+      tail.length < signature.text.length && signature.text.startsWith(tail))) {
+      return tail
+    }
+  }
+  return ''
 }
 
 function object(value: unknown, label: string): JsonObject {
@@ -76,14 +102,10 @@ function numericHttpStatus(value: unknown): number | undefined {
     : undefined
 }
 
-interface ParsedFailureInfo {
-  readonly category: CodexWireFailureFacts['category']
+function objectFailureInfo(value: JsonObject): {
+  readonly category: string
   readonly httpStatus?: number | undefined
-  readonly maxTokens?: true
-  readonly sandboxFailure?: true
-}
-
-function objectFailureInfo(value: JsonObject): ParsedFailureInfo {
+} {
   const keys = Object.keys(value)
   const category = keys[0]
   if (keys.length !== 1 || category === undefined) {
@@ -102,17 +124,20 @@ function objectFailureInfo(value: JsonObject): ParsedFailureInfo {
     {
       const httpStatus = numericHttpStatus(fields.httpStatusCode)
       return httpStatus === undefined
-        ? { category: 'transport' }
-        : { category: 'transport', httpStatus }
+        ? { category }
+        : { category, httpStatus }
     }
     case 'activeTurnNotSteerable':
-      return { category: 'product-error' }
+      return { category }
     default:
       return { category: 'unknown' }
   }
 }
 
-function failureInfo(turn: JsonObject): ParsedFailureInfo {
+function failureInfo(turn: JsonObject): {
+  readonly category: string
+  readonly httpStatus?: number | undefined
+} {
   if (turn.status !== 'failed') return { category: 'unknown' }
   const error = turn.error
   if (error === null || typeof error !== 'object' || Array.isArray(error)) {
@@ -122,23 +147,17 @@ function failureInfo(turn: JsonObject): ParsedFailureInfo {
   if (typeof info === 'string') {
     switch (info) {
       case 'contextWindowExceeded':
-        return { category: 'limit', maxTokens: true }
       case 'sessionBudgetExceeded':
       case 'usageLimitExceeded':
-        return { category: 'limit' }
       case 'serverOverloaded':
-      case 'internalServerError':
-        return { category: 'service' }
       case 'cyberPolicy':
-      case 'misalignmentPolicyViolation':
+      case 'internalServerError':
       case 'unauthorized':
-        return { category: 'access-policy' }
       case 'badRequest':
       case 'threadRollbackFailed':
-      case 'other':
-        return { category: 'product-error' }
       case 'sandboxError':
-        return { category: 'access-policy', sandboxFailure: true }
+      case 'other':
+        return { category: info }
       default:
         return { category: 'unknown' }
     }
@@ -165,7 +184,7 @@ function thrown(value: unknown): Error {
 function abortError(signal: AbortSignal): Error {
   return signal.reason instanceof Error
     ? signal.reason
-    : new Error(`subagent-codex: app-server request aborted: ${errorMessage(signal.reason)}`)
+    : new Error(`subagent-codex: app-server request aborted: ${String(signal.reason)}`)
 }
 
 async function raceAbort<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -206,7 +225,6 @@ export class CodexAppServerWire {
     readonly order: number
   }> = []
   private lastFinalAnswer: string | undefined
-  private lastPartialAnswer: string | undefined
   private lastUnphasedAnswer: string | undefined
   private diagnostic: string | undefined
   private failure: CodexWireFailureFacts | undefined
@@ -218,6 +236,7 @@ export class CodexAppServerWire {
     readonly decision: Parameters<typeof unattendedDiagnostic>[2]
     readonly reason: string
   } | undefined
+  private stderrTail = ''
   private inputEnded = false
   private terminalObserved = false
   private closed = false
@@ -226,7 +245,6 @@ export class CodexAppServerWire {
     private readonly input: Readable,
     output: Writable,
     private readonly permissionMode: CodexPermissionMode,
-    private readonly model?: string,
   ) {
     this.transport = new JsonRpcLineTransport(input, output)
     // Fatal protocol state can arrive after the current guarded operation has
@@ -284,14 +302,13 @@ export class CodexAppServerWire {
 
   /**
    * Create the run's private ephemeral thread and retain its identity.
-   * @param cwd - selected child working directory.
+   * @param cwd - parent Session workspace.
    * @param signal - unpublished-start cancellation.
    */
   async startThread(cwd: string, signal: AbortSignal): Promise<void> {
     const response = object(await this.guarded(this.transport.request('thread/start', {
       cwd,
       ephemeral: true,
-      ...this.model === undefined ? {} : { model: this.model },
       ...THREAD_PERMISSION_PARAMS[this.permissionMode],
     }, signal), signal), 'thread/start response')
     const thread = object(response.thread, 'thread/start thread')
@@ -353,7 +370,7 @@ export class CodexAppServerWire {
           category: parsed.category,
           httpStatus: parsed.httpStatus,
         })
-      if (parsed.sandboxFailure) {
+      if (parsed.category === 'sandboxError') {
         this.recordDiagnostic(
           'sandbox execution',
           'failed',
@@ -361,7 +378,7 @@ export class CodexAppServerWire {
           completed.order,
         )
       }
-      if (parsed.maxTokens) {
+      if (parsed.category === 'contextWindowExceeded') {
         return { output: this.collectOutput(), stopReason: 'max-tokens' }
       }
       const detail = status === 'failed' ? `: ${parsed.category}` : ''
@@ -369,8 +386,8 @@ export class CodexAppServerWire {
     }
     const output = this.collectOutput()
     if (output.length === 0) {
-      this.recordFailure({ stage: 'turn', category: 'invalid-result' })
-      throw new Error('subagent-codex: Codex completed without an answer')
+      this.recordFailure({ stage: 'turn', category: 'unknown' })
+      throw new Error('subagent-codex: Codex completed without a final answer')
     }
     return { output, stopReason: 'completed' }
   }
@@ -388,13 +405,11 @@ export class CodexAppServerWire {
   }
 
   /**
-   * The best non-commentary answer observed so far, preserving exact bytes:
-   * the latest `final_answer`, else the latest `partial_answer`, else the
-   * latest nullable-phase message.
-   * @returns the selected text block, if any.
+   * The best non-commentary answer observed so far, preserving exact bytes.
+   * @returns the selected final or nullable-phase text block, if any.
    */
   collectOutput(): ContentBlock[] {
-    const selected = this.lastFinalAnswer ?? this.lastPartialAnswer ?? this.lastUnphasedAnswer
+    const selected = this.lastFinalAnswer ?? this.lastUnphasedAnswer
     return selected !== undefined && selected.trim().length > 0
       ? [{ type: 'text', text: selected }]
       : []
@@ -415,6 +430,28 @@ export class CodexAppServerWire {
    */
   collectFailure(): CodexWireFailureFacts {
     return this.failure as CodexWireFailureFacts
+  }
+
+  /**
+   * Observe product stderr while retaining only enough tail to recognize fixed
+   * permission signatures. The raw text is never copied into the diagnostic.
+   * @param chunk - one decoded stderr chunk already forwarded to the host.
+   */
+  observeStderr(chunk: string): void {
+    const observed = `${this.stderrTail}${chunk}`
+    let latestIndex = -1
+    let latest: (typeof STDERR_PERMISSION_SIGNATURES)[number] | undefined
+    for (const signature of STDERR_PERMISSION_SIGNATURES) {
+      const index = observed.lastIndexOf(signature.text)
+      if (index > latestIndex) {
+        latestIndex = index
+        latest = signature
+      }
+    }
+    if (latest !== undefined) {
+      this.recordDiagnostic(latest.request, latest.decision, latest.reason)
+    }
+    this.stderrTail = stderrSignatureTail(observed)
   }
 
   /** Detach JSON-RPC listeners and reject outstanding requests. Idempotent. */
@@ -671,11 +708,6 @@ export class CodexAppServerWire {
         : (() => { throw new Error('subagent-codex: app-server returned an invalid agent message') })()
       if (item.phase === 'final_answer') {
         this.lastFinalAnswer = text
-      } else if (item.phase === 'partial_answer') {
-        // `MessagePhase::PartialAnswer` (openai/codex codex-rs/protocol/src/models.rs,
-        // app-server 0.162+): stable answer text that later assistant output
-        // or tool calls may follow; it outranks only unphased text.
-        this.lastPartialAnswer = text
       } else if (item.phase === null) {
         this.lastUnphasedAnswer = text
       } else if (item.phase !== 'commentary') {

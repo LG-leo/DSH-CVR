@@ -9,31 +9,25 @@
   ],
   "references": [
     {
-      "path": "../../util/brand"
-    },
-    {
       "path": "../../../vendor/cordis"
     },
     {
-      "path": "../locale/tsconfig.client.json"
+      "path": "../locale"
     },
     {
       "path": "../ui-slots"
     },
     {
-      "path": "../ui-theme/tsconfig.client.json"
+      "path": "../ui-theme"
     },
     {
-      "path": "../store"
+      "path": "../ui-primitives"
     },
     {
-      "path": "../ui-renderer"
+      "path": "../runtime"
     },
     {
-      "path": "../ui-session"
-    },
-    {
-      "path": "../shortcuts/tsconfig.client.json"
+      "path": "../../runtime-diagnostics/invariants"
     }
   ]
 }

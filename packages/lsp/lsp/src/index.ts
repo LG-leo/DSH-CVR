@@ -1,7 +1,13 @@
 /**
- * Routes LSP queries by final extension. Reserve the provider ID and all extensions atomically and release
- * them together so selection never depends on registration order.
- * @see [Understand the implementation](../README.md#understand-the-implementation)
+ * Service Definition for the LSP capability seam (`ctx.lsp`): a language-server provider registry and per-query,
+ * order-independent selection over normalized goToDefinition/findReferences/goToImplementation/
+ * hover queries.
+ *
+ * A provider reserves a branded id and an exclusive set of file extensions atomically:
+ * {@link Lsp.registerProvider} validates and conflict-checks everything before mutating, so an
+ * invalid or conflicting registration publishes nothing, and its disposer releases every
+ * reservation together. Selection routes a query by the file's final extension; it never depends on
+ * registration order. The seam exposes exactly the four operations and no JSON-RPC escape hatch.
  * @module @deepseek-ai/dsh-lsp
  */
 
@@ -36,23 +42,12 @@ declare module '@deepseek-ai/cordis' {
 }
 
 /**
- * Structured LSP failure. Extends {@link HarnessError} with a stable `code` that callers route on
- * instead of parsing `message`. The seam raises `LSP_INVALID_PROVIDER`, `LSP_CONFLICT`, and
- * `LSP_UNAVAILABLE`; providers raise `LSP_DISPOSED`, `LSP_UNSUPPORTED_OPERATION`, and
- * `LSP_MALFORMED_RESPONSE`. Providers and consumers add their own documented codes, so `code`
- * stays open and consumers tolerate codes they do not know.
+ * Structured LSP failure. Extends {@link HarnessError} with a stable `code`
+ * (`LSP_INVALID_PROVIDER`, `LSP_CONFLICT`, `LSP_UNAVAILABLE`, `LSP_DISPOSED`,
+ * `LSP_UNSUPPORTED_OPERATION`, `LSP_MALFORMED_RESPONSE`, …) that callers route on instead of
+ * parsing `message`.
  */
-export class LspError extends HarnessError {
-  /**
-   * @param message - actionable description of the failure.
-   * @param code - stable failure code.
-   * @param options - the underlying failure, when one exists.
-   */
-  constructor(message: string, code: string, options?: ErrorOptions) {
-    super(message, code, options)
-    this.name = 'LspError'
-  }
-}
+export class LspError extends HarnessError {}
 
 /**
  * Extract a file's final extension as a normalized, lowercase, leading-dot key (e.g. `Foo.TS` →

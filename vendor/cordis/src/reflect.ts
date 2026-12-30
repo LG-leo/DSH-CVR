@@ -1,7 +1,7 @@
 import { defineProperty, isNullable } from '@deepseek-ai/cosmokit'
 import type { Dict } from '@deepseek-ai/cosmokit'
 import { Context } from './context.ts'
-import { getTraceable, normalizeServiceName, symbols, withProps } from './utils.ts'
+import { getTraceable, symbols, withProps } from './utils.ts'
 import { Fiber, FiberState } from './fiber.ts'
 
 declare module './context.ts' {
@@ -70,21 +70,10 @@ declare module './context.ts' {
   }
 }
 
-// Construct the native error thrown by a failed access from its placeholder.
-// This function must be called directly in a proxy trap,
-// so that the second and third lines of the stack are this function and the trap.
-function enhanceAccessError(placeholder: Error) {
-  const error = new Error(placeholder.message)
+function enhanceError(error: Error) {
   const lines = error.stack!.split('\n')
-  lines.splice(0, 3, `Error: ${error.message}`)
+  lines.splice(0, 2, `Error: ${error.message}`)
   error.stack = lines.join('\n')
-  return error
-}
-
-// An access creates this placeholder before its outcome is known, since capturing a stack is costly.
-function createAccessError(message: string): Error {
-  const error = Object.create(Error.prototype)
-  error.message = message
   return error
 }
 
@@ -116,65 +105,23 @@ export namespace Property {
   export interface Accessor {
     /** Discriminator. */
     type: 'accessor'
-    /** Compute the property value; throwing `error`, a stack-less placeholder, makes the access throw a native `Error` with its message and the caller stack. */
+    /** Compute the property value; `error` carries the caller stack for diagnostics. */
     get: (this: Context, receiver: any, error: Error) => any
-    /** Optional setter; return `false` to reject the write. Throwing `error`, the same placeholder as `get` receives, throws a native `Error` at the caller. */
+    /** Optional setter; return `false` to reject the write. */
     set?: (this: Context, value: any, receiver: any, error: Error) => boolean
   }
 }
 
 /** Concrete service implementation record stored in the root reflect service. */
 export interface Impl {
-  /** Unique identity of this provision. */
-  uid: number
   /** The service name. */
   name: string
-  /** The providing context, including its service isolation. */
-  ctx: Context
-  /** Fibers retaining this implementation until their teardown finishes. */
-  dependents: Set<Fiber>
-  /** Wake a provision disposer after its final dependent unloads. */
-  release?: () => void
+  /** The fiber that provided the service (owns its lifetime). */
+  fiber: Fiber
   /** The current service value. */
   value?: any
   /** Optional availability predicate consulted before dependents may load. */
   check?: () => boolean
-  // Actual isolation symbol; may differ from the provider context after a blocked move.
-  isolate: symbol
-}
-
-/**
- * Resolve an access to service `name` from the def site `ctx` by walking up its fibers.
- *
- * - `{ impl }`: a fiber provides the impl itself in the same isolation.
- * - `{ fiber, impl }`: the impl comes from the committed view of `fiber`.
- * - `{ fiber }`: `fiber` declares the service but is inactive.
- * - `undefined`: no fiber declares the service, or the walk reaches a context that isolates `name` again.
- *
- * @param ctx — the def-site context of the access.
- * @param name — the service name being accessed.
- * @returns the fiber whose `inject` admits the access and the impl the access reaches, or `undefined`.
- */
-export function locate(ctx: Context, name: string): { fiber?: Fiber; impl?: Impl } | undefined {
-  name = normalizeServiceName(name)
-  const key = ctx[symbols.isolate][name]
-  let table = ctx[symbols.isolate]
-  let fiber = ctx.fiber
-  while (true) {
-    let impl: Impl | undefined
-    for (const provision of fiber.provisions) {
-      if (provision.name === name && provision.ctx[symbols.isolate][name] === key) impl = provision
-    }
-    if (impl) return { impl }
-    while (table !== fiber.ctx[symbols.isolate]) {
-      if (!table || Object.hasOwn(table, name)) return
-      table = Object.getPrototypeOf(table)
-    }
-    impl = fiber.committed?.[name]
-    if (impl || name in fiber.inject) return { fiber, impl }
-    if (!fiber.runtime) return
-    fiber = fiber.parent.fiber
-  }
 }
 
 /**
@@ -194,27 +141,32 @@ export class ReflectService {
         return getTraceable(ctx, Reflect.get(target, prop, ctx))
       }
 
-      const name = normalizeServiceName(prop)
-      const error = createAccessError(`cannot get property "${name}" without inject`)
+      const error = new Error(`cannot get property "${prop}" without inject`)
 
       try {
-        const def = target.reflect.props[name]
+        const def = target.reflect.props[prop]
         if (def?.type === 'accessor') {
           return def.get.call(ctx, ctx[symbols.receiver], error)
         }
 
-        // a fiber-less def site cannot declare `inject` at all, so it keeps the unchecked root access.
-        const defSite = (ctx[symbols.shadow] as Context | undefined) ?? ctx
-        if (!defSite.fiber.runtime) return ctx.reflect.get(name, false)
-        return ctx.events.waterfall('internal/get', ctx, name, error, () => {
-          const result = locate(defSite, name)
-          if (!result) throw error
-          if (result.impl) return getTraceable(ctx, result.impl.value)
-          error.message = `cannot get required service "${name}" in inactive context`
-          throw error
+        if (!ctx.fiber.runtime) return ctx.reflect.get(prop, false)
+        return ctx.events.waterfall('internal/get', ctx, prop, error, () => {
+          const key = target[symbols.isolate][prop]
+          let fiber = (ctx[symbols.shadow] as Context ?? ctx).fiber
+          while (true) {
+            const impl = fiber.store?.[prop]
+            if (impl) return getTraceable(ctx, impl.value)
+            if (prop in fiber.inject) {
+              error.message = `cannot get required service "${prop}" in inactive context`
+              throw error
+            }
+            if (!fiber.runtime) throw error
+            if (fiber.parent[symbols.isolate][prop] !== key) throw error
+            fiber = fiber.parent.fiber
+          }
         })
       } catch (e: any) {
-        throw e === error ? enhanceAccessError(e) : e
+        throw e === error ? enhanceError(e) : e
       }
     },
 
@@ -223,12 +175,11 @@ export class ReflectService {
         return Reflect.set(target, prop, value, ctx)
       }
 
-      const name = normalizeServiceName(prop)
-      const error = createAccessError(`cannot set property "${name}" without provide`)
-      const def = target.reflect.props[name]
+      const error = new Error(`cannot set property "${prop}" without provide`)
+      const def = target.reflect.props[prop]
       if (!def) {
         if (!ctx.fiber.runtime) return Reflect.set(target, prop, value, ctx)
-        throw enhanceAccessError(error)
+        throw enhanceError(error)
       }
 
       try {
@@ -237,11 +188,11 @@ export class ReflectService {
           return def.set.call(ctx, value, ctx[symbols.receiver], error)
         }
 
-        return ctx.events.waterfall('internal/set', ctx, name, value, error, () => {
-          return ctx.reflect.set(name, value, error)
+        return ctx.events.waterfall('internal/set', ctx, prop, value, error, () => {
+          return ctx.reflect.set(prop, value, error)
         })
       } catch (e: any) {
-        throw e === error ? enhanceAccessError(e) : e
+        throw e === error ? enhanceError(e) : e
       }
     },
 
@@ -250,7 +201,7 @@ export class ReflectService {
         return Reflect.has(target, prop)
       }
       if (Reflect.has(target, prop)) return true
-      return !!target.reflect.props[normalizeServiceName(prop)]
+      return !!target.reflect.props[prop]
     },
   }
 
@@ -258,7 +209,6 @@ export class ReflectService {
   public store: Dict<Impl, symbol> = Object.create(null)
   /** Declared context properties (services and accessors), by name. */
   public props: Dict<Property> = Object.create(null)
-  private _implCounter = 0
 
   constructor(public ctx: Context) {
     defineProperty(this, symbols.tracker, {
@@ -285,11 +235,10 @@ export class ReflectService {
   }
 
   _getImpl(name: string, strict = true) {
-    name = normalizeServiceName(name)
     const key = this.ctx[symbols.isolate][name]
     const impl = key && this.store[key]
     if (!impl) return
-    if (strict && impl.ctx.fiber.state !== FiberState.ACTIVE) return
+    if (strict && impl.fiber.state !== FiberState.ACTIVE) return
     return impl
   }
 
@@ -298,18 +247,17 @@ export class ReflectService {
    *
    * @param name — the service name.
    * @param value — the new service value.
-   * @param error — the context proxy's stack-less access-failure placeholder; unused.
+   * @param error — carrier for the caller stack in diagnostics.
    * @returns `true` on success.
    * @throws when `name` was never provided, or was provided by another fiber.
    */
   set(name: string, value: any, error?: Error) {
-    name = normalizeServiceName(name)
     const key = this.ctx[symbols.isolate][name]
     const impl = this.store[key]
     if (!impl) {
       throw new Error(`cannot set property "${name}" without provide`)
     }
-    if (impl.ctx.fiber !== this.ctx.fiber) {
+    if (impl.fiber !== this.ctx.fiber) {
       throw new Error(`cannot set property "${name}" in multiple fibers`)
     }
     impl.value = value
@@ -327,7 +275,6 @@ export class ReflectService {
    * @returns a disposer that unregisters the service.
    */
   provide(name: string, value?: any, check?: () => boolean) {
-    name = normalizeServiceName(name)
     return this.ctx.fiber.effect(() => {
       if (!this.props[name]) {
         this.props[name] ??= { type: 'service' }
@@ -336,31 +283,23 @@ export class ReflectService {
       }
       this.props[name] = { type: 'service' }
 
-      this.ctx[symbols.root][symbols.isolate][name] ??= Symbol(name)
+      this.ctx.root[symbols.isolate][name] ??= Symbol(name)
       const key = this.ctx[symbols.isolate][name]
-      const impl: Impl = { uid: ++this._implCounter, name, value, ctx: this.ctx, check, isolate: key, dependents: new Set() }
+      const impl: Impl = { name, value, fiber: this.ctx.fiber, check }
       if (this.store[key]) {
-        throw new Error(`service "${name}" has been registered at <${this.store[key].ctx.fiber.name}>`)
+        throw new Error(`service "${name}" has been registered at <${this.store[key].fiber.name}>`)
       }
       this.store[key] = impl
-      this.ctx.fiber.provisions.add(impl)
+      this.ctx.fiber.store![name] = impl
       if (this.ctx.fiber.state === FiberState.ACTIVE) {
         this.notify([name])
       }
       return async () => {
-        if (this.store[impl.isolate] === impl) delete this.store[impl.isolate]
-        this.ctx.isolate(name, impl.isolate).reflect.notify([name])
-        // Retired bindings cannot gain new dependents. Wait only for their
-        // cleanup, even if a fiber has left the registry or starts a new load.
-        // Yield even without direct dependents so child cleanup can still
-        // access the inherited service before its provision is removed.
-        await new Promise<void>((resolve) => {
-          impl.release = resolve
-          if (!impl.dependents.size) resolve()
-        })
-        impl.release = undefined
+        delete this.store[key]
+        const fibers = this.notify([name])
+        await Promise.allSettled(fibers.map(fiber => fiber.await()))
         // ensure self access before dependencies cleanup
-        this.ctx.fiber.provisions.delete(impl)
+        delete this.ctx.fiber.store![name]
       }
     }, `ctx.provide(${JSON.stringify(name)})`)
   }
@@ -370,9 +309,10 @@ export class ReflectService {
    *
    * @param names — the service names that changed.
    * @param filter — restricts notification to matching isolation scopes.
+   * @returns the fibers whose dependency state was refreshed.
    */
   notify(names: string[], filter = (ctx: Context, name: string) => ctx[symbols.isolate][name] === this.ctx[symbols.isolate][name]) {
-    names = names.map(normalizeServiceName)
+    const fibers: Fiber[] = []
     for (const runtime of this.ctx.registry.values()) {
       for (const fiber of runtime.fibers) {
         let hasUpdate = false
@@ -384,6 +324,7 @@ export class ReflectService {
         }
         if (!hasUpdate) continue
         fiber._refresh()
+        fibers.push(fiber)
       }
     }
     for (const name of names) {
@@ -391,6 +332,7 @@ export class ReflectService {
       self[symbols.filter] = (target: Context) => filter(target, name)
       this.ctx.events.emit(self, 'internal/service', name, this._getImpl(name, false)?.value)
     }
+    return fibers
   }
 
   /**
@@ -401,7 +343,6 @@ export class ReflectService {
    * @returns a disposer that removes the accessor.
    */
   accessor(name: string, options: Omit<Property.Accessor, 'type'>) {
-    name = normalizeServiceName(name)
     return this.ctx.fiber.effect(() => {
       if (name in this.props) {
         throw new Error(`property "${name}" is already declared as ${this.props[name].type}`)

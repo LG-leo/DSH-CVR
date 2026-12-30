@@ -1,7 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { brandString } from '@deepseek-ai/dsh-brand'
 import type { DynamicCordisLivePackage } from '@deepseek-ai/dsh-cordis-client-runner/client'
-import { PartialArguments } from '@deepseek-ai/dsh-util-values'
 import type {
   CordisDynamicPackageId, CordisDynamicPluginId, CordisDynamicPluginRunId,
   DynamicCordisInventoryRow,
@@ -10,9 +8,9 @@ import { cordisDefineCard, cordisRunCard } from '../src/client/card-model.ts'
 import { CordisRunCardRegistry, cordisToolViewKey } from '../src/client/run-card-index.ts'
 import { cordisVisibleStatus } from '../src/client/status.ts'
 
-const PLUGIN = brandString<CordisDynamicPluginId>('clock-1')
-const PACKAGE = brandString<CordisDynamicPackageId>('pkg-1')
-const RUN = brandString<CordisDynamicPluginRunId>('run-1')
+const PLUGIN = 'clock-1' as CordisDynamicPluginId
+const PACKAGE = 'pkg-1' as CordisDynamicPackageId
+const RUN = 'run-1' as CordisDynamicPluginRunId
 
 const row = (client: boolean): DynamicCordisInventoryRow => ({
   pluginId: PLUGIN,
@@ -30,19 +28,19 @@ const row = (client: boolean): DynamicCordisInventoryRow => ({
 
 describe('versioned Cordis card models', () => {
   it('reads symmetric Host and Client source fields from cordis_define', () => {
-    const argsRaw = JSON.stringify({
-      plugin: { kind: 'new', idPrefix: 'clock' },
-      name: 'Clock',
-      purpose: 'show time',
-      code: { host: 'HOST_CODE', client: 'CLIENT_CODE' },
-    })
     const card = cordisDefineCard({
-      phase: 'start' as const, args: PartialArguments.fromText(argsRaw), callId: 'call-1',
+      callId: 'call-1',
       name: 'cordis_define',
-      argsRaw,
+      argsRaw: JSON.stringify({
+        plugin: { kind: 'new', idPrefix: 'clock' },
+        name: 'Clock',
+        purpose: 'show time',
+        code: { host: 'HOST_CODE', client: 'CLIENT_CODE' },
+      }),
       turn: 1,
       step: 1,
       time: 1,
+      callView: null,
       subCalls: [],
     })
 
@@ -61,12 +59,13 @@ describe('versioned Cordis card models', () => {
       seq: 9,
       time: 2,
       callId: 'call-2',
-      name: 'cordis_run', args: PartialArguments.fromText(JSON.stringify({ pluginId: PLUGIN, packageId: PACKAGE, mode: 'run' })),
       call: { name: 'cordis_run', argsRaw: JSON.stringify({ pluginId: PLUGIN, packageId: PACKAGE, mode: 'run' }) },
       callTime: 1,
       content: [{ type: 'text', text: 'running' }],
       isError: false,
       meta: { pluginId: PLUGIN, packageId: PACKAGE, pluginRunId: RUN },
+      callView: null,
+      resultView: null,
       subCalls: [],
     })
 
@@ -82,12 +81,13 @@ describe('versioned Cordis card models', () => {
 
   it('keeps the target identities while cordis_run waits for approval', () => {
     const card = cordisRunCard({
-      phase: 'start' as const, args: PartialArguments.fromText(JSON.stringify({ pluginId: PLUGIN, packageId: PACKAGE, mode: 'update' })), callId: 'call-3',
+      callId: 'call-3',
       name: 'cordis_run',
       argsRaw: JSON.stringify({ pluginId: PLUGIN, packageId: PACKAGE, mode: 'update' }),
       turn: 1,
       step: 1,
       time: 1,
+      callView: null,
       subCalls: [],
     })
 
@@ -109,7 +109,7 @@ describe('Cordis run-card ownership', () => {
     const key = cordisToolViewKey(PLUGIN, PACKAGE)
 
     store.observe({ key, callId: 'new', seq: 20, pluginRunId: RUN })
-    store.observe({ key, callId: 'old', seq: 10, pluginRunId: brandString<CordisDynamicPluginRunId>('run-0') })
+    store.observe({ key, callId: 'old', seq: 10, pluginRunId: 'run-0' as CordisDynamicPluginRunId })
 
     expect(store.getSnapshot().get(key)?.callId).toBe('new')
     expect(changed).toHaveBeenCalledTimes(1)

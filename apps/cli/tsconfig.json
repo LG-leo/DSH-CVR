@@ -21,9 +21,6 @@
       "path": "../../packages/boot/app-boot"
     },
     {
-      "path": "../../packages/util/official-bundles"
-    },
-    {
       "path": "../../packages/boot/cmdline"
     },
     {
@@ -36,7 +33,10 @@
       "path": "../../packages/bundle/web-app"
     },
     {
-      "path": "../../packages/host/webserver/tsconfig.host.json"
+      "path": "../../packages/host/apiproxy"
+    },
+    {
+      "path": "../../packages/host/webserver"
     },
     {
       "path": "../../packages/host/frontend-static"
@@ -66,19 +66,10 @@
       "path": "../../packages/session-query/session-query-sqlite"
     },
     {
-      "path": "../../packages/session-query/session-query"
-    },
-    {
       "path": "../../packages/shell/shell-env"
     },
     {
       "path": "../../packages/shell/tool-bash"
-    },
-    {
-      "path": "../../packages/boot/plugin-manager"
-    },
-    {
-      "path": "../../packages/util/atomic-write"
     }
   ]
 }

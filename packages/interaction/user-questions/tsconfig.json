@@ -9,9 +9,6 @@
   ],
   "references": [
     {
-      "path": "../../util/brand"
-    },
-    {
       "path": "../../../vendor/cosmokit"
     },
     {
@@ -24,25 +21,7 @@
       "path": "../../llm/llm"
     },
     {
-      "path": "../../typert/protocol"
-    },
-    {
-      "path": "../../core/scope"
-    },
-    {
-      "path": "../../core/session"
-    },
-    {
-      "path": "../../core/session-store"
-    },
-    {
-      "path": "../../session/session-projection"
-    },
-    {
-      "path": "../../../vendor/schemastery"
-    },
-    {
-      "path": "../../core/tool-registry-ptc"
+      "path": "../../runtime-diagnostics/invariants"
     }
   ]
 }

@@ -1,31 +1,34 @@
-import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
-import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
-import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
-import { createLiveSession } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
-import LlmRuntime, { type ToolCallId, type GenerateOptions, LlmAdapter, type StreamChunk } from '@deepseek-ai/dsh-llm'
-import { brandString } from '@deepseek-ai/dsh-brand'
-import { type SessionId } from '@deepseek-ai/dsh-session'
-import SessionStore from '@deepseek-ai/dsh-session-store'
-import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
+import LlmRuntime, { CallId, type GenerateOptions, LlmAdapter, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionEvent, SessionHeader } from '@deepseek-ai/dsh-session'
+import SessionPersistence from '@deepseek-ai/dsh-session-persistence'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { TOOL_ABORTED_BEFORE_DISPATCH } from '@deepseek-ai/dsh-tools'
 import * as checkpointPolicy from '../src/index.ts'
 
 const contexts: Context[] = []
 
-/** Mount the JSONL backend on a temporary root the context's disposal removes, so every live Session of the test is stored. */
-async function mountPersistence(ctx: Context): Promise<void> {
-  const root = await mkdtemp(join(tmpdir(), 'dsh-checkpoint-policy-'))
-  ctx.effect(() => () => rm(root, { recursive: true, force: true }), 'session-checkpoint-policy.spec mountPersistence()')
-  await ctx.plugin(JsonlSessionPersistence, { root, compression: 'none' })
+class TestPersistence extends SessionPersistence {
+  override readonly supportsRawArtifacts = false
+
+  locate(_meta: SessionHeader): undefined { return undefined }
+  create(_meta: SessionHeader): Promise<void> { return Promise.resolve() }
+  append(_id: SessionId, _events: readonly SessionEvent[]): Promise<void> { return Promise.resolve() }
+  load(_id: SessionId): Promise<{ meta: SessionHeader; events: SessionEvent[] }> {
+    return Promise.reject(new Error('not used'))
+  }
+  inspect(_id: SessionId): Promise<{ meta: SessionHeader; events: SessionEvent[] }> {
+    return Promise.reject(new Error('not used'))
+  }
+  readFrom(_id: SessionId, _fromSeq: number): Promise<{ meta: SessionHeader; events: SessionEvent[] }> {
+    return Promise.reject(new Error('not used'))
+  }
+  list(): Promise<SessionHeader[]> { return Promise.resolve([]) }
+  listSnapshots(): Promise<never[]> { return Promise.resolve([]) }
 }
 
 class RecordingAdapter extends LlmAdapter {
@@ -41,19 +44,11 @@ async function setup(): Promise<Context> {
   contexts.push(ctx)
   await ctx.plugin(SessionStore)
   await ctx.plugin(LlmRuntime)
-  await ctx.plugin(PersistedSessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolRegistry)
-  await mountPersistence(ctx)
+  await ctx.plugin(TestPersistence)
   await ctx.plugin(checkpointPolicy)
   return ctx
-}
-
-/** A Store-published Session stored through the mounted JSONL backend; the policy flushes it through `ctx.sessions`. */
-function liveSession(ctx: Context, id: SessionId): ReturnType<typeof createLiveSession> {
-  return createLiveSession(ctx, { id })
 }
 
 async function drain(stream: AsyncIterable<StreamChunk>): Promise<void> {
@@ -67,7 +62,7 @@ afterEach(async () => {
 describe('session-checkpoint-policy request boundary', () => {
   it('awaits the live session checkpoint before constructing the downstream model stream', async () => {
     const ctx = await setup()
-    const session = await liveSession(ctx, brandString<SessionId>('request-checkpoint'))
+    const session = ctx.sessions.create(SessionId('request-checkpoint'))
     session.append('turn/start', { turn: 1 })
     const gate = Promise.withResolvers<undefined>()
     const order: string[] = []
@@ -103,14 +98,14 @@ describe('session-checkpoint-policy request boundary', () => {
     ctx.on('session/flush', () => { order.push('flush') })
     ctx.llm.registerAdapter(['mock'], new RecordingAdapter(order))
     await drain(ctx.llm.stream({
-      provider: 'mock', model: 'mock', messages: [], sessionId: brandString<SessionId>('detached'),
+      provider: 'mock', model: 'mock', messages: [], sessionId: SessionId('detached'),
     }))
     expect(order).toEqual(['adapter'])
   })
 
   it('does not dispatch the adapter when the checkpoint rejects', async () => {
     const ctx = await setup()
-    const session = await liveSession(ctx, brandString<SessionId>('request-failure'))
+    const session = ctx.sessions.create(SessionId('request-failure'))
     const order: string[] = []
     ctx.on('session/flush', () => Promise.reject(new Error('disk unavailable')))
     ctx.llm.registerAdapter(['mock'], new RecordingAdapter(order))
@@ -122,17 +117,14 @@ describe('session-checkpoint-policy request boundary', () => {
 })
 
 describe('session-checkpoint-policy tool and step boundaries', () => {
-  it('awaits the checkpoint before a top-level tool body', async ({ onTestFinished }) => {
+  it('awaits the checkpoint before a top-level tool body', async () => {
     const ctx = await setup()
-    const session = await liveSession(ctx, brandString<SessionId>('tool-checkpoint'))
+    const session = ctx.sessions.create(SessionId('tool-checkpoint'))
     const agent = { session } as Agent
     const gate = Promise.withResolvers<undefined>()
-    onTestFinished(() => { gate.resolve(undefined) })
-    const entered = Promise.withResolvers<undefined>()
     const order: string[] = []
     ctx.on('session/flush', async () => {
       order.push('flush:start')
-      entered.resolve(undefined)
       await gate.promise
       order.push('flush:end')
     })
@@ -142,29 +134,26 @@ describe('session-checkpoint-policy tool and step boundaries', () => {
       execute: async () => { order.push('tool'); return null },
     })
 
-    const pending = executeToolFixture(ctx, {
-      callId: brandString<ToolCallId>('write-1'), name: 'write', arguments: {}, agent,
+    const pending = ctx.tools.execute({
+      callId: CallId('write-1'), name: 'write', arguments: {}, agent,
       signal: new AbortController().signal,
     })
-    await entered.promise
+    await Promise.resolve()
     expect(order).toEqual(['flush:start'])
     gate.resolve(undefined)
     await expect(pending).resolves.toMatchObject({ isError: false })
     expect(order).toEqual(['flush:start', 'flush:end', 'tool'])
   })
 
-  it('does not dispatch when cancellation lands during the tool checkpoint', async ({ onTestFinished }) => {
+  it('does not dispatch when cancellation lands during the tool checkpoint', async () => {
     const ctx = await setup()
-    const session = await liveSession(ctx, brandString<SessionId>('tool-checkpoint-cancel'))
+    const session = ctx.sessions.create(SessionId('tool-checkpoint-cancel'))
     const agent = { session } as Agent
     const controller = new AbortController()
     const gate = Promise.withResolvers<undefined>()
-    onTestFinished(() => { gate.resolve(undefined) })
-    const entered = Promise.withResolvers<undefined>()
     const order: string[] = []
     ctx.on('session/flush', async () => {
       order.push('flush:start')
-      entered.resolve(undefined)
       await gate.promise
       order.push('flush:end')
     })
@@ -174,11 +163,11 @@ describe('session-checkpoint-policy tool and step boundaries', () => {
       execute: async () => { order.push('tool'); return null },
     })
 
-    const pending = executeToolFixture(ctx, {
-      callId: brandString<ToolCallId>('write-cancelled'), name: 'write', arguments: {}, agent,
+    const pending = ctx.tools.execute({
+      callId: CallId('write-cancelled'), name: 'write', arguments: {}, agent,
       signal: controller.signal,
     })
-    await entered.promise
+    await Promise.resolve()
     expect(order).toEqual(['flush:start'])
     controller.abort('cancelled during checkpoint')
     gate.resolve(undefined)
@@ -196,7 +185,7 @@ describe('session-checkpoint-policy tool and step boundaries', () => {
 
   it('turns a rejected checkpoint into an error result without running the tool body', async () => {
     const ctx = await setup()
-    const session = await liveSession(ctx, brandString<SessionId>('tool-failure'))
+    const session = ctx.sessions.create(SessionId('tool-failure'))
     const agent = { session } as Agent
     let ran = false
     ctx.on('session/flush', () => Promise.reject(new Error('disk unavailable')))
@@ -205,8 +194,8 @@ describe('session-checkpoint-policy tool and step boundaries', () => {
       output: { schema: { type: 'null' }, render: () => [] },
       execute: async () => { ran = true; return null },
     })
-    const result = await executeToolFixture(ctx, {
-      callId: brandString<ToolCallId>('write-2'), name: 'write', arguments: {}, agent,
+    const result = await ctx.tools.execute({
+      callId: CallId('write-2'), name: 'write', arguments: {}, agent,
       signal: new AbortController().signal,
     })
     expect(result.isError).toBe(true)
@@ -216,7 +205,7 @@ describe('session-checkpoint-policy tool and step boundaries', () => {
 
   it('reuses the outer checkpoint for a nested tool dispatch', async () => {
     const ctx = await setup()
-    const session = await liveSession(ctx, brandString<SessionId>('nested-tool'))
+    const session = ctx.sessions.create(SessionId('nested-tool'))
     const agent = { session } as Agent
     let flushes = 0
     ctx.on('session/flush', () => { flushes += 1 })
@@ -225,9 +214,9 @@ describe('session-checkpoint-policy tool and step boundaries', () => {
       output: { schema: { type: 'null' }, render: () => [] },
       execute: async () => null,
     })
-    await executeToolFixture(ctx, {
-      callId: brandString<ToolCallId>('nested-1'), name: 'nested', arguments: {}, agent,
-      parent: { token: Symbol('outer') as never, host: undefined },
+    await ctx.tools.execute({
+      callId: CallId('nested-1'), name: 'nested', arguments: {}, agent,
+      parent: Symbol('outer') as never,
       signal: new AbortController().signal,
     })
     expect(flushes).toBe(0)
@@ -235,13 +224,13 @@ describe('session-checkpoint-policy tool and step boundaries', () => {
 
   it('checkpoints during pre-step processing', async () => {
     const ctx = await setup()
-    const session = await liveSession(ctx, brandString<SessionId>('post-step'))
+    const session = ctx.sessions.create(SessionId('post-step'))
     const agent = { session } as Agent
     const flushed: string[] = []
     ctx.on('session/flush', (current) => { flushed.push(current.id) })
     const signal = new AbortController().signal
     await agentEvents(ctx, agent).waterfall(
-      'agent/pre-step', { modelSelection: { provider: 'mock', model: 'mock' }, messages: [], turn: 1, step: 1, signal },
+      'agent/pre-step', { messages: [], turn: 1, step: 1, signal },
       () => Promise.resolve({ kind: 'enter', messages: [] }),
     )
     expect(flushed).toEqual([session.id])
@@ -254,13 +243,10 @@ describe('session-checkpoint-policy lifecycle', () => {
     contexts.push(ctx)
     await ctx.plugin(SessionStore)
     await ctx.plugin(LlmRuntime)
-    await ctx.plugin(PersistedSessionDataService)
-    await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeToolRegistry)
-    await mountPersistence(ctx)
-    const session = await liveSession(ctx, brandString<SessionId>('disposed-policy'))
+    await ctx.plugin(TestPersistence)
+    const session = ctx.sessions.create(SessionId('disposed-policy'))
     let flushes = 0
     ctx.on('session/flush', () => { flushes += 1 })
     ctx.llm.registerAdapter(['mock'], new RecordingAdapter([]))

@@ -1,51 +1,23 @@
 /**
- * Workspace discovery for `@file` completion. The index contains paths
+ * Host-workspace discovery for `@file` completion. The index contains paths
  * only: selected values remain ordinary prompt text and file contents stay
  * behind the model-facing `read` tool.
  *
- * @module @deepseek-ai/dsh-file-reference-local/src/search
+ * @module @deepseek-ai/dsh-file-reference-local/search
  */
 
-import * as fs from 'node:fs/promises'
-import * as path from 'node:path'
+import { lstat, readdir } from 'node:fs/promises'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { FileReferenceCandidate } from '@deepseek-ai/dsh-file-reference'
-import { listWorkspaceEntries, type WorkspaceReadRequest } from './list-workspace-entries.ts'
 
 export { activeAtToken, formatFileMention } from '@deepseek-ai/dsh-file-reference/grammar'
 
 /** Default maximum file and directory candidates rendered for one query. */
 export const DEFAULT_FILE_SEARCH_MAX_RESULTS = 20
 /** Default maximum entries retained in one workspace search index. */
-export const DEFAULT_FILE_SEARCH_MAX_ENTRIES = 50_000
-/**
- * Directory basenames omitted from traversal unless the deployment overrides
- * them: version-control and dependency stores plus build-output names that no
- * ecosystem also uses for sources. Generated files carry the basenames of the
- * sources that produced them, so an unfiltered tree both spends the entry
- * budget twice and ranks `dist/x.js` beside `src/x.ts` for every query.
- *
- * `lib` is deliberately absent: Ruby gems and many npm packages keep their
- * sources there, and excluding it would make `@` miss those sources entirely
- * and silently. A workspace that builds into `lib` adds it through
- * `excludedDirectories`.
- */
-export const DEFAULT_FILE_SEARCH_EXCLUDED_DIRECTORIES = [
-  '.git',
-  'node_modules',
-  'dist',
-  'build',
-  'out',
-  'coverage',
-  'target',
-  '.next',
-  '.nuxt',
-  '.turbo',
-  '.venv',
-  '__pycache__',
-  '.pytest_cache',
-  '.mypy_cache',
-  '.gradle',
-] as const
+export const DEFAULT_FILE_SEARCH_MAX_ENTRIES = 10_000
+/** Directory basenames omitted from traversal unless the deployment overrides them. */
+export const DEFAULT_FILE_SEARCH_EXCLUDED_DIRECTORIES = ['.git', 'node_modules'] as const
 
 /** Resolved limits and exclusions for one workspace index. */
 export interface FileSearchConfig {
@@ -57,22 +29,6 @@ export interface FileSearchConfig {
   excludedDirectories: readonly string[]
 }
 
-/**
- * Reads the tree a search is rooted at, on the machine that holds it.
- * @param request - the traversal or directory to read.
- * @param signal - cancels the read.
- * @returns the entries {@link listWorkspaceEntries} reports for the request.
- */
-export type WorkspaceReader = (request: WorkspaceReadRequest, signal: AbortSignal) => Promise<FileReferenceCandidate[]>
-
-/**
- * Read a tree of the Harness host's own filesystem.
- * @param request - the traversal or directory to read.
- * @param signal - cancels the read.
- * @returns the entries {@link listWorkspaceEntries} reports for the request.
- */
-export const readLocalWorkspace: WorkspaceReader = (request, signal) => listWorkspaceEntries(request, { fs, path, signal })
-
 interface IndexedPath extends FileReferenceCandidate {}
 
 interface RankedPath {
@@ -80,37 +36,24 @@ interface RankedPath {
   score: number
 }
 
-/** A completed traversal and the invalidation counter it observed at its start. */
-interface SettledIndex {
-  entries: IndexedPath[]
-  startedAt: number
+interface IndexGeneration {
+  controller: AbortController
+  promise: Promise<IndexedPath[]>
 }
 
 /**
- * Cancellable, reusable fuzzy index rooted at one agent working directory,
- * on the machine its reader reaches. Directory-scoped queries list live
- * state; bare fuzzy queries share one bounded traversal. Only the first
- * query of a workspace waits for that traversal — an invalidated index keeps
- * answering while its replacement builds behind the caret.
+ * Cancellable, reusable fuzzy index rooted at one agent working directory.
+ * Directory-scoped queries list live state; bare fuzzy queries share one
+ * bounded traversal until the `@` interaction ends or a tool result invalidates it.
  */
 export class WorkspaceFileSearch {
-  private settled: SettledIndex | undefined
-  /** The traversal in flight. */
-  private generation: Promise<IndexedPath[]> | undefined
-  /** Monotonic invalidation counter; a settled index below it is stale. */
-  private invalidations = 0
-  /** Aborted by {@link dispose}; cancels the traversal and every directory listing in flight. */
-  private readonly lifetime = new AbortController()
+  private readonly excludedDirectories: ReadonlySet<string>
+  private generation: IndexGeneration | undefined
+  private disposed = false
 
-  /**
-   * @param root - absolute workspace root on the machine `read` reaches.
-   * @param config - result and entry limits, and excluded directory basenames.
-   * @param read - reads the tree: {@link readLocalWorkspace}, or a run on an execution host.
-   */
   constructor(
     private readonly root: string,
     private readonly config: FileSearchConfig,
-    private readonly read: WorkspaceReader,
   ) {
     if (!Number.isSafeInteger(config.maxResults) || config.maxResults <= 0) {
       throw new Error('file search maxResults must be a positive safe integer')
@@ -121,6 +64,7 @@ export class WorkspaceFileSearch {
     if (config.excludedDirectories.some(name => name.length === 0 || name.includes('/') || name.includes('\\'))) {
       throw new Error('file search excludedDirectories entries must be non-empty directory basenames')
     }
+    this.excludedDirectories = new Set(config.excludedDirectories)
   }
 
   /**
@@ -131,7 +75,7 @@ export class WorkspaceFileSearch {
    */
   async list(rawQuery: string, signal: AbortSignal): Promise<FileReferenceCandidate[]> {
     signal.throwIfAborted()
-    if (this.lifetime.signal.aborted) return []
+    if (this.disposed) return []
     const query = rawQuery.replaceAll('\\', '/')
     const slash = query.lastIndexOf('/')
     if (query === '' || slash >= 0) {
@@ -139,7 +83,7 @@ export class WorkspaceFileSearch {
       const fragment = slash < 0 ? '' : query.slice(slash + 1)
       return this.listDirectory(directory, fragment, signal)
     }
-    const indexed = await this.indexFor(signal)
+    const indexed = await waitForPromise(this.ensureIndex(), signal)
     return rankCandidates(
       indexed.filter(candidate => visibleForGlobalQuery(candidate.path, query)),
       query,
@@ -147,74 +91,60 @@ export class WorkspaceFileSearch {
     )
   }
 
-  /**
-   * Mark the index stale so a later bare query observes a fresh tree.
-   *
-   * The stale entries are kept and keep answering: a rebuild costs one
-   * traversal of the whole workspace, and putting that in front of the caret
-   * is what a caller invalidating on every tool result would otherwise pay.
-   */
+  /** Discard the current index so the next bare query observes a fresh tree. */
   invalidate(): void {
-    this.invalidations += 1
-  }
-
-  /**
-   * Abort the traversal and the directory listings in flight, and make later queries return no candidates. The
-   * aborted reads settle on their own; the owner of the reader waits for them.
-   */
-  dispose(): void {
-    this.lifetime.abort(new Error('file search index disposed'))
+    this.generation?.controller.abort(new Error('file search index invalidated'))
     this.generation = undefined
-    this.settled = undefined
   }
 
-  /**
-   * The entries a bare fuzzy query ranks. Only the first query of a workspace
-   * waits for a traversal; afterwards a stale index answers immediately and
-   * its replacement builds in the background.
-   * @param signal - cancels this caller's wait without killing a shared traversal.
-   * @returns indexed paths, at most one invalidation behind the tree.
-   */
-  private async indexFor(signal: AbortSignal): Promise<readonly IndexedPath[]> {
-    const settled = this.settled
-    if (settled === undefined) return waitForPromise(this.ensureIndex(), signal)
-    if (settled.startedAt < this.invalidations) {
-      void this.ensureIndex().catch(() => {
-        // A background refresh failure is not this caller's error: the stale
-        // entries still answer and `settled.startedAt` stays behind, so the
-        // next bare query starts a fresh attempt.
-      })
-    }
-    return settled.entries
+  /** Abort traversal and make later queries return no candidates. */
+  dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    this.invalidate()
   }
 
   private ensureIndex(): Promise<IndexedPath[]> {
-    if (this.generation !== undefined) return this.generation
-    const startedAt = this.invalidations
-    const generation: Promise<IndexedPath[]> = this.read({
-      kind: 'tree',
-      root: this.root,
-      maxEntries: this.config.maxEntries,
-      excludedDirectories: this.config.excludedDirectories,
-    }, this.lifetime.signal).then(
-      (entries) => {
-        /* v8 ignore next -- disposal aborts this traversal, so it reaches the
-         * rejection handler instead; the guard only covers a scan that finished
-         * its last directory in the instant before the abort landed, and must
-         * not hand a disposed index its entries back. */
-        if (this.lifetime.signal.aborted) return entries
-        this.generation = undefined
-        this.settled = { entries, startedAt }
-        return entries
-      },
-      (error: unknown) => {
-        /* v8 ignore next -- dispose clears `generation` synchronously; this only protects an unexpected scan failure */
-        if (this.generation === generation) this.generation = undefined
-        throw error
-      },
-    )
+    if (this.generation !== undefined) return this.generation.promise
+    const controller = new AbortController()
+    const generation = {
+      controller,
+      promise: Promise.resolve([] as IndexedPath[]),
+    } satisfies IndexGeneration
+    generation.promise = this.scanWorkspace(controller.signal).catch((error: unknown) => {
+      /* v8 ignore next -- every owned abort clears `generation` synchronously; this only protects an unexpected scan failure */
+      if (this.generation === generation) this.generation = undefined
+      throw error
+    })
     this.generation = generation
-    return generation
+    return generation.promise
+  }
+
+  private async scanWorkspace(signal: AbortSignal): Promise<IndexedPath[]> {
+    const indexed: IndexedPath[] = []
+    const directories: { absolute: string; relative: string }[] = [{ absolute: this.root, relative: '' }]
+    for (let cursor = 0; cursor < directories.length && indexed.length < this.config.maxEntries; cursor += 1) {
+      signal.throwIfAborted()
+      const directory = directories[cursor]
+      /* v8 ignore next 3 -- cursor is bounded by this exact queue's length. */
+      if (directory === undefined) {
+        throw new Error('file search selected a missing directory')
+      }
+      const entries = await readDirectory(directory.absolute, signal)
+      for (const entry of entries) {
+        signal.throwIfAborted()
+        const path = directory.relative === '' ? entry.name : `${directory.relative}/${entry.name}`
+        if (entry.isDirectory()) {
+          if (this.excludedDirectories.has(entry.name)) continue
+          indexed.push({ path, kind: 'directory' })
+          directories.push({ absolute: join(directory.absolute, entry.name), relative: path })
+        } else if (entry.isFile()) {
+          indexed.push({ path, kind: 'file' })
+        }
+        if (indexed.length >= this.config.maxEntries) break
+      }
+    }
+    return indexed
   }
 
   private async listDirectory(
@@ -222,14 +152,62 @@ export class WorkspaceFileSearch {
     fragment: string,
     signal: AbortSignal,
   ): Promise<FileReferenceCandidate[]> {
-    const entries = await this.read({
-      kind: 'directory',
-      root: this.root,
-      directory: displayDirectory,
-      hidden: fragment.startsWith('.'),
-      excludedDirectories: this.config.excludedDirectories,
-    }, AbortSignal.any([signal, this.lifetime.signal]))
-    return rankCandidates(entries, fragment, this.config.maxResults)
+    if (displayDirectory.split('/').some(segment => this.excludedDirectories.has(segment))) return []
+    const absolute = await resolveDisplayDirectory(this.root, displayDirectory, signal)
+    if (absolute === undefined) return []
+    const entries = await readDirectory(absolute, signal)
+    const candidates: FileReferenceCandidate[] = []
+    for (const entry of entries) {
+      if (entry.name.startsWith('.') && !fragment.startsWith('.')) continue
+      if (entry.isDirectory()) {
+        if (this.excludedDirectories.has(entry.name)) continue
+        candidates.push({ path: `${displayDirectory}${entry.name}`, kind: 'directory' })
+      } else if (entry.isFile()) {
+        candidates.push({ path: `${displayDirectory}${entry.name}`, kind: 'file' })
+      }
+    }
+    return rankCandidates(candidates, fragment, this.config.maxResults)
+  }
+}
+
+async function resolveDisplayDirectory(
+  root: string,
+  displayDirectory: string,
+  signal: AbortSignal,
+): Promise<string | undefined> {
+  const resolvedRoot = resolve(root)
+  const absolute = resolve(resolvedRoot, displayDirectory === '' ? '.' : displayDirectory)
+  const fromRoot = relative(resolvedRoot, absolute)
+  if (fromRoot === '..' || fromRoot.startsWith(`..${sep}`)) return undefined
+  /* v8 ignore next -- only Windows can produce a cross-volume absolute relative path */
+  if (isAbsolute(fromRoot)) return undefined
+  let current = resolvedRoot
+  for (const segment of fromRoot.split(sep).filter(Boolean)) {
+    signal.throwIfAborted()
+    current = join(current, segment)
+    try {
+      const status = await lstat(current)
+      signal.throwIfAborted()
+      if (status.isSymbolicLink() || !status.isDirectory()) return undefined
+    } catch (_error: unknown) {
+      signal.throwIfAborted()
+      return undefined
+    }
+  }
+  return absolute
+}
+
+async function readDirectory(absolute: string, signal: AbortSignal) {
+  signal.throwIfAborted()
+  try {
+    const entries = await readdir(absolute, { withFileTypes: true })
+    signal.throwIfAborted()
+    return entries.sort((left, right) => compareText(left.name, right.name))
+  } catch (_error: unknown) {
+    signal.throwIfAborted()
+    // An unreadable/missing subtree contributes no candidates; other readable
+    // branches remain useful and autocomplete is advisory.
+    return []
   }
 }
 

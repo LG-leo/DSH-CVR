@@ -1,134 +1,47 @@
----
-description: "Shared model-execution policy for session-title providers: route, bounds, cancellation, request logging, and stream assembly."
-kind: "package-library"
----
-
 # @deepseek-ai/dsh-session-title-llm
 
 English | [中文](README.zh.md)
 
-## Summary
+Shared implementation policy for model-backed session-title providers. It resolves the auxiliary route, frames exact selected human messages as JSON, records the exact dispatchable request, applies a language-aware title instruction, enforces input and output budgets, composes timeout and caller cancellation, assembles the stream, and returns normalized text with exact source seqs plus the provider/model route used to generate it.
 
-`dsh-session-title-llm` executes one prepared auxiliary title request under consistent execution controls. Each provider supplies its own system instruction, user input, source-message attribution and output interpretation. This package resolves the route, caps the input, output, and end-to-end duration, keeps caller cancellation effective throughout streaming, records the exact model-visible request, and assembles the stream. Invalid or late operational results reject before a title can be replaced.
+This package is a library, not a Cordis plugin. The provider plugins call `registerSessionTitleLlmProvider()` with their cadence and message selector; it validates shared config and delegates each revision to `generateSessionTitleWithLlm()`, so registration, route, prompt, cancellation, and validation behavior cannot drift between them.
 
-## Table of Contents
+## Route and failure contract
 
-- [Use this package](#use-this-package)
-- [Understand the implementation](#understand-the-implementation)
-- [Further Exploration](#further-exploration)
-- [Model Experience](#model-experience)
-- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
-- [Dev Note](#dev-note)
+`provider` and `model` overrides are optional but must be supplied together as non-empty strings. Without that pair, the helper uses the exact provider/model route captured from the current session's logged `request/header`; an explicit refresh before any route exists therefore needs overrides. The helper measures the final JSON-framed user prompt, including seq fields, wrappers, and JSON escaping, against `maxInputBytes` before logging or dispatch instead of truncating it. Timeout and caller cancellation are rechecked while consuming the stream and after it completes, so a late successful result cannot be accepted even if an interceptor or adapter ignores abort. Malformed or empty output, tool calls, and non-stop finish reasons also reject; the session-title service decides whether that rejection is an automatic warning or an explicit caller failure.
 
------
+After route and input validation, the helper appends a log-only `session/title-llm-request` event directly through `Session` before model dispatch. It contains the title-provider id, exact source seqs, route, system prompt, message list, and output-token cap used by the call. Persistence observes the record eagerly; the append does not need a title-specific marker, cast, settlement queue, or flush. The dispatched envelope is deep-frozen, carries `purpose: 'session-title'`, and deliberately lacks dsh-agent-loop's process-local request identity. Interceptors stay aligned with the record while loop-only reconstruction observers do not compare it with the conversation header. The DeepSeek adapter maps that purpose to thinking-disabled so the small output budget is reserved for visible title text; other adapters own their purpose-specific behavior. A later model failure leaves the request record intact; validation failures that never become dispatchable requests do not create one. The event stays outside derived model history.
 
-<a id="use-this-package"></a>
-## Use this package
+## Configuration
 
-As a deployment, configure this policy through the [first-prompt](../session-title-first-prompt-llm/README.md) or [all-prompts](../../experimental/session-title-all-prompts-llm/README.md) provider plugin. As a provider author, build your own prepared input and execute it through the shared function.
+Every field is required except the paired route override; there are no library defaults.
 
-### Executing a provider request
-
-Register the provider on `ctx.sessionTitle` and call `bindSessionTitleModel(ctx, page)` once when the plugin starts. A second provider registration throws. Pass the returned `slot` with `system`, `input` and `messageSeqs` to `executeSessionTitleLlm` on each request.
-
-The optional `page` tells clients where to display the title controls. The first-prompt provider uses the default `'builtin'` for its hidden bundle. Pass `'bundle'` only for a row in a visible bundle, as the all-prompts provider does.
-
-Every request carries `currentTitle`, the latest accepted title snapshot the service captured for the call, including an accepted fallback. A provider decides whether to use it: the all-prompts provider anchors only a provider-sourced title, including one inherited from a different provider, and treats fallback, user, and absent titles as initial generation. The first-prompt provider ignores `currentTitle`.
-
-<a id="title-model"></a>
-### Route and failure contract
-
-Both title strategies default to the shared auxiliary model and use its lowest supported reasoning effort, regardless of the shared effort setting. Set `config.model` and `config.reasoningEffort` in the [`auxiliary-model-session-title` entry](../../llm/auxiliary-model/README.md) to override that choice. An unsupported explicit title effort stops the request before dispatch.
-
-The primary model’s route comes from the logged `request/header`. A refresh before the first request needs a model that can resolve without that route. The executor checks the complete input before dispatch, prepares the adapter call and logs the exact request as `session/title-llm-request`. The deadline includes model selection. Cancellation, timeout and operational errors reject the call, even if the adapter returns a late result. The provider receives the assembled content, model identity and `stop`, `tool-calls` or `max-tokens` finish reason.
-
-### Configuration
-
-<a id="configuration"></a>
-
-Each provider requires these execution controls and its own title-length targets.
-
-| Key | Default | Meaning |
-|---|---|---|
-| `maxInputBytes` | required | UTF-8 byte ceiling for the prepared user input |
-| `maxOutputTokens` | required | Title output-token cap, independent of conversation requests |
-| `timeoutMs` | required | End-to-end deadline within the runtime timer limit |
-
------
-
-<a id="understand-the-implementation"></a>
-## Understand the implementation
-
-<details>
-<summary>Implementation internals — click to expand</summary>
-
-This section explains the generation path; the observable behavior is fully covered in [Use this package](#use-this-package).
-
-### Design concept
-
-Both providers share execution limits, model and reasoning selection, cancellation, request logging and stream assembly. Each owns prompt wording, title-length targets and output interpretation.
-
-### Source map
-
-| File | Role |
+| Key | Contract |
 |---|---|
-| [`src/index.ts`](src/index.ts) | Config schema and validation, route resolution, request bounds, dispatch, logging, and stream assembly |
+| `targetWords` | Positive target word count for non-CJK titles. |
+| `targetCjkCharacters` | Positive target character count for Chinese, Japanese, or Korean titles. |
+| `maxInputBytes` | Positive UTF-8 byte ceiling for the final JSON-framed user prompt. |
+| `maxOutputTokens` | Positive auxiliary generation token cap. |
+| `timeoutMs` | Positive end-to-end deadline within the runtime timer limit. |
+| `provider`, `model` | Optional explicit route; both or neither. |
 
-### Request flow
-
-The executor checks the complete input against `maxInputBytes`. It passes the title slot’s `configure` function to `ctx.llm.prepareCall()` to select an effort supported by the bound adapter. The function records the exact input, output cap, and resolved effort in `session/title-llm-request`, then dispatches through the same captured adapter generation under the shared deadline. `purpose: 'session-title'` supplies attribution only. The request has no agent-loop identity and does not enter conversation history. Generation failures preserve the request record. The package declares `session-title` in `LlmRequestPurposeMap`; importing its public entry loads that declaration.
-
-</details>
-
------
-
-<a id="further-exploration"></a>
-## Further Exploration
-
-Read these pages when the generation policy is not enough. They move from the service it plugs into to the provider plugins that consume it.
-
-- [Session title service](../session-title/README.md) — the title service, fallback behavior, and provider registration contract.
-- [Session title subsystem](../../../docs/subsystems/session-title.md) — durable title state and the auxiliary request record.
-- [First-message title provider](../session-title-first-prompt-llm/README.md) — titles from the first eligible human message.
-- [All-messages title provider](../../experimental/session-title-all-prompts-llm/README.md) — titles from every eligible human message.
-- [Session package map](../README.md) — adjacent persistence, projection, title, and telemetry packages.
-
------
-
-<a id="model-experience"></a>
 ## Model Experience
 
 ### Auxiliary title request
 
 #### What the model sees
 
-The title model receives the provider-owned system instruction and one user message containing the provider-owned input. The executor records and dispatches those exact values without reconstruction; the framing and the output instruction belong to each provider, which the [first-prompt](../session-title-first-prompt-llm/README.md) and [all-prompts](../../experimental/session-title-all-prompts-llm/README.md) READMEs document.
+The title model receives a fixed system instruction to return one concise unadorned title in the input language, including the configured word and CJK-character targets. Its one user message contains a JSON array of the exact selected human messages and their seqs.
 
 #### Token effect
 
-The title request consumes tokens for the prepared input and up to `maxOutputTokens` for reasoning and output. It leaves the main agent's history, token limit and reasoning effort unchanged.
+The auxiliary request consumes tokens according to selected input size and `maxOutputTokens`. It is separate from the main agent request and does not add title text or framing to agent history. DeepSeek title calls disable thinking; the main conversation retains its configured thinking mode.
 
 #### KV Cache effect
 
-No main-request invalidation. Auxiliary cache reuse is provider-specific: this executor dispatches the provider's exact system prompt and input, so reuse depends on how each provider frames successive revisions.
+No main-request invalidation. Auxiliary cache reuse is provider-specific; the fixed instruction is reusable while the JSON message array changes with each revision.
 
 ## Known Limitations and Deferred Work
 
-<a id="known-limitations-and-deferred-work"></a>
-
-
-These limits define the accepted generation shapes. They are current package constraints.
-
-- **Provider-interpreted output** — the executor returns assembled content blocks and the terminal finish and does not accept or reject them; each shipped provider's README owns its acceptance policy.
-- **Whole-input byte ceiling** — it rejects prepared input over `maxInputBytes` rather than truncating it.
-- **Reasoning budget** — the configured effort can exhaust the title output cap before the model returns text.
-
-<a id="dev-note"></a>
-### Dev Note
-
-<details>
-<summary>Working context for maintainers — click to expand</summary>
-
-None.
-
-</details>
+- The helper accepts text output only and rejects tool calls; structured-output adapters and provider-specific prompt variants are not exposed.
+- It enforces a byte ceiling for the whole framed user prompt rather than clipping individual messages or applying a retention policy.

@@ -18,10 +18,10 @@
       "path": "../../core/agent"
     },
     {
-      "path": "../../util/error"
+      "path": "../../util/brand"
     },
     {
-      "path": "../../util/brand"
+      "path": "../../runtime-diagnostics/invariants"
     }
   ]
 }

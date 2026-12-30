@@ -1,6 +1,6 @@
 /**
  * Integration tests: the REAL `@deepseek-ai/dsh-pwsh-local` executor plus the
- * `pwsh` tool, exercised through `executeToolFixture()` with a real PowerShell
+ * `pwsh` tool, exercised through `ctx.tools.execute()` with a real PowerShell
  * process. These verify the world — actual commands run, stdout/stderr come
  * back, exit codes render, timeouts abort, background jobs settle through the
  * generic job runtime, and per-session cwd resolution works. The suite
@@ -8,24 +8,18 @@
  * PowerShell); the fake-executor suite (tools.spec.ts) carries the coverage
  * gate.
  */
-import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
-import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 
-import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
-import { provideWorkingDirectoryFixture } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { Context } from '@deepseek-ai/cordis'
-import type { ToolCallId } from '@deepseek-ai/dsh-llm'
-import { brandString } from '@deepseek-ai/dsh-brand'
+import { CallId } from '@deepseek-ai/dsh-llm'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { TOOL_ABORTED } from '@deepseek-ai/dsh-tools'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
-import * as ToolJobs from '@deepseek-ai/dsh-tool-jobs'
+import * as ToolTasks from '@deepseek-ai/dsh-tool-jobs'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import { PwshLocalExecutor, resolvePwshPath } from '@deepseek-ai/dsh-pwsh-local'
 import * as ToolPwsh from '@deepseek-ai/dsh-tool-pwsh'
@@ -45,9 +39,9 @@ let ctx: Context
 
 let callCounter = 0
 function call(name: string, args: unknown, agentObj?: object, signal?: AbortSignal) {
-  return executeToolFixture(ctx, {
+  return ctx.tools.execute({
     signal: signal ?? testToolSignal,
-    callId: brandString<ToolCallId>(`it-${++callCounter}`),
+    callId: CallId(`it-${++callCounter}`),
     name,
     arguments: args,
     ...agentObj ? { agent: agentObj as never } : {},
@@ -64,21 +58,14 @@ describe.skipIf(!hasPwsh)('pwsh tool over the real pwsh executor', () => {
     await writeFile(join(dir, 'greeting.txt'), 'hello pwsh\n')
 
     ctx = new Context()
-
-    provideWorkingDirectoryFixture(ctx)
-    await ctx.plugin(PersistedSessionDataService)
-    await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeToolRegistry)
     await ctx.plugin(LocalJobRegistry)
-    await ctx.plugin(ToolJobs)
+    await ctx.plugin(ToolTasks)
     await ctx.plugin(LocalSubprocessRuntime)
     await ctx.plugin(BashEnvPlugin)
     await ctx.plugin(PwshLocalExecutor, { timeoutMs: 20_000, graceMs: 200 })
-    // This suite pins the executor's own deadline behaviour; the job-backed
-    // foreground path is pinned by background.spec.
-    await ctx.plugin(ToolPwsh, { promoteOnTimeout: false })
+    await ctx.plugin(ToolPwsh)
   })
 
   afterEach(async () => {
@@ -142,6 +129,7 @@ describe.skipIf(!hasPwsh)('pwsh tool over the real pwsh executor', () => {
   it('a background run settles through the REAL job_output tool', async () => {
     const started = await call('pwsh', {
       command: 'Start-Sleep -Milliseconds 300; Write-Output bg-done',
+      description: 'background greeting',
       run_in_background: true,
     })
     expect(started.isError).toBe(false)

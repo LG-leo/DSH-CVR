@@ -1,11 +1,9 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import ts from 'typescript'
-import { describe, expect, it, onTestFinished, vi } from 'vitest'
-import { TypertAnalysisError, WorkspaceAnalyzer, WorkspaceCaches } from '../src/analyzer.ts'
+import { afterEach, describe, expect, it } from 'vitest'
+import { TypertAnalysisError, WorkspaceAnalyzer } from '../src/analyzer.ts'
 import { FaceModelEmitter } from '../src/emitter.ts'
 import type {
   KeywordTypeName,
@@ -14,28 +12,22 @@ import type {
   TypeNodeModel,
   TypeOperatorName,
   TypeTargetModel,
-  WorkspaceModel,
 } from '../src/model.ts'
 import { TypeGraphRenderer } from '../src/renderer.ts'
 import { WorkspaceTypertGenerator } from '../src/workspace.ts'
-import { copyFixture, emptyWorkspace, pristineFixture, useMemoryWorkspaces } from './type-model-workspace.ts'
 
-vi.mock('node:fs', async (importOriginal) => {
-  const { memoryFileSystem } = await import('./type-model-workspace.ts')
-  return memoryFileSystem(await importOriginal<typeof import('node:fs')>())
-})
+const fixtureRoot = resolve(import.meta.dirname, 'fixtures/type-model')
+const temporaryRoots: string[] = []
 
 function normalizedPath(path: string): string {
   return path.replaceAll('\\', '/')
 }
 
-function parseConfigHost(): ts.ParseConfigFileHost {
-  return {
-    ...ts.sys,
-    onUnRecoverableConfigFileDiagnostic(diagnostic) {
-      throw new Error(formatDiagnostic(diagnostic))
-    },
-  }
+const parseConfigHost: ts.ParseConfigFileHost = {
+  ...ts.sys,
+  onUnRecoverableConfigFileDiagnostic(diagnostic) {
+    throw new Error(formatDiagnostic(diagnostic))
+  },
 }
 
 const TYPE_NODE_KINDS = {
@@ -107,25 +99,13 @@ const MEMBER_KINDS = {
   index: true,
 } as const satisfies Record<MemberModel['kind'], true>
 
-useMemoryWorkspaces()
-
-let fixtureModel: WorkspaceModel | undefined
-
-/** The default analysis of the pristine fixture, computed once and deeply frozen so no case can alter what another reads. */
-function analyzedFixture(): WorkspaceModel {
-  fixtureModel ??= deepFreeze(new WorkspaceAnalyzer({ root: pristineFixture() }).analyze())
-  return fixtureModel
-}
-
-function deepFreeze<Value>(value: Value): Value {
-  if (typeof value !== 'object' || value === null || Object.isFrozen(value)) return value
-  for (const child of Object.values(value)) deepFreeze(child)
-  return Object.freeze(value)
-}
+afterEach(() => {
+  for (const root of temporaryRoots.splice(0)) rmSync(root, { recursive: true, force: true })
+})
 
 describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
   it('builds independent face models with an explicit cross-face type graph', () => {
-    const model = analyzedFixture()
+    const model = new WorkspaceAnalyzer({ root: fixtureRoot }).analyze()
 
     expect(model.faces.map(face => face.face)).toEqual(['host', 'client'])
     expect(model.crossFaceLinks).toContainEqual({
@@ -180,8 +160,6 @@ describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
       location: { file: 'packages/host/src/index.ts' },
     })
     expect(agent?.text).toContain('export class Agent<State extends object = {')
-    // A static initialization block, like a private member, has no type-level meaning.
-    expect(agent?.text).not.toMatch(/static\s*\{|secret|generation|hiddenStep/)
     expect(agent?.members.map(member => member.name)).toEqual(['id', 'state', 'label', 'label', 'run'])
     const service = host?.packages[0]?.services.find(candidate => candidate.key === 'demo')
     const members = new Map(host?.graph.declarations
@@ -219,7 +197,7 @@ describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
 
   it('merges bounded package programs into the same face model', () => {
     const options = {
-      root: pristineFixture(),
+      root: fixtureRoot,
       packages: ['@fixture/host', '@fixture/client'],
     } as const
     const direct = new WorkspaceAnalyzer(options).analyze()
@@ -276,7 +254,7 @@ describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
   })
 
   it('indexes authored top-level exports without promoting them to graph roots', () => {
-    const declarations = new WorkspaceAnalyzer({ root: pristineFixture() }).indexSourceDeclarations()
+    const declarations = new WorkspaceAnalyzer({ root: fixtureRoot }).indexSourceDeclarations()
     const agent = declarations.find(declaration => declaration.name === 'Agent')
 
     expect(agent).toMatchObject({
@@ -290,26 +268,8 @@ describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
     expect(declarations.some(declaration => declaration.name === 'IgnoredDeclaration')).toBe(false)
   })
 
-  it('omits overloaded implementations from public class declaration text', () => {
-    const root = copyFixture('overloaded-class-')
-    const path = join(root, 'packages/host/src/index.ts')
-    writeFileSync(path, readFileSync(path, 'utf8').replace('  static {}', `
-  static dispatch(value: boolean): boolean { return value }
-  dispatch(value: string): string
-  dispatch(value: number): number
-  dispatch(value: string | number): string | number { return value }
-`))
-    const declarations = new WorkspaceAnalyzer({ root }).indexSourceDeclarations()
-    const text = declarations.find(declaration => declaration.name === 'Agent')?.text
-    expect(text).toContain('dispatch(value: string): string;')
-    expect(text).toContain('dispatch(value: number): number;')
-    expect(text).toContain('static dispatch(value: boolean): boolean;')
-    expect(text).not.toContain('dispatch(value: string | number)')
-    expect(text).toContain('run<Value>')
-  })
-
   it('covers every modeled discriminant with source-authored fixture syntax', () => {
-    const model = analyzedFixture()
+    const model = new WorkspaceAnalyzer({ root: fixtureRoot }).analyze()
     const nodes = model.faces.flatMap(face => face.graph.nodes)
     const declarations = model.faces.flatMap(face => face.graph.declarations)
     const members = declarations.flatMap(declaration => declaration.members)
@@ -647,51 +607,6 @@ describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
     )
   })
 
-  it('accepts a package root whose declarations re-export an interface that a consumer augments', () => {
-    const root = copyFixture('typert-augmented-reexport-')
-    const libraryRoot = join(root, 'packages/library')
-    const librarySource = 'src/client/index.ts'
-    mkdirSync(join(libraryRoot, 'src/client'), { recursive: true })
-    writeFileSync(join(libraryRoot, 'package.json'), JSON.stringify({
-      name: '@fixture/library',
-      private: true,
-      type: 'module',
-      exports: { '.': { types: './lib/types/client/index.d.ts', default: './lib/index.js' } },
-    }, null, 2))
-    writeFileSync(join(libraryRoot, 'tsconfig.json'), JSON.stringify({
-      extends: '../../tsconfig.base.json',
-      compilerOptions: { rootDir: 'src', outDir: 'lib/types' },
-      include: ['src'],
-    }, null, 2))
-    writeFileSync(join(libraryRoot, librarySource), 'export interface LibraryRecord { readonly value: string }\n')
-    writeFileSync(join(libraryRoot, 'src/index.d.ts'), "export * from './client/index.ts'\n")
-    writeFileSync(join(libraryRoot, 'src/index.js'), 'export function apply() {}\n')
-    const basePath = join(root, 'tsconfig.base.json')
-    const base = JSON.parse(readFileSync(basePath, 'utf8')) as {
-      compilerOptions: { paths: Record<string, string[]> }
-    }
-    base.compilerOptions.paths['@fixture/library'] = ['./packages/library/src']
-    writeFileSync(basePath, `${JSON.stringify(base, null, 2)}\n`)
-    const aggregatePath = join(root, 'tsconfig.host.json')
-    const aggregate = JSON.parse(readFileSync(aggregatePath, 'utf8')) as { references: { path: string }[] }
-    aggregate.references.push({ path: './packages/library' })
-    writeFileSync(aggregatePath, `${JSON.stringify(aggregate, null, 2)}\n`)
-    addSameFacePackage(root, '@fixture/library', 'LibraryRecord', {
-      'augment.ts': "declare module '@fixture/library' {\n  interface LibraryRecord { readonly extra: string }\n}\nexport {}\n",
-    })
-    const consumerConfigPath = join(root, 'packages/consumer/tsconfig.json')
-    const consumerConfig = JSON.parse(readFileSync(consumerConfigPath, 'utf8')) as {
-      references: { path: string }[]
-    }
-    consumerConfig.references.push({ path: '../library' })
-    writeFileSync(consumerConfigPath, `${JSON.stringify(consumerConfig, null, 2)}\n`)
-
-    const host = new WorkspaceAnalyzer({ root }).analyze().faces.find(face => face.face === 'host')
-    const record = host?.graph.declarations.find(declaration => declaration.name === 'LibraryRecord')
-    expect(record?.id).toBe(`@fixture/library:packages/library/${librarySource}#LibraryRecord`)
-    expect(record?.kind === 'interface' ? record.members.map(member => member.name) : []).toEqual(['value', 'extra'])
-  })
-
   it('rejects relative imports across same-face package boundaries', () => {
     const root = copyFixture('typert-relative-package-')
     addSameFacePackage(root, '@fixture/host/models', 'Payload')
@@ -705,227 +620,6 @@ describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
     expect(() => new WorkspaceAnalyzer({ root }).analyze()).toThrow(
       'reference to Payload crosses a package without an explicit package import',
     )
-  })
-
-  describe('package-local forwarding modules', () => {
-    const hostPayload = '@fixture/host:packages/host/src/models.ts#Payload'
-
-    function consumerPayloadTarget(root: string): TypeTargetModel | undefined {
-      const host = new WorkspaceAnalyzer({ root }).analyze().faces.find(face => face.face === 'host')
-      const schema = host?.packages.find(candidate => candidate.name === '@fixture/consumer')?.schemas[0]
-      const consumer = host?.graph.declarations.find(candidate => candidate.id === schema?.symbol)
-      const value = consumer?.kind === 'interface'
-        ? consumer.members.find(member => member.name === 'value')
-        : undefined
-      const node = value?.kind === 'property'
-        ? host?.graph.nodes.find(candidate => candidate.id === value.type)
-        : undefined
-      return node?.kind === 'reference' ? node.target : undefined
-    }
-
-    it('follows a named re-export to the original declaration', () => {
-      const root = copyFixture('typert-forward-named-')
-      addSameFacePackage(root, './forward.ts', 'Payload', {
-        'forward.ts': "export type { Payload } from '@fixture/host/models'\n",
-      })
-
-      expect(consumerPayloadTarget(root)).toEqual({ kind: 'declaration', symbol: hostPayload })
-    })
-
-    it('follows renamed hops through several forwarding modules', () => {
-      const root = copyFixture('typert-forward-chain-')
-      addSameFacePackage(root, './outer.ts', 'Forwarded', {
-        'outer.ts': "export type { Inner as Forwarded } from './inner.ts'\n",
-        'inner.ts': "export type { Payload as Inner } from '@fixture/host/models'\n",
-      })
-
-      expect(consumerPayloadTarget(root)).toEqual({ kind: 'declaration', symbol: hostPayload })
-    })
-
-    it('follows an import re-exported without a module specifier', () => {
-      const root = copyFixture('typert-forward-import-export-')
-      addSameFacePackage(root, './forward.ts', 'Payload', {
-        'forward.ts': "import type { Payload as Imported } from '@fixture/host/models'\nexport type { Imported as Payload }\n",
-      })
-
-      expect(consumerPayloadTarget(root)).toEqual({ kind: 'declaration', symbol: hostPayload })
-    })
-
-    it('follows a star re-export', () => {
-      const root = copyFixture('typert-forward-star-')
-      addSameFacePackage(root, './forward.ts', 'Payload', {
-        'forward.ts': "export * from '@fixture/host/models'\n",
-      })
-
-      expect(consumerPayloadTarget(root)).toEqual({ kind: 'declaration', symbol: hostPayload })
-    })
-
-    it('follows a namespace import of the forwarding module', () => {
-      const root = copyFixture('typert-forward-namespace-')
-      addSameFacePackage(root, '@fixture/host/models', 'Payload', {
-        'forward.ts': "export type { Payload } from '@fixture/host/models'\n",
-      })
-      const sourcePath = join(root, 'packages/consumer/src/index.ts')
-      writeFileSync(
-        sourcePath,
-        readFileSync(sourcePath, 'utf8')
-          .replace("import type { Payload } from '@fixture/host/models'", "import type * as Forward from './forward.ts'")
-          .replace('readonly value: Payload', 'readonly value: Forward.Payload'),
-      )
-
-      expect(consumerPayloadTarget(root)).toEqual({ kind: 'declaration', symbol: hostPayload })
-    })
-
-    it('rejects a forwarded type absent from the package export', () => {
-      const root = copyFixture('typert-forward-private-')
-      writeFileSync(
-        join(root, 'packages/host/src/private.ts'),
-        'export interface PrivateHost { readonly value: string }\n',
-      )
-      addSameFacePackage(root, './forward.ts', 'PrivateHost', {
-        'forward.ts': "export type { PrivateHost } from '@fixture/host/private'\n",
-      })
-
-      expect(() => new WorkspaceAnalyzer({ root }).analyze()).toThrow(
-        'package reference PrivateHost is not exported by @fixture/host at ./private',
-      )
-    })
-
-    it('rejects a forwarding module that reaches another package by relative path', () => {
-      const root = copyFixture('typert-forward-relative-')
-      addSameFacePackage(root, './forward.ts', 'Payload', {
-        'forward.ts': "export type { Payload } from '../../host/src/models.ts'\n",
-      })
-
-      expect(() => new WorkspaceAnalyzer({ root }).analyze()).toThrow(
-        'reference to Payload crosses a package without an explicit package import',
-      )
-    })
-
-    it('follows a forwarding module across faces', () => {
-      const root = copyFixture('typert-forward-cross-face-')
-      writeFileSync(
-        join(root, 'packages/client/src/forward.ts'),
-        "export type { Payload as ForwardedPayload } from '@fixture/host'\n",
-      )
-      const sourcePath = join(root, 'packages/client/src/index.ts')
-      writeFileSync(
-        sourcePath,
-        readFileSync(sourcePath, 'utf8')
-          .replace(
-            "import type { HostAgent, Payload } from '@fixture/host'",
-            "import type { HostAgent } from '@fixture/host'\nimport type { ForwardedPayload as Payload } from './forward.ts'",
-          ),
-      )
-      const model = new WorkspaceAnalyzer({ root }).analyze()
-      const client = model.faces.find(face => face.face === 'client')
-      const payload = client?.graph.nodes.find(candidate =>
-        candidate.kind === 'reference' && candidate.name === 'Payload' && candidate.id.includes('packages/client/'))
-
-      expect(payload?.kind === 'reference' ? payload.target : undefined).toEqual({
-        kind: 'cross-face',
-        face: 'host',
-        package: '@fixture/host',
-        subpath: '.',
-        name: 'Payload',
-      })
-      expect(model.crossFaceLinks).toContainEqual({
-        fromFace: 'client',
-        fromPackage: '@fixture/client',
-        toFace: 'host',
-        toPackage: '@fixture/host',
-        subpath: '.',
-        name: 'Payload',
-      })
-    })
-
-    it('prefers an explicit re-export over a star edge that loops back', () => {
-      const root = copyFixture('typert-forward-cycle-explicit-')
-      addSameFacePackage(root, './outer.ts', 'Payload', {
-        'outer.ts': "export * from './inner.ts'\n",
-        'inner.ts': "export * from './outer.ts'\nexport type { Payload } from '@fixture/host/models'\n",
-      })
-
-      expect(consumerPayloadTarget(root)).toEqual({ kind: 'declaration', symbol: hostPayload })
-    })
-
-    it('follows a valid renamed route after another route reaches the same module', () => {
-      const root = copyFixture('typert-forward-shared-module-')
-      addSameFacePackage(root, './outer.ts', 'Payload', {
-        'outer.ts': "export * from './left.ts'\nexport * from './right.ts'\n",
-        'left.ts': "export { Left as Payload } from './shared.ts'\n",
-        'right.ts': "export { Right as Payload } from './shared.ts'\n",
-        'shared.ts': [
-          "export { Payload as Left } from './relative.ts'",
-          "export type { Payload as Right } from '@fixture/host/models'",
-          '',
-        ].join('\n'),
-        'relative.ts': "export type { Payload } from '../../host/src/models.ts'\n",
-      })
-
-      expect(consumerPayloadTarget(root)).toEqual({ kind: 'declaration', symbol: hostPayload })
-    })
-
-    it('rejects a forwarding cycle whose only exit crosses a package by relative path', () => {
-      const root = copyFixture('typert-forward-cycle-relative-')
-      addSameFacePackage(root, './outer.ts', 'Payload', {
-        'outer.ts': "export * from './inner.ts'\n",
-        'inner.ts': "export * from './outer.ts'\nexport type { Payload } from '../../host/src/models.ts'\n",
-      })
-
-      expect(() => new WorkspaceAnalyzer({ root }).analyze()).toThrow(
-        'reference to Payload crosses a package without an explicit package import',
-      )
-    })
-
-    it('rejects a namespace re-export in a forwarding module', () => {
-      const root = copyFixture('typert-forward-namespace-export-')
-      addSameFacePackage(root, '@fixture/host/models', 'Payload', {
-        'forward.ts': "export * as models from '@fixture/host/models'\n",
-      })
-      const sourcePath = join(root, 'packages/consumer/src/index.ts')
-      writeFileSync(
-        sourcePath,
-        readFileSync(sourcePath, 'utf8')
-          .replace("import type { Payload } from '@fixture/host/models'", "import type * as Forward from './forward.ts'")
-          .replace('readonly value: Payload', 'readonly value: Forward.models.Payload'),
-      )
-
-      expect(() => new WorkspaceAnalyzer({ root }).analyze()).toThrow(
-        'reference to Payload crosses a package without an explicit package import',
-      )
-    })
-
-    it('rejects a forwarding module that exports a namespace import binding', () => {
-      const root = copyFixture('typert-forward-namespace-binding-')
-      addSameFacePackage(root, '@fixture/host/models', 'Payload', {
-        'forward.ts': "import type * as Models from '@fixture/host/models'\nexport type { Models }\n",
-      })
-      const sourcePath = join(root, 'packages/consumer/src/index.ts')
-      writeFileSync(
-        sourcePath,
-        readFileSync(sourcePath, 'utf8')
-          .replace("import type { Payload } from '@fixture/host/models'", "import type { Models } from './forward.ts'")
-          .replace('readonly value: Payload', 'readonly value: Models.Payload'),
-      )
-
-      expect(() => new WorkspaceAnalyzer({ root }).analyze()).toThrow(
-        'reference to Payload crosses a package without an explicit package import',
-      )
-    })
-
-    it('produces one model regardless of batch size or package order', () => {
-      const root = copyFixture('typert-forward-batches-')
-      addSameFacePackage(root, './forward.ts', 'Payload', {
-        'forward.ts': "export type { Payload } from '@fixture/host/models'\n",
-      })
-      const packages = ['@fixture/host', '@fixture/client', '@fixture/consumer']
-      const direct = new WorkspaceAnalyzer({ root, packages }).analyze()
-
-      expect(new WorkspaceAnalyzer({ root, packages }).analyzeInBatches(1)).toEqual(direct)
-      expect(new WorkspaceAnalyzer({ root, packages }).analyzeInBatches(2)).toEqual(direct)
-      expect(new WorkspaceAnalyzer({ root, packages: [...packages].reverse() }).analyzeInBatches(2)).toEqual(direct)
-    })
   })
 
   it('rejects TypeScript projects with source diagnostics before modeling them', () => {
@@ -1018,7 +712,7 @@ describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
       config.compilerOptions ??= {}
       config.compilerOptions.typeRoots = [
         configPath === packageConfigPath ? '../../node_modules' : './node_modules',
-        join(root, 'node_modules/@types'),
+        resolve('node_modules/@types'),
       ]
       config.compilerOptions.types = ['unscoped-global', 'node']
       writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`)
@@ -1033,12 +727,12 @@ describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
     const packageConfig = ts.getParsedCommandLineOfConfigFile(
       join(root, 'packages/host/tsconfig.json'),
       {},
-      parseConfigHost(),
+      parseConfigHost,
     ) as ts.ParsedCommandLine
     const aggregateConfig = ts.getParsedCommandLineOfConfigFile(
       join(root, 'tsconfig.host.json'),
       {},
-      parseConfigHost(),
+      parseConfigHost,
     ) as ts.ParsedCommandLine
     const diagnosticProgram = ts.createProgram({
       rootNames: packageConfig.fileNames,
@@ -1110,7 +804,8 @@ describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
   })
 
   it('handles empty selections and rejects malformed aggregate configs', () => {
-    const empty = emptyWorkspace('typert-empty-workspace-')
+    const empty = mkdtempSync(join(import.meta.dirname, '.typert-empty-workspace-'))
+    temporaryRoots.push(empty)
     expect(new WorkspaceAnalyzer({ root: empty }).analyze()).toEqual({ faces: [], crossFaceLinks: [] })
 
     writeFileSync(join(empty, 'empty.d.ts'), 'export {}\n')
@@ -1123,52 +818,8 @@ describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
     writeFileSync(join(empty, 'tsconfig.host.json'), JSON.stringify({ compilerOptions: { target: 'invalid' } }))
     expect(() => new WorkspaceAnalyzer({ root: empty }).analyze()).toThrow(TypertAnalysisError)
 
-    expect(new WorkspaceAnalyzer({ root: pristineFixture(), packages: ['@fixture/absent'] }).analyze())
+    expect(new WorkspaceAnalyzer({ root: fixtureRoot, packages: ['@fixture/absent'] }).analyze())
       .toEqual({ faces: [], crossFaceLinks: [] })
-  })
-
-  it('reads aggregate options and references without expanding include patterns', () => {
-    const root = copyFixture('typert-aggregate-include-')
-    const aggregatePath = join(root, 'tsconfig.host.json')
-    const aggregate = JSON.parse(readFileSync(aggregatePath, 'utf8')) as Record<string, unknown>
-    delete aggregate.files
-    aggregate.include = ['packages/host/src']
-    writeFileSync(aggregatePath, `${JSON.stringify(aggregate, null, 2)}\n`)
-    const caches = new WorkspaceCaches()
-    const listing = vi.spyOn(ts.sys, 'readDirectory')
-    const expanded = caches.config(aggregatePath).parsed
-    const expandedListings = listing.mock.calls.length
-    const unexpanded = caches.aggregate(aggregatePath)
-    const aggregateListings = listing.mock.calls.length - expandedListings
-    listing.mockRestore()
-
-    expect(expanded.fileNames).not.toEqual([])
-    expect(expandedListings).toBeGreaterThan(0)
-    expect(aggregateListings).toBe(0)
-    expect(unexpanded).toEqual({
-      path: aggregatePath,
-      options: expanded.options,
-      projectReferences: expanded.projectReferences,
-    })
-  })
-
-  it('reports an aggregate without references or inputs', () => {
-    const root = emptyWorkspace('typert-aggregate-no-inputs-')
-    writeFileSync(join(root, 'tsconfig.host.json'), '{ "include": ["missing"] }\n')
-
-    expect(() => new WorkspaceAnalyzer({ root }).discoverPackages()).toThrow('No inputs were found')
-  })
-
-  it('reads only the project configs of manifests selected for discovery', () => {
-    const root = copyFixture('typert-manifest-selection-')
-    const hostConfig = join(root, 'packages/host/tsconfig.json')
-    writeFileSync(hostConfig, JSON.stringify({ compilerOptions: { target: 'invalid' } }))
-    const caches = new WorkspaceCaches()
-
-    expect(new WorkspaceAnalyzer({ root, caches }).discoverPackages(manifest => manifest.name !== '@fixture/host'))
-      .toEqual([{ package: '@fixture/client', root: 'packages/client', faces: ['client'] }])
-    expect(caches.configs.has(hostConfig)).toBe(false)
-    expect(() => new WorkspaceAnalyzer({ root, caches }).analyze()).toThrow(TypertAnalysisError)
   })
 
   it('ignores empty Cordis augmentations during package discovery', () => {
@@ -1243,73 +894,6 @@ describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
     ])
   })
 
-  it('scopes package exports to the project of each face in a shared split package', () => {
-    const root = copyFixture('typert-shared-split-')
-    const packageRoot = join(root, 'packages/shared')
-    mkdirSync(join(packageRoot, 'src'), { recursive: true })
-    writeFileSync(join(packageRoot, 'package.json'), JSON.stringify({
-      name: '@fixture/shared',
-      private: true,
-      type: 'module',
-      exports: {
-        '.': {
-          types: './lib/types/index.d.ts',
-          default: './lib/index.js',
-        },
-        './types': {
-          types: './lib/types/types.d.ts',
-          default: './lib/types.js',
-        },
-      },
-    }, null, 2))
-    writeFileSync(join(packageRoot, 'tsconfig.json'), JSON.stringify({
-      files: [],
-      references: [
-        { path: './tsconfig.host.json' },
-        { path: './tsconfig.client.json' },
-      ],
-    }, null, 2))
-    const project = {
-      extends: '../../tsconfig.base.json',
-      compilerOptions: { rootDir: 'src', outDir: 'lib/types' },
-    }
-    writeFileSync(join(packageRoot, 'tsconfig.host.json'), JSON.stringify({
-      ...project,
-      files: ['src/index.ts', 'src/types.ts'],
-    }, null, 2))
-    writeFileSync(join(packageRoot, 'tsconfig.client.json'), JSON.stringify({
-      ...project,
-      files: ['src/types.ts'],
-    }, null, 2))
-    writeFileSync(join(packageRoot, 'src/types.ts'), [
-      '/** Shared vocabulary. @typert object */',
-      'export interface SharedVocabulary { readonly value: string }',
-      '',
-    ].join('\n'))
-    writeFileSync(join(packageRoot, 'src/index.ts'), "export type { SharedVocabulary } from './types.ts'\n")
-
-    const hostAggregatePath = join(root, 'tsconfig.host.json')
-    const hostAggregate = JSON.parse(readFileSync(hostAggregatePath, 'utf8')) as {
-      references: { path: string }[]
-    }
-    hostAggregate.references.push({ path: './packages/shared/tsconfig.host.json' })
-    writeFileSync(hostAggregatePath, `${JSON.stringify(hostAggregate, null, 2)}\n`)
-    const clientAggregatePath = join(root, 'tsconfig.client.json')
-    const clientAggregate = JSON.parse(readFileSync(clientAggregatePath, 'utf8')) as {
-      references: { path: string }[]
-    }
-    clientAggregate.references.push({ path: './packages/shared/tsconfig.client.json' })
-    writeFileSync(clientAggregatePath, `${JSON.stringify(clientAggregate, null, 2)}\n`)
-
-    const model = new WorkspaceAnalyzer({ root }).analyze()
-    const subpaths = (face: 'host' | 'client'): string[] =>
-      model.faces.find(entry => entry.face === face)?.packages
-        .find(entry => entry.name === '@fixture/shared')?.exports
-        .map(exported => exported.subpath) ?? []
-    expect(subpaths('host')).toEqual(['.', './types'])
-    expect(subpaths('client')).toEqual(['./types'])
-  })
-
   it('accepts package export forms while skipping artifact-only rows and unexported packages', { timeout: 180_000 }, () => {
     const root = copyFixture('typert-export-forms-')
     const hostRoot = join(root, 'packages/host')
@@ -1332,8 +916,6 @@ describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
       './client/typert': './lib/typert.client.js',
       './wildcard': './lib/*.js',
       './data': './lib/data.json',
-      './icon': './assets/icon.svg',
-      ...Object.fromEntries(['png', 'jpg', 'jpeg', 'webp', 'PNG'].map(extension => [`./image-${extension}`, `./assets/icon.${extension}`])),
       ignored: './lib/index.js',
     }
     writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
@@ -1344,7 +926,6 @@ describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
     expect(exports.some(item => item.subpath === './fallback' && item.name === 'RuntimeOnly')).toBe(true)
     expect(exports.some(item => item.subpath === './direct' && item.name === 'Direct')).toBe(true)
     expect(exports.some(item => item.subpath === './empty')).toBe(false)
-    expect(exports.some(item => item.subpath === './icon' || item.subpath.startsWith('./image-'))).toBe(false)
 
     manifest.exports = './lib/index.js'
     writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
@@ -1459,13 +1040,13 @@ describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
 
 describe('TypeGraphRenderer', { timeout: 60_000 }, () => {
   it('retains every source-authored SyntaxZoo property type through rendering', () => {
-    const host = analyzedFixture().faces
+    const host = new WorkspaceAnalyzer({ root: fixtureRoot }).analyze().faces
       .find(face => face.face === 'host')
     if (host === undefined) throw new Error('fixture has no host face')
     const declaration = host.graph.declarations.find(candidate => candidate.name === 'SyntaxZoo')
     if (declaration === undefined) throw new Error('fixture has no SyntaxZoo declaration')
 
-    const sourcePath = join(pristineFixture(), 'packages/host/src/models.ts')
+    const sourcePath = join(fixtureRoot, 'packages/host/src/models.ts')
     const source = ts.createSourceFile(
       sourcePath,
       readFileSync(sourcePath, 'utf8'),
@@ -1495,8 +1076,9 @@ describe('TypeGraphRenderer', { timeout: 60_000 }, () => {
   })
 
   it('renders every analyzed declaration as compilable TypeScript', () => {
-    const model = analyzedFixture()
-    const root = emptyWorkspace('rendered-model-', { dependencies: true })
+    const model = new WorkspaceAnalyzer({ root: fixtureRoot }).analyze()
+    const root = mkdtempSync(join(import.meta.dirname, '.rendered-model-'))
+    temporaryRoots.push(root)
     const externalTypes = join(root, 'external.d.ts')
     writeFileSync(externalTypes, [
       'declare module \'@fixture/host\' {',
@@ -1541,8 +1123,6 @@ describe('TypeGraphRenderer', { timeout: 60_000 }, () => {
         noEmit: true,
         skipLibCheck: false,
         target: ts.ScriptTarget.ES2024,
-        lib: ['lib.es2024.d.ts'],
-        types: [],
         module: ts.ModuleKind.ESNext,
         moduleResolution: ts.ModuleResolutionKind.Bundler,
       },
@@ -1553,24 +1133,12 @@ describe('TypeGraphRenderer', { timeout: 60_000 }, () => {
 
 describe('WorkspaceTypertGenerator', { timeout: 60_000 }, () => {
   it('emits host and client faces through their exact root-level public artifacts', () => {
-    const artifacts = new WorkspaceTypertGenerator(pristineFixture()).generate()
+    const artifacts = new WorkspaceTypertGenerator(fixtureRoot).generate()
     expect(artifacts.map(artifact => ({ package: artifact.package, face: artifact.face }))).toEqual([
       { package: '@fixture/host', face: 'host' },
       { package: '@fixture/client', face: 'client' },
     ])
     expect(artifacts.every(artifact => artifact.dts.includes('export declare const TYPERT: unknown'))).toBe(true)
-  })
-
-  it('generates only contributors whose manifests declare a Typert export', () => {
-    const root = copyFixture('typert-contributors-')
-    const manifestPath = join(root, 'packages/client', 'package.json')
-    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as { exports: Record<string, unknown> }
-    delete manifest.exports['./client/typert']
-    writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
-
-    expect(new WorkspaceTypertGenerator(root).generateContributors().map(artifact => artifact.package))
-      .toEqual(['@fixture/host'])
-    expect(new WorkspaceTypertGenerator(root).generateContributors(['client'])).toEqual([])
   })
 
   it('rejects a public Typert subpath that points outside the root-level face artifact', () => {
@@ -1648,6 +1216,13 @@ function canonicalType(text: string): string {
   return printType(declaration.type, source)
 }
 
+function copyFixture(prefix: string): string {
+  const root = mkdtempSync(join(import.meta.dirname, `.${prefix}`))
+  temporaryRoots.push(root)
+  cpSync(fixtureRoot, root, { recursive: true })
+  return root
+}
+
 function configureDualRuntimeClient(root: string, splitProjects: boolean): void {
   const packageRoot = join(root, 'packages/client')
   const manifestPath = join(packageRoot, 'package.json')
@@ -1705,15 +1280,9 @@ function configureDualRuntimeClient(root: string, splitProjects: boolean): void 
   writeFileSync(clientAggregatePath, `${JSON.stringify(clientAggregate, null, 2)}\n`)
 }
 
-function addSameFacePackage(
-  root: string,
-  specifier: string,
-  importedName: string,
-  files: Readonly<Record<string, string>> = {},
-): void {
+function addSameFacePackage(root: string, specifier: string, importedName: string): void {
   const packageRoot = join(root, 'packages/consumer')
   mkdirSync(join(packageRoot, 'src'), { recursive: true })
-  for (const [file, source] of Object.entries(files)) writeFileSync(join(packageRoot, 'src', file), source)
   writeFileSync(join(packageRoot, 'package.json'), JSON.stringify({
     name: '@fixture/consumer',
     private: true,
@@ -1796,40 +1365,31 @@ function addExplicitServicePackage(root: string, annotation: string, withProtoco
 
 describe('FaceModelEmitter', { timeout: 60_000 }, () => {
   it('emits runnable Zod JavaScript, precise declarations, and runtime package metadata', async () => {
-    const host = analyzedFixture().faces.find(face => face.face === 'host')
+    const model = new WorkspaceAnalyzer({ root: fixtureRoot }).analyze()
+    const host = model.faces.find(face => face.face === 'host')
     if (host === undefined) throw new Error('fixture has no host face')
     const artifact = new FaceModelEmitter(host).emit('@fixture/host')
 
     expect(artifact.js).toMatchSnapshot()
     expect(artifact.dts).toMatchSnapshot()
 
-    // Keep the temporary runtime/typecheck directory in tmpdir() with junctions to the real zod and @types/node packages.
-    const root = mkdtempSync(join(tmpdir(), 'dsh-typert-generated-model-'))
-    onTestFinished(() => { rmSync(root, { recursive: true, force: true, maxRetries: 3 }) })
-    const resolveFromTest = createRequire(import.meta.url)
-    mkdirSync(join(root, 'node_modules', '@types'), { recursive: true })
-    symlinkSync(dirname(resolveFromTest.resolve('zod/package.json')), join(root, 'node_modules', 'zod'), 'junction')
-    symlinkSync(
-      dirname(resolveFromTest.resolve('@types/node/package.json')),
-      join(root, 'node_modules', '@types', 'node'),
-      'junction',
-    )
+    const root = mkdtempSync(join(import.meta.dirname, '.generated-model-'))
+    temporaryRoots.push(root)
     const modulePath = join(root, 'host.mjs')
     writeFileSync(modulePath, artifact.js)
     const generated = await import(`${pathToFileURL(modulePath).href}?test=${Date.now()}`) as {
-      Payload: () => { safeParse(value: unknown): { success: boolean } }
+      Payload: { safeParse(value: unknown): { success: boolean } }
       TYPERT: {
         package: string
         face: string
-        schemas: { name: string; create: () => unknown }[]
+        schemas: { name: string; schema: unknown }[]
         model: { services: { key: string; members: { signature: string }[] }[] }
       }
     }
-    expect(generated.Payload().safeParse({ name: 'ready', count: 2 }).success).toBe(true)
-    expect(generated.Payload().safeParse({ name: 'ready', count: 'two' }).success).toBe(false)
-    expect(generated.Payload()).toBe(generated.Payload())
+    expect(generated.Payload.safeParse({ name: 'ready', count: 2 }).success).toBe(true)
+    expect(generated.Payload.safeParse({ name: 'ready', count: 'two' }).success).toBe(false)
     expect(generated.TYPERT).toMatchObject({ package: '@fixture/host', face: 'host' })
-    expect(generated.TYPERT.schemas[0]?.create).toBe(generated.Payload)
+    expect(generated.TYPERT.schemas[0]?.schema).toBe(generated.Payload)
     const demo = generated.TYPERT.model.services.find(service => service.key === 'demo')
     expect(demo).toMatchObject({ key: 'demo' })
     expect(demo?.members.map(member => member.signature)).toContain(
@@ -1844,7 +1404,7 @@ describe('FaceModelEmitter', { timeout: 60_000 }, () => {
       'import { Payload } from \'./host.js\'',
       'import type { Payload as SourcePayload } from \'@fixture/host\'',
       'import type { z } from \'zod\'',
-      'const precise: () => z.ZodType<SourcePayload> = Payload',
+      'const precise: z.ZodType<SourcePayload> = Payload',
       'void precise',
       '',
     ].join('\n'))
@@ -1861,9 +1421,6 @@ describe('FaceModelEmitter', { timeout: 60_000 }, () => {
         noEmit: true,
         skipLibCheck: false,
         target: ts.ScriptTarget.ES2024,
-        lib: ['lib.es2024.d.ts'],
-        // zod 4.6 declares its URL schemas with the global URL type; host consumers load node types.
-        types: ['node'],
         module: ts.ModuleKind.ESNext,
         moduleResolution: ts.ModuleResolutionKind.Bundler,
       },

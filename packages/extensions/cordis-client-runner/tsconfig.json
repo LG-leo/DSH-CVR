@@ -15,22 +15,25 @@
       "path": "../../../vendor/loader"
     },
     {
-      "path": "../../../vendor/timer"
-    },
-    {
       "path": "../../api/remotes/tsconfig.client.json"
     },
     {
-      "path": "../../client/modules/tsconfig.client.json"
+      "path": "../../client/connection/tsconfig.client.json"
     },
     {
-      "path": "../../client/ui-renderer"
+      "path": "../../client/modules"
+    },
+    {
+      "path": "../../client/runtime"
     },
     {
       "path": "../../client/ui-slots"
     },
     {
-      "path": "../../client/ui-theme/tsconfig.client.json"
+      "path": "../../client/ui-theme"
+    },
+    {
+      "path": "../../runtime-diagnostics/invariants"
     }
   ]
 }

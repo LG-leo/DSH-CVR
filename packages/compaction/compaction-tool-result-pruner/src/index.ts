@@ -8,7 +8,7 @@ import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { freezeMessage } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
-import type { Session, SessionEvent, SessionSeq, ToolResultMessage } from '@deepseek-ai/dsh-session'
+import type { Session, SessionEvent, ToolResultMessage } from '@deepseek-ai/dsh-session'
 // Type-only: the `compaction/*` SessionEventMap merges (the shadow-price event).
 import type {} from '@deepseek-ai/dsh-compaction'
 // Type-only: the `ctx.tokenMeter` Context merge for the declared injection.
@@ -36,7 +36,7 @@ declare module '@deepseek-ai/cordis' {
 }
 
 interface SnapshotCandidate {
-  readonly seq: SessionSeq
+  readonly seq: number
   readonly event: SessionEvent<'tool/result'>
 }
 
@@ -78,20 +78,14 @@ export class ToolResultPruner extends Service {
    * Text slicing is by Unicode code point, not UTF-16 code unit, so a retained
    * boundary cannot split a surrogate pair. Grapheme clusters may still split.
    * @param blocks - original tool-result content.
-   * @param limits - the three budgets for this call in place of the configured ones; validated like the plugin configuration.
    * @returns pruned content, or `null` when the text is within budget.
-   * @throws when `limits` is not a valid configuration.
    */
-  pruneContent(
-    blocks: readonly ContentBlock[],
-    limits?: { thresholdChars: number; headChars: number; tailChars: number },
-  ): ContentBlock[] | null {
-    const config = limits === undefined ? this.config : resolveConfig(limits)
+  pruneContent(blocks: readonly ContentBlock[]): ContentBlock[] | null {
     const totalChars = this.measureContent(blocks)
-    if (totalChars <= config.thresholdChars) return null
+    if (totalChars <= this.config.thresholdChars) return null
 
-    const removedStart = config.headChars
-    const removedEnd = totalChars - config.tailChars
+    const removedStart = this.config.headChars
+    const removedEnd = totalChars - this.config.tailChars
     const pruned: ContentBlock[] = []
     let consumed = 0
     let markerInserted = false
@@ -121,7 +115,7 @@ export class ToolResultPruner extends Service {
     if (!markerInserted) throw new Error('tool-result prune: failed to locate the removed text span')
     const charsAfter = this.measureContent(pruned)
     /* v8 ignore next -- config validation fixes the emitted head + marker + tail budget. */
-    if (charsAfter > config.thresholdChars || charsAfter >= totalChars) {
+    if (charsAfter > this.config.thresholdChars || charsAfter >= totalChars) {
       throw new Error('tool-result prune: replacement must be smaller and within threshold')
     }
     return pruned
@@ -142,8 +136,7 @@ export class ToolResultPruner extends Service {
   pruneSession(session: Session): PruneResult {
     const candidates: SnapshotCandidate[] = []
     for (const seq of [...session.surface.nodes]) {
-      // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
-      const event = session.eventAt(seq)
+      const event = session.events[seq]
       /* v8 ignore next -- surface seqs are validated contiguous log references. */
       if (event?.type === 'tool/result') candidates.push({ seq, event })
     }
@@ -151,14 +144,17 @@ export class ToolResultPruner extends Service {
     const pruned: PrunedEntry[] = []
     let charsRemoved = 0
     for (const { seq, event } of candidates) {
-      const original = session.deriveEventMessage(event) as ToolResultMessage
-      const content = this.pruneContent(original.content)
+      const result = event.data.message.content[0]
+      const content = this.pruneContent(result.content)
       if (content === null) continue
-      const charsBefore = this.measureContent(original.content)
+      const charsBefore = this.measureContent(result.content)
       const charsAfter = this.measureContent(content)
       const message = freezeMessage<ToolResultMessage>({
-        ...original,
-        content,
+        ...event.data.message,
+        content: [{
+          ...result,
+          content,
+        }] as [typeof result],
       })
       // Shadow-price protocol: the metering event and its replacement are
       // appended synchronously adjacent, so pure consumers subtract the
@@ -166,13 +162,13 @@ export class ToolResultPruner extends Service {
       session.append('compaction/prune', {
         shadowedRange: { start: seq, end: seq },
         shadowedSeqs: [seq],
-        shadowedTokenCount: this.ctx.tokenMeter.estimateMessage(original),
+        shadowedTokenCount: this.ctx.tokenMeter.estimateMessage(event.data.message),
       })
       const replacement = session.append('tool/result', {
         ...event.data,
         message,
       }, {
-        surfaceOp: { op: 'replace', startSeq: seq, endSeq: seq },
+        surfaceOp: { op: 'replace', start: seq, end: seq },
         sourceEventSeqs: [seq],
       })
       pruned.push({

@@ -38,24 +38,6 @@ export function recordKeyFor(providerId: string): CredentialKey {
 }
 
 /**
- * Apply JSON omission and array-null rules to optional grant fields. Preserve non-finite numbers and
- * foreign prototypes for the store to reject.
- * @param value - the value to render.
- * @returns the value's JSON image.
- */
-function jsonImage(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(entry => entry === undefined ? null : jsonImage(entry))
-  if (typeof value === 'object' && value !== null && Object.getPrototypeOf(value) === Object.prototype) {
-    const image: Record<string, unknown> = {}
-    for (const [key, member] of Object.entries(value)) {
-      if (member !== undefined) image[key] = jsonImage(member)
-    }
-    return image
-  }
-  return value
-}
-
-/**
  * Translate a stored record into the credential pi-ai expects.
  *
  * An `api-key` record is structural on both sides, so it is rebuilt field by
@@ -90,7 +72,7 @@ function toRecord(credential: Credential): CredentialRecord {
       ...credential.env === undefined ? {} : { env: { ...credential.env } },
     }
   }
-  return { kind: 'grant', payload: jsonImage(credential) }
+  return { kind: 'grant', payload: credential }
 }
 
 /**

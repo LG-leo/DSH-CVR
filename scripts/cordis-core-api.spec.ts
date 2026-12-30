@@ -25,16 +25,12 @@ describe('Cordis core API generation', () => {
     expect(pages.get('docs/cordis-api/events.md')).toContain('## DispatchMode')
     expect(pages.get('docs/cordis-api/fiber.md')).toContain('## EffectMeta')
     expect(pages.get('docs/cordis-api/registry.md')).toContain('## Plugin')
-    expect(pages.get('docs/cordis-api/service.md')).toContain('### Service.resolveIntercept')
+    expect(pages.get('docs/cordis-api/service.md')).toContain('### Service.resolveConfig')
 
     const fiber = pages.get('docs/cordis-api/fiber.md') ?? ''
     expect(fiber).toContain('```\n\nRegister a cleanup-aware effect on this fiber.')
     expect(fiber).toContain('- `execute` — the effect body; see `Effect` for accepted shapes.')
     expect(fiber).toContain('**Returns** a disposer that tears the effect down and settles once done.')
-    expect(fiber).toContain('[Source](../../vendor/cordis/src/fiber.ts)')
-    for (const content of pages.values()) {
-      expect(content).not.toMatch(/#L\d+/u)
-    }
   })
 
   it('rejects a public core class without source JSDoc', () => {

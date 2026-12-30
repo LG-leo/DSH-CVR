@@ -1,7 +1,3 @@
-import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
-import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
-import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { Events } from '@deepseek-ai/cordis'
@@ -9,11 +5,10 @@ import { bindScopeParent, createScope } from '@deepseek-ai/dsh-scope'
 import type { Scope } from '@deepseek-ai/dsh-scope'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
-import type { PreToolDecision, ToolCallParent, ToolDefinition, ToolExecution, ToolExecutionInput, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
+import type { PreToolDecision, ToolDefinition, ToolExecution, ToolExecutionInput, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 
-import { brandString } from '@deepseek-ai/dsh-brand'
-import type { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { CallId } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 
 const testToolSignal = new AbortController().signal
@@ -21,11 +16,8 @@ const testToolSignal = new AbortController().signal
 /** Mount the registry (with its systemPrompt dependency) on a fresh context. */
 async function mount(): Promise<Context> {
   const ctx = new Context()
-  await ctx.plugin(PersistedSessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt, {})
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolRegistry)
   return ctx
 }
 
@@ -55,9 +47,9 @@ function tool(name: string, reply = `ran:${name}`): ToolDefinition {
 }
 
 async function run(ctx: Context, name: string, agent?: Agent): Promise<string> {
-  const result = await executeToolFixture(ctx, {
+  const result = await ctx.tools.execute({
     signal: testToolSignal,
-    callId: brandString<ToolCallId>('c1'),
+    callId: CallId('c1'),
     name,
     arguments: {},
     ...agent ? { agent } : {},
@@ -82,9 +74,9 @@ describe('scoped tool registration', () => {
     ctx.tools.register(tool('shared'))
     scope.ctx.tools.register(tool('mine'))
 
-    expect(ctx.tools.getAll(key).map(t => t.name).sort()).toEqual(['mine', 'shared'])
-    expect(ctx.tools.getAll().map(t => t.name)).toEqual(['shared'])
-    expect(ctx.tools.getAll(other).map(t => t.name)).toEqual(['shared'])
+    expect(ctx.tools.schemas(key).map(t => t.name).sort()).toEqual(['mine', 'shared'])
+    expect(ctx.tools.schemas().map(t => t.name)).toEqual(['shared'])
+    expect(ctx.tools.schemas(other).map(t => t.name)).toEqual(['shared'])
 
     expect(await run(ctx, 'mine', key)).toBe('ran:mine')
     // Out-of-view execution is indistinguishable from a nonexistent tool.
@@ -101,8 +93,8 @@ describe('scoped tool registration', () => {
     expect(await run(ctx, 'bash', key)).toBe('restricted-bash')
     expect(await run(ctx, 'bash')).toBe('global-bash')
     expect(ctx.tools.get('bash', key)?.description).toBe(ctx.tools.get('bash', key)?.description)
-    // Exactly one 'bash' in the scope's view (the shadow, not a double).
-    expect(ctx.tools.getAll(key).filter(t => t.name === 'bash')).toHaveLength(1)
+    // Exactly one 'bash' in the scope's schema view (the shadow, not a double).
+    expect(ctx.tools.schemas(key).filter(t => t.name === 'bash')).toHaveLength(1)
   })
 
   it('rejects a duplicate name within one layer, naming agent.ctx for the global case', async () => {
@@ -121,7 +113,7 @@ describe('scoped tool registration', () => {
     expect(ctx.tools.get('mine', key)).toBeDefined()
     await scope.dispose()
     expect(ctx.tools.get('mine', key)).toBeUndefined()
-    expect(ctx.tools.getAll(key)).toEqual([])
+    expect(ctx.tools.schemas(key)).toEqual([])
   })
 })
 
@@ -135,12 +127,12 @@ describe('restrict()', () => {
     scope.ctx.tools.restrict({ allow: ['read'] })
 
     // The scope-local registration survives the allow-list; the unlisted global is gone.
-    expect(ctx.tools.getAll(key).map(t => t.name).sort()).toEqual(['capture', 'read'])
+    expect(ctx.tools.schemas(key).map(t => t.name).sort()).toEqual(['capture', 'read'])
     expect(await run(ctx, 'bash', key)).toBe('Error: unknown tool "bash"')
     expect(await run(ctx, 'read', key)).toBe('ran:read')
     expect(await run(ctx, 'capture', key)).toBe('ran:capture')
     // Other scopes and the global view are untouched.
-    expect(ctx.tools.getAll().map(t => t.name).sort()).toEqual(['bash', 'read'])
+    expect(ctx.tools.schemas().map(t => t.name).sort()).toEqual(['bash', 'read'])
   })
 
   it('applies snapshotted filters to the live global registry before merging later scope-local tools', async () => {
@@ -156,9 +148,9 @@ describe('restrict()', () => {
     denied.scope.ctx.tools.register(tool('denied-local'))
     allowed.scope.ctx.tools.register(tool('allowed-local'))
 
-    expect(ctx.tools.getAll(denied.key).map(t => t.name).sort())
+    expect(ctx.tools.schemas(denied.key).map(t => t.name).sort())
       .toEqual(['denied-local', 'read', 'web'])
-    expect(ctx.tools.getAll(allowed.key).map(t => t.name).sort())
+    expect(ctx.tools.schemas(allowed.key).map(t => t.name).sort())
       .toEqual(['allowed-local', 'read'])
     expect(await run(ctx, 'web', denied.key)).toBe('ran:web')
     expect(await run(ctx, 'web', allowed.key)).toBe('Error: unknown tool "web"')
@@ -172,10 +164,10 @@ describe('restrict()', () => {
     for (const name of ['a', 'b', 'c']) ctx.tools.register(tool(name))
     const liftAllow = scope.ctx.tools.restrict({ allow: ['a', 'b'] })
     scope.ctx.tools.restrict({ deny: ['b'] })
-    expect(ctx.tools.getAll(key).map(t => t.name)).toEqual(['a'])
+    expect(ctx.tools.schemas(key).map(t => t.name)).toEqual(['a'])
     liftAllow()
     // The deny remains after the allow-list is lifted.
-    expect(ctx.tools.getAll(key).map(t => t.name).sort()).toEqual(['a', 'c'])
+    expect(ctx.tools.schemas(key).map(t => t.name).sort()).toEqual(['a', 'c'])
   })
 
   it('compiles the readonly filter values at registration', async () => {
@@ -186,10 +178,10 @@ describe('restrict()', () => {
     const filter = { deny: ['a'] }
     scope.ctx.tools.restrict(filter)
     filter.deny.push('b')
-    expect(ctx.tools.getAll(key).map(t => t.name)).toEqual(['b'])
+    expect(ctx.tools.schemas(key).map(t => t.name)).toEqual(['b'])
   })
 
-  it('fails loud on an unscoped call, an empty filter, and allow names it does not inherit', async () => {
+  it('fails loud on an unscoped call, an empty filter, and names it does not inherit', async () => {
     const ctx = await mount()
     const { scope } = await mintAgentScope(ctx, 'a')
     ctx.tools.register(tool('real'))
@@ -198,26 +190,14 @@ describe('restrict()', () => {
     expect(() => scope.ctx.tools.restrict({})).toThrow(/no-op/)
     // A scope's own registration is exempt from its own filter, so naming it
     // is a caller error rather than a silent no-op.
-    expect(() => scope.ctx.tools.restrict({ allow: ['local'] })).toThrow(/unknown inherited tool "local"/)
-    expect(() => scope.ctx.tools.restrict({ allow: ['reall'] })).toThrow(/unknown inherited tool "reall".*known inherited tools: real/s)
-    expect(() => scope.ctx.tools.restrict({ allow: ['ghost', 'wraith'] })).toThrow(/unknown inherited tools "ghost", "wraith"/)
-    expect(() => scope.ctx.tools.restrict({ deny: ['run_code'] })).toThrow(/reserved PTC program entry/)
+    expect(() => scope.ctx.tools.restrict({ allow: ['local'] })).toThrow(/unknown global tool "local"/)
+    expect(() => scope.ctx.tools.restrict({ allow: ['reall'] })).toThrow(/unknown global tool "reall".*known global tools: real/s)
+    expect(() => scope.ctx.tools.restrict({ deny: ['ghost', 'wraith'] })).toThrow(/unknown global tools "ghost", "wraith"/)
 
     const emptyCtx = await mount()
     const { scope: emptyScope } = await mintAgentScope(emptyCtx, 'empty')
-    expect(() => emptyScope.ctx.tools.restrict({ allow: ['ghost'] }))
-      .toThrow(/known inherited tools: \(none\)/)
-  })
-
-  it('accepts a deny name nothing offers yet and applies it once the tool is inherited', async () => {
-    const ctx = await mount()
-    const { scope, key } = await mintAgentScope(ctx, 'early')
-    ctx.tools.register(tool('kept'))
-    scope.ctx.tools.restrict({ deny: ['later', 'local'] })
-    scope.ctx.tools.register(tool('local'))
-    ctx.tools.register(tool('later'))
-    // The scope's own registration stays exempt from its own denial.
-    expect(ctx.tools.getAll(key).map(t => t.name)).toEqual(['kept', 'local'])
+    expect(() => emptyScope.ctx.tools.restrict({ deny: ['ghost'] }))
+      .toThrow(/known global tools: \(none\)/)
   })
 })
 
@@ -241,15 +221,15 @@ describe('restrict() over an inherited scope layer', () => {
     parent.scope.ctx.tools.register(tool('read'))
     const child = await mintChild(ctx, parent.key, 'child')
 
-    expect(ctx.tools.getAll(child.key).map(t => t.name).sort()).toEqual(['bash', 'read'])
+    expect(ctx.tools.schemas(child.key).map(t => t.name).sort()).toEqual(['bash', 'read'])
     child.scope.ctx.tools.restrict({ deny: ['bash'] })
 
     // Reading the exempt set as "the global layer" left this unfiltered, and
     // the name unrestrictable in the first place.
-    expect(ctx.tools.getAll(child.key).map(t => t.name)).toEqual(['read'])
+    expect(ctx.tools.schemas(child.key).map(t => t.name)).toEqual(['read'])
     expect(await run(ctx, 'bash', child.key)).toBe('Error: unknown tool "bash"')
     // The ancestor keeps its whole surface: a child's filter is its own.
-    expect(ctx.tools.getAll(parent.key).map(t => t.name).sort()).toEqual(['bash', 'read'])
+    expect(ctx.tools.schemas(parent.key).map(t => t.name).sort()).toEqual(['bash', 'read'])
   })
 
   it('keeps the child\'s own registrations outside its own filter', async () => {
@@ -265,7 +245,7 @@ describe('restrict() over an inherited scope layer', () => {
 
     child.scope.ctx.tools.restrict({ allow: ['read'] })
 
-    expect(ctx.tools.getAll(child.key).map(t => t.name).sort()).toEqual(['read', 'report'])
+    expect(ctx.tools.schemas(child.key).map(t => t.name).sort()).toEqual(['read', 'report'])
     expect(await run(ctx, 'report', child.key)).toBe('ran:report')
   })
 
@@ -277,8 +257,8 @@ describe('restrict() over an inherited scope layer', () => {
     const child = await mintChild(ctx, parent.key, 'child')
     parent.scope.ctx.tools.restrict({ deny: ['web'] })
 
-    expect(ctx.tools.getAll(child.key).map(t => t.name)).toEqual(['bash'])
-    expect(ctx.tools.getAll(parent.key).map(t => t.name)).toEqual(['bash'])
+    expect(ctx.tools.schemas(child.key).map(t => t.name)).toEqual(['bash'])
+    expect(ctx.tools.schemas(parent.key).map(t => t.name)).toEqual(['bash'])
   })
 })
 
@@ -350,20 +330,6 @@ describe('scoped execution dispatch', () => {
 
     expect(await run(ctx, 't')).toBe('Error: global denial')
     expect(bodyCalls).toBe(0)
-  })
-
-  it('records the structured identity of a guard denial', async () => {
-    const ctx = await mount()
-    ctx.tools.register(tool('t'))
-    ctx.tools.guard(() => ({ reason: 'outside the shared workspace', info: { name: 'ForkDeniedError', code: 'FORK_PATH_OUTSIDE_WORKSPACE' } }))
-
-    const result = await executeToolFixture(ctx, { signal: testToolSignal, callId: brandString<ToolCallId>('c1'), name: 't', arguments: {} })
-
-    expect(result).toMatchObject({
-      content: [{ type: 'text', text: 'Error: outside the shared workspace' }],
-      isError: true,
-      error: { message: 'outside the shared workspace', info: { name: 'ForkDeniedError', code: 'FORK_PATH_OUTSIDE_WORKSPACE' } },
-    })
   })
 
   it('live-iterates a guard registered by an earlier guard', async () => {
@@ -450,9 +416,9 @@ describe('scoped execution dispatch', () => {
 
     expect(await run(ctx, 'danger', key)).toBe('Error: danger denied')
     const callerArguments = { source: true }
-    const safeResult = await executeToolFixture(ctx, {
+    const safeResult = await ctx.tools.execute({
       signal: testToolSignal,
-      callId: brandString<ToolCallId>('safe-call'),
+      callId: CallId('safe-call'),
       name: 'safe',
       arguments: callerArguments,
       agent: key,
@@ -489,13 +455,13 @@ describe('scoped execution dispatch', () => {
       policyCalls += 1
       return next()
     })
-    let parent!: ToolCallParent
+    let parent!: ToolExecutionToken
     ctx.tools.register(tool('parent'))
     const stopCapture = ctx.on('tools/pre-execute', (exec, next) => {
-      if (exec.name === 'parent') parent = { token: exec.token, host: undefined }
+      if (exec.name === 'parent') parent = exec.token
       return next()
     })
-    await executeToolFixture(ctx, { signal: testToolSignal, callId: brandString<ToolCallId>('parent'), name: 'parent', arguments: {} })
+    await ctx.tools.execute({ signal: testToolSignal, callId: CallId('parent'), name: 'parent', arguments: {} })
     stopCapture()
     policyCalls = 0
     const signal = new AbortController().signal
@@ -510,17 +476,17 @@ describe('scoped execution dispatch', () => {
     ctx.on('tools/result', () => { globalObserved += 1 })
     const callerArguments = { invalid: () => undefined }
 
-    const scopedResult = await executeToolFixture(ctx, {
-      callId: brandString<ToolCallId>('non-cloneable'),
+    const scopedResult = await ctx.tools.execute({
+      callId: CallId('non-cloneable'),
       name: 't',
       arguments: callerArguments,
       agent: key,
       parent,
       signal,
     })
-    const subjectlessResult = await executeToolFixture(ctx, {
+    const subjectlessResult = await ctx.tools.execute({
       signal: testToolSignal,
-      callId: brandString<ToolCallId>('non-cloneable-subjectless'),
+      callId: CallId('non-cloneable-subjectless'),
       name: 't',
       arguments: { invalid: () => undefined },
     })
@@ -539,7 +505,7 @@ describe('scoped execution dispatch', () => {
 
   it('reads a stateful parent accessor once before policy, dispatch, and result observation', async () => {
     const ctx = await mount()
-    const observed: (ToolCallParent | undefined)[] = []
+    const observed: (ToolExecutionToken | undefined)[] = []
     ctx.tools.register({
       ...tool('t'),
       execute: (_args, exec) => {
@@ -556,20 +522,20 @@ describe('scoped execution dispatch', () => {
       return next()
     })
     ctx.on('tools/result', (exec) => { observed.push(exec.parent) })
-    const forged = { fake: true } as unknown as ToolCallParent
+    const forged = { fake: true } as unknown as ToolExecutionToken
     let parentReads = 0
     const input = {
-      callId: brandString<ToolCallId>('stateful-parent'),
+      callId: CallId('stateful-parent'),
       name: 't',
       arguments: {},
       signal: testToolSignal,
-      get parent(): ToolCallParent | undefined {
+      get parent(): ToolExecutionToken | undefined {
         parentReads += 1
         return parentReads === 1 ? undefined : forged
       },
     } as ToolExecutionInput
 
-    const result = await executeToolFixture(ctx, input)
+    const result = await ctx.tools.execute(input)
 
     expect(result.isError).toBe(false)
     expect(parentReads).toBe(1)
@@ -582,19 +548,19 @@ describe('scoped execution dispatch', () => {
     const driftAgent = { id: 'drift' as SessionId } as Agent
     ctx.tools.register(tool('parent'))
     ctx.tools.register(tool('t'))
-    let parent!: ToolCallParent
+    let parent!: ToolExecutionToken
     const stopCapture = ctx.on('tools/pre-execute', (exec, next) => {
-      if (exec.name === 'parent') parent = { token: exec.token, host: undefined }
+      if (exec.name === 'parent') parent = exec.token
       return next()
     })
-    await executeToolFixture(ctx, { signal: testToolSignal, callId: brandString<ToolCallId>('parent'), name: 'parent', arguments: {} })
+    await ctx.tools.execute({ signal: testToolSignal, callId: CallId('parent'), name: 'parent', arguments: {} })
     stopCapture()
     const acceptedSignal = new AbortController().signal
     const driftSignal = new AbortController().signal
-    const forged = { fake: true } as unknown as ToolCallParent
+    const forged = { fake: true } as unknown as ToolExecutionToken
     const reads = { callId: 0, name: 0, arguments: 0, agent: 0, parent: 0, signal: 0 }
     const input = {
-      get callId() { reads.callId += 1; return brandString<ToolCallId>('unstable-error') },
+      get callId() { reads.callId += 1; return CallId('unstable-error') },
       get name() { reads.name += 1; return 't' },
       get arguments(): unknown { reads.arguments += 1; return { invalid: () => undefined } },
       get agent() { reads.agent += 1; return reads.agent === 1 ? key : driftAgent },
@@ -606,13 +572,13 @@ describe('scoped execution dispatch', () => {
     ctx.on('tools/result', (exec) => { observed = exec })
     scope.ctx.on('tools/result', () => { scopedObserved += 1 })
 
-    const result = await executeToolFixture(ctx, input)
+    const result = await ctx.tools.execute(input)
 
     expect(result.isError).toBe(true)
     expect(reads).toEqual({ callId: 1, name: 1, arguments: 1, agent: 1, parent: 1, signal: 1 })
     expect(scopedObserved).toBe(1)
     expect(observed).toMatchObject({
-      callId: brandString<ToolCallId>('unstable-error'),
+      callId: CallId('unstable-error'),
       name: 't',
       agent: key,
       parent,
@@ -632,7 +598,7 @@ describe('scoped execution dispatch', () => {
       expect(result.isError).toBe(true)
     })
     const input = {
-      callId: brandString<ToolCallId>('throwing-arguments'),
+      callId: CallId('throwing-arguments'),
       name: 't',
       signal: testToolSignal,
       get arguments(): unknown {
@@ -641,7 +607,7 @@ describe('scoped execution dispatch', () => {
       },
     } as ToolExecutionInput
 
-    const result = await executeToolFixture(ctx, input)
+    const result = await ctx.tools.execute(input)
 
     expect(result.isError).toBe(true)
     expect(result.content).toEqual([{ type: 'text', text: 'Error: getter exploded' }])
@@ -674,9 +640,9 @@ describe('scoped execution dispatch', () => {
       expect(result.isError).toBe(true)
     })
 
-    const result = await executeToolFixture(ctx, {
+    const result = await ctx.tools.execute({
       signal: testToolSignal,
-      callId: brandString<ToolCallId>('bad-arguments'), name: 't', arguments: argumentsValue,
+      callId: CallId('bad-arguments'), name: 't', arguments: argumentsValue,
     })
 
     expect(result.isError).toBe(true)
@@ -695,9 +661,9 @@ describe('scoped execution dispatch', () => {
       get: () => ++reads === 1 ? 'safe' : new Map([['mutable', true]]),
     })
 
-    const result = await executeToolFixture(ctx, {
+    const result = await ctx.tools.execute({
       signal: testToolSignal,
-      callId: brandString<ToolCallId>('unstable-arguments'), name: 't', arguments: argumentsValue,
+      callId: CallId('unstable-arguments'), name: 't', arguments: argumentsValue,
     })
 
     expect(reads).toBe(1)
@@ -739,14 +705,14 @@ describe('scoped execution dispatch', () => {
     ctx.on('tools/result', () => Promise.reject(new Error('async observer failure')) as never)
     ctx.on('tools/result', (_exec, result) => { seen.push(result.isError) })
 
-    const result = await executeToolFixture(ctx, { signal: testToolSignal, callId: brandString<ToolCallId>('final'), name: 't', arguments: {}, agent: key })
+    const result = await ctx.tools.execute({ signal: testToolSignal, callId: CallId('final'), name: 't', arguments: {}, agent: key })
     await Promise.resolve()
     expect(result).toMatchObject({ isError: true, content: [{ type: 'text', text: 'outer failure' }] })
     expect(seen).toEqual([true, true])
     expect(dispatchModes).toEqual(['emit'])
     expect(warn).toHaveBeenCalledTimes(2)
     expect(warn.mock.calls.map(call => String(call[0]))).toEqual(expect.arrayContaining([
-      expect.stringContaining('tools/result observer failed: {}'),
+      expect.stringContaining('<unprintable thrown value>'),
       expect.stringContaining('async observer failure'),
     ]))
   })

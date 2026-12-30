@@ -1,11 +1,23 @@
 /**
- * Tracks a running token estimate and at most one pending replacement price. A replacement without a
- * preceding claim contributes zero delta. This permits replay but can leave the estimate stale.
- * @see [Projection semantics](../README.md#projection-semantics)
+ * The O(1) surface-token fold shared by the token-meter projection units.
+ *
+ * A projection state must stay bounded — the persisted projection cache
+ * checkpoints every unit's whole state, so carrying the priced surface
+ * (one node per model-visible message) would grow a checkpoint without
+ * bound over the session's life. Instead, replacements ride the compact
+ * seam's shadow-price protocol: the metering event immediately before a
+ * surface `replace` (`compaction/summary` or `compaction/prune`) states the
+ * heuristic price of the exact replaced range, so the fold keeps a running
+ * total plus at most one pending claim and never retains per-node prices.
+ * The counts are exact by construction: producers derive them from the same
+ * fixed estimator this module prices appends with. A replacement without an
+ * armed claim folds with zero delta because bounded state cannot reconstruct
+ * the replaced range; this preserves replay at the cost of possible drift.
+ *
  * @module @deepseek-ai/dsh-token-meter/surface-projection
  */
 
-import { deriveEventMessage, isSurfaceEvent, SessionSeq } from '@deepseek-ai/dsh-session'
+import { deriveEventMessage, isSurfaceEvent } from '@deepseek-ai/dsh-session'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 // Type-only: the `compaction/*` SessionEventMap merges (shadow-price events).
 import type {} from '@deepseek-ai/dsh-compaction'
@@ -18,9 +30,9 @@ import { estimateMessage } from './estimate.ts'
  */
 export interface ShadowPriceClaim {
   /** Declared inclusive first surface-node seq of the priced range. */
-  start: SessionSeq
+  start: number
   /** Declared inclusive last surface-node seq of the priced range. */
-  end: SessionSeq
+  end: number
   /** Heuristic tokens of the priced range under the fixed estimator. */
   tokens: number
 }
@@ -59,11 +71,7 @@ export function foldSurfaceProjection(
     const { shadowedRange, shadowedTokenCount } = event.data
     return {
       deltaTokens: 0,
-      claim: {
-        start: SessionSeq(shadowedRange.start),
-        end: SessionSeq(shadowedRange.end),
-        tokens: shadowedTokenCount,
-      },
+      claim: { start: shadowedRange.start, end: shadowedRange.end, tokens: shadowedTokenCount },
     }
   }
   if (!isSurfaceEvent(event)) return { deltaTokens: 0, claim: undefined }
@@ -76,9 +84,9 @@ export function foldSurfaceProjection(
   // replaced range's price, so fold those neutrally — historical replay
   // degrades to drift instead of failing.
   if (claim === undefined) return { deltaTokens: 0, claim: undefined }
-  if (claim.start !== op.startSeq || claim.end !== op.endSeq) {
+  if (claim.start !== op.start || claim.end !== op.end) {
     throw new Error(
-      `token surface: replace at seq ${event.seq} over range ${op.startSeq}-${op.endSeq} has no adjacent shadow price`
+      `token surface: replace at seq ${event.seq} over range ${op.start}-${op.end} has no adjacent shadow price`
       + ` (armed claim covers ${claim.start}-${claim.end})`,
     )
   }

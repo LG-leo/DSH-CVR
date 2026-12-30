@@ -9,9 +9,6 @@
   ],
   "references": [
     {
-      "path": "../../util/brand"
-    },
-    {
       "path": "../../../vendor/cosmokit"
     },
     {
@@ -27,12 +24,6 @@
       "path": "../../core/session"
     },
     {
-      "path": "../../core/session-store"
-    },
-    {
-      "path": "../../session/session-projection"
-    },
-    {
       "path": "../../core/agent"
     },
     {
@@ -43,6 +34,9 @@
     },
     {
       "path": "../goal"
+    },
+    {
+      "path": "../../runtime-diagnostics/invariants"
     }
   ]
 }

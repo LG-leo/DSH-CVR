@@ -1,38 +1,36 @@
 /**
- * Records preset intent even when two presets share settings. Write changed sandbox and approval values
- * through their own setters. Session-only presets cannot become defaults.
- * @see [Write path](../README.md#write-path)
+ * User-facing permission presets over the independent sandbox-mode and
+ * approval-policy knobs. A switch records the selected preset, then writes
+ * changed knobs through their canonical setters. Execution, prompt narration,
+ * and replay keep reading their knob folds. The preset event preserves user
+ * intent when two presets share a bundle. The read side ships as the
+ * `permissions` session projection; the write side ships as the
+ * `/permission` command — both optional children over the same service.
+ *
  * @module dsh-permission-presets
  */
-import type {} from '@deepseek-ai/dsh-settings'
-import type {} from '@deepseek-ai/dsh-agent'
-
-import type { Volatile } from '@deepseek-ai/cordis'
 
 import { Context, Service } from '@deepseek-ai/cordis'
-import { brandString } from '@deepseek-ai/dsh-brand'
-import type { CommandDefinitionId } from '@deepseek-ai/dsh-commands/types'
 import z from '@deepseek-ai/schemastery'
 import { z as zod } from 'zod'
-import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
-import { SANDBOX_MODES, setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
+import { SANDBOX_MODES, effectiveSandboxMode, setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
 // Side-effect type import: declaration-merges `ctx.shell` (the capability fact
 // `sandboxMode` this service reads), without a value dependency on the seam.
 import type {} from '@deepseek-ai/dsh-shell'
 import type { ApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
-import { APPROVAL_POLICIES, setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
-// Type-only: resolves the required projection service and optional settings/command children.
-import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
+import { APPROVAL_POLICIES, effectiveApprovalPolicy, setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
+import { installSettingsSection, settingsNamespace } from '@deepseek-ai/dsh-settings'
+// Type-only: resolves ctx.sessionProjections / ctx.commands for the optional children.
+import type {} from '@deepseek-ai/dsh-session-projection'
 import type {} from '@deepseek-ai/dsh-commands'
-import type {
-  PermissionCatalog,
-  PermissionPresetSetRequest,
-  PermissionSelection,
-  PresetOption,
-} from './types.ts'
+import type { PermissionSelect, PresetOption } from './types.ts'
 
+// The `permissions` projection-key declaration lives in src/types.ts (its one
+// home); this re-export projects the type face onto the package root AND
+// keeps the module edge in the emitted index.d.ts, so aggregate programs
+// consuming the declarations still receive the SessionProjectionMap merge.
 export type * from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -46,7 +44,7 @@ declare module '@deepseek-ai/dsh-session/types' {
     /**
      * Records the selected preset as durable, log-only user intent. The knob
      * events follow in the same turn and control execution; this event stays
-     * out of the model transcript and lets the permission projection unit
+     * out of the model transcript and lets {@link effectivePermissionPreset}
      * preserve a selection when bundles match.
      */
     'permission/preset': { preset: string }
@@ -66,27 +64,32 @@ export interface PresetSpec {
 }
 
 /**
- * Returned when effective knob values match no available preset. Clients may
- * show it as the current value, but it is never a switch target or event payload.
+ * Returned when effective knob values match no table entry. Clients may show
+ * it as the current value, but it is never a switch target or event payload.
  */
 export const CUSTOM_PRESET = 'custom'
 
-/** Canonical identity of the experimental per-call review preset. */
-export const AUTO_PRESET = 'auto'
+/** Settings namespace carrying the default for future sessions. */
+export const PERMISSION_SETTINGS_NAMESPACE = settingsNamespace('permission')
 
 /**
- * Fixed execution bundle for the live Auto integration. `ask` routes reviewer
- * denials to the user; a stored Auto identity also matches `never`, which a
- * delegated child pins so its reviewer denials stay final.
+ * Fold the last selected preset from the durable log; replay needs no catch-up
+ * state.
+ * @param events - session events in log order; other event types are ignored.
+ * @returns the last selected preset, or undefined when none was recorded.
  */
-const AUTO_PRESET_SPEC: PresetSpec = {
-  sandbox: 'danger-full-access',
-  approval: 'ask',
+export function effectivePermissionPreset(events: readonly SessionEvent[]): string | undefined {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index] as SessionEvent
+    if (event.type === 'permission/preset') return event.data.preset
+  }
+  return undefined
 }
 
 /**
- * The projection unit's knob state: the last seen value of each knob event,
- * null before an override (composition defaults apply at view time).
+ * The projection unit's state: the last seen value of each knob event, null
+ * before an override (composition defaults apply at view time). Plain JSON
+ * (persisted-cache precondition).
  */
 export interface KnobState {
   /** Last `permission/preset` payload, or null. */
@@ -97,13 +100,13 @@ export interface KnobState {
   approval: ApprovalPolicy | null
 }
 
-/** Projection state for permission overrides and constructor-seed status. */
-interface PermissionProjectionState extends KnobState {
-  /** Whether the log contains a constructor-seed boundary. */
-  seeded: boolean
+declare module '@deepseek-ai/dsh-session-projection/types' {
+  interface SessionProjectionStateMap {
+    permissions: KnobState
+  }
 }
 
-const permissionStateSchema: zod.ZodType<PermissionProjectionState> = zod.object({
+const knobStateSchema: zod.ZodType<KnobState> = zod.object({
   preset: zod.string().nullable(),
   sandbox: zod.union([
     zod.literal('read-only'),
@@ -111,23 +114,19 @@ const permissionStateSchema: zod.ZodType<PermissionProjectionState> = zod.object
     zod.literal('danger-full-access'),
   ]).nullable(),
   approval: zod.union([zod.literal('ask'), zod.literal('never')]).nullable(),
-  seeded: zod.boolean(),
 }).strict()
 
 /** State for the empty log: every knob at its composition default. */
 const EMPTY_KNOBS: KnobState = { preset: null, sandbox: null, approval: null }
 
 /**
- * One-event permission-state transition (the projection unit's `apply`). Unrelated
+ * One-event knob transition (the projection unit's `apply`). Uninterested
  * events return the same reference — the registry's change gate.
  * @param state - the folded knob state before `event`.
  * @param event - one committed session event.
- * @returns the next state; the same reference when the event is unrelated.
+ * @returns the next state; the same reference when the event is not a knob.
  */
-function applyPermissionEvent(
-  state: PermissionProjectionState,
-  event: SessionEvent,
-): PermissionProjectionState {
+export function applyKnobEvent(state: KnobState, event: SessionEvent): KnobState {
   switch (event.type) {
     case 'permission/preset':
       return { ...state, preset: event.data.preset }
@@ -135,11 +134,16 @@ function applyPermissionEvent(
       return { ...state, sandbox: event.data.mode }
     case 'approval/policy':
       return { ...state, approval: event.data.policy }
-    case 'session/end-seed':
-      return { ...state, seeded: true }
     default:
       return state
   }
+}
+
+/** Whole-log knob fold (the cold-read parallel of {@link applyKnobEvent}). */
+function foldKnobs(events: readonly SessionEvent[]): KnobState {
+  let state = EMPTY_KNOBS
+  for (const event of events) state = applyKnobEvent(state, event)
+  return state
 }
 
 /** User setting resolved when a new session receives its initial permission. */
@@ -153,42 +157,24 @@ export interface Config {
   /**
    * The preset table: name → knob bundle. Defaults to `workspace-write`
    * (workspace-write + ask) and `danger-full-access` (danger-full-access +
-   * never). The names `custom` and `auto` are reserved for derived state and
-   * the Auto review integration respectively.
+   * never). The name `custom` is reserved for the derived not-a-preset state.
    */
-  presets: Record<string, PresetSpec>
+  presets?: Record<string, PresetSpec>
   /**
    * Default for new sessions. When omitted, the preset matching the composed
    * sandbox and approval defaults is used.
    */
-  defaultPreset: Volatile<string | undefined>
+  defaultPreset?: string
 }
 
 /**
- * Render a failed switch for the Remote caller. `emit()` aggregates listener
- * failures, so prefer their messages over the wrapper text; a fence or
- * validation hint must survive the round trip.
- * @param error - the thrown value from the preset application.
- * @returns the actionable message, joined when several listeners failed.
+ * Owns the deployment's permission presets and their write path. Requires a
+ * confining `ctx.shell` executor and `ctx.approval`; unmatched knob values are
+ * reported as {@link CUSTOM_PRESET}, not an error.
  */
-function failureMessage(error: unknown): string {
-  if (error instanceof AggregateError) {
-    /* v8 ignore next -- listener failures are Error instances */
-    return error.errors.map(member => member instanceof Error ? member.message : String(member)).join('; ')
-  }
-  /* v8 ignore next -- the setters and the log append only throw Error subclasses */
-  return error instanceof Error ? error.message : String(error)
-}
-
-/**
- * Owns the deployment's configured permission presets, the fixed Auto
- * integration hook, and their write path. Requires a confining `ctx.shell` executor and
- * `ctx.approval`; unmatched knob values are reported as
- * {@link CUSTOM_PRESET}, not an error.
- */
-export class PermissionPresetService extends TypertRemoteService {
+export class PermissionPresetService extends Service {
   // Inline schema call: the config catalog walks `static Config` statically.
-  static Config = z.object({
+  static Config: z<Config> = z.object({
     presets: z.dict(z.object({
       sandbox: z.union(SANDBOX_MODES as SandboxMode[]).required(),
       approval: z.union(APPROVAL_POLICIES as ApprovalPolicy[]).required(),
@@ -204,71 +190,88 @@ export class PermissionPresetService extends TypertRemoteService {
         name: 'danger-full-access', description: 'Full file access without approval prompts.',
       },
     }),
-    defaultPreset: z.string().volatile(),
+    defaultPreset: z.string(),
   })
 
-  static inject = ['shell', 'approval', 'sessions', 'agents', 'sessionProjections']
+  static inject = ['shell', 'approval', 'sessions']
 
   private readonly presets: Record<string, PresetSpec>
-  private autoAdmit: (() => void) | undefined
   private defaultSettings: () => PermissionSettings
-
-  private permissionProjectionHandle: ProjectionHandle<PermissionProjectionState> | undefined
 
   constructor(ctx: Context, config: Config) {
     super(ctx, 'permissionPresets')
-
-    ctx.inject(['settings'], (child) => { child.effect(() => child.settings.configure({ auto: false }, ctx.fiber)) })
     // The schema defaulted the table — the cast records that runtime fact.
-    this.presets = config.presets
+    this.presets = config.presets as Record<string, PresetSpec>
     if (CUSTOM_PRESET in this.presets) {
       throw new Error(`permission: "${CUSTOM_PRESET}" is reserved for the derived not-a-preset state and cannot name a table entry`)
-    }
-    if (AUTO_PRESET in this.presets) {
-      throw new Error(`permission: "${AUTO_PRESET}" is reserved and cannot name a configured preset`)
     }
     if (ctx.shell.sandboxMode === undefined) {
       throw new Error('permission: the mounted bash executor does not confine (no sandboxMode) — presets bundle a sandbox mode, so composing this plugin over an unconfined executor is a misconfiguration')
     }
     const inferredDefault = this.derive(EMPTY_KNOBS)
-    const defaultPreset = config.defaultPreset.get() ?? inferredDefault
+    const defaultPreset = config.defaultPreset ?? inferredDefault
     if (defaultPreset === CUSTOM_PRESET) {
       throw new Error('permission: composed sandbox and approval defaults match no preset; configure defaultPreset explicitly')
     }
     this.resolve(defaultPreset)
-    this.defaultSettings = () => {
-      const defaultPreset = config.defaultPreset.get() ?? inferredDefault
-      if (!Object.hasOwn(this.presets, defaultPreset)) throw new Error(`permission: unknown default preset "${defaultPreset}"`)
-      return { defaultPreset }
-    }
-  }
-
-  protected async [Service.init](): Promise<void> {
-    const ctx = this.ctx
-    ctx.on('agent/created', ({ agent }) => {
-      this.pinInitialPermission(agent.session)
-    }, { prepend: true })
-    const selectionSchema = zod.object({
-      currentValue: zod.string().min(1),
-    }) as zod.ZodType<PermissionSelection>
-    this.permissionProjectionHandle = await ctx.sessionProjections.register({
-      key: 'permissions',
-      stateVersion: 2,
-      stateSchema: permissionStateSchema,
-      init: () => ({ ...EMPTY_KNOBS, seeded: false }),
-      apply: applyPermissionEvent,
-      wire: { viewSchema: selectionSchema, view: state => ({ currentValue: this.derive(state) }) },
+    const baseSettings: PermissionSettings = { defaultPreset }
+    this.defaultSettings = () => baseSettings
+    const presetChoices = this.names.map((name) => {
+      const choice = z.const(name)
+      const label = this.presets[name]?.name
+      return label === undefined ? choice : choice.description(label)
     })
-    for (const agent of ctx.agents.list()) {
-      this.pinInitialPermission(agent.session)
+    const settingsSchema: z<PermissionSettings> = z.object({
+      defaultPreset: z.union(presetChoices).required(),
+    })
+    installSettingsSection(ctx, PERMISSION_SETTINGS_NAMESPACE, settingsSchema, baseSettings, {
+      setSource: (current) => {
+        this.defaultSettings = current
+      },
+      // The source thunk reads the latest scope snapshot at session creation;
+      // no process-level registration needs replacement on change.
+      onChange: () => {},
+    })
+
+    ctx.on('session/created', (session) => {
+      this.pinInitialPermission(session)
+    })
+    for (const session of ctx.sessions.list()) {
+      this.pinInitialPermission(session)
     }
+
+    // The permissions projection unit: fold the three whole-value knob
+    // events; view derives the select over the composition defaults this
+    // service already owns. The unit child activates only when a projection
+    // registry is composed (headless assemblies stay unaffected).
+    // zod `.optional()` types the key `string | undefined` while the domain
+    // says `description?: string`; on the JSON wire the two serialize
+    // identically (absent), so the cast records exactly that
+    // exactOptionalPropertyTypes widening (the Wire<T> precedent).
+    const selectSchema = zod.object({
+      options: zod.array(zod.object({
+        value: zod.string().min(1),
+        name: zod.string().min(1),
+        description: zod.string().optional(),
+      })),
+      currentValue: zod.string().min(1),
+    }) as unknown as zod.ZodType<PermissionSelect>
+    ctx.inject(['sessionProjections'], (projectionCtx) => {
+      projectionCtx.sessionProjections.register<'permissions', KnobState>({
+        key: 'permissions',
+        stateSchema: knobStateSchema,
+        init: () => EMPTY_KNOBS,
+        apply: applyKnobEvent,
+        wire: { viewSchema: selectSchema, view: state => this.selectFor(state) },
+        stateVersion: 1,
+      })
+    })
 
     // The /permission command: the one write path a web client uses (the
     // popup contribution submits the picked preset as this line). The child
     // activates only when a command registry is composed.
     ctx.inject(['commands'], (commandCtx) => {
       commandCtx.commands.register({
-        definitionId: brandString<CommandDefinitionId>('@deepseek-ai/dsh-permission-presets'),
         name: 'permission',
         description: 'Switch the permission preset (sandbox mode + approval policy)',
         input: { hint: '<preset>' },
@@ -278,125 +281,24 @@ export class PermissionPresetService extends TypertRemoteService {
         handler: ({ agent, rawInput }) => {
           const name = rawInput.trim()
           if (name === '') {
-            return { kind: 'success', text: `current preset ${this.current(agent.session)} (available: ${this.names.join(', ')})` }
+            return { kind: 'success', text: `current preset ${this.current(agent.session.events)} (available: ${this.names.join(', ')})` }
           }
           if (!this.names.includes(name)) {
             return { kind: 'error', text: `unknown preset "${name}" (available: ${this.names.join(', ')})` }
           }
-          try {
-            this.apply(agent.session, name, (policy) => { this.ctx.approval.setPolicy(agent, policy) })
-            return { kind: 'success', text: `preset ${name}` }
-          } catch (error: unknown) {
-            // The write path is a dispatch (`sandbox/mode`, `approval/policy`),
-            // so a listener veto arrives as an AggregateError; surface the
-            // veto reason instead of the aggregate message.
-            return { kind: 'error', text: failureMessage(error) }
-          }
+          this.apply(agent.session, name, (policy) =>{  this.ctx.approval.setPolicy(agent, policy) })
+          return { kind: 'success', text: `preset ${name}` }
         },
       })
     })
   }
 
   /**
-   * The advertised preset names: configured entries in declaration order,
-   * followed by Auto while its integration is live.
+   * The advertised preset names, in the preset table's declaration order.
    * @returns every switchable preset name.
    */
   get names(): readonly string[] {
-    return [...Object.keys(this.presets), ...(this.autoAdmit === undefined ? [] : [AUTO_PRESET])]
-  }
-
-  /**
-   * Read the complete process-level catalog exposed to current-session UI.
-   * @returns every currently selectable preset in contribution order.
-   */
-  @Remote('catalog')
-  catalog(): PermissionCatalog {
-    return {
-      options: this.names.map(name => this.optionOf(name)),
-      defaultOptions: Object.keys(this.presets).map(name => this.optionOf(name)),
-      defaultPreset: this.defaultSettings().defaultPreset,
-    }
-  }
-
-  /**
-   * Switch one live Session to another preset, opened as a Remote call so a
-   * caller's Session access is decided before any preset is resolved or any
-   * knob is written. The call's `session` resource is the Session named by
-   * `request.sessionId`, per {@link PermissionPresetSetRequest}; the session
-   * controller's resolver names it.
-   *
-   * The switch appends `permission/preset` and the changed knob events to the
-   * Session log, so persisted-only Sessions are refused: they have no live log
-   * to append to.
-   * @param request - live target Session and the preset name to switch to.
-   * @returns the Session's current selection after the switch, read the way
-   * the client reads it: the recorded preset while its bundle still matches,
-   * otherwise the first preset whose bundle matches, otherwise `custom`.
-   * @throws {RemoteError} `gateway/bad-request` for an unknown preset name or a
-   * Session this process does not hold live; neither call writes.
-   */
-  @Remote({ name: 'set' })
-  setPreset(request: PermissionPresetSetRequest): PermissionSelection {
-    return this.switchPreset(request, (session, policy) => { setApprovalPolicy(session, policy) })
-  }
-
-  /**
-   * Apply one preset switch, letting the caller own the approval write.
-   *
-   * A Remote parameter cannot carry an Agent, so a caller that holds the
-   * target's Agent supplies a setter routing the approval knob through the
-   * approval service; that caller then keeps the model-visible policy notice
-   * its own switch produces. {@link setPreset} writes the knob directly.
-   * @param request - live target Session and the preset name to switch to.
-   * @param setApproval - writes the approval policy on the resolved Session.
-   * @returns the Session's current selection after the switch.
-   * @throws {RemoteError} `gateway/bad-request` for an unknown preset name or a
-   * Session this process does not hold live; neither call writes.
-   */
-  private switchPreset(
-    request: PermissionPresetSetRequest,
-    setApproval: (session: Session, policy: ApprovalPolicy) => void,
-  ): PermissionSelection {
-    const session = this.callSession(request.sessionId)
-    try {
-      this.apply(session, request.preset, (policy) => { setApproval(session, policy) })
-    } catch (error: unknown) {
-      throw new RemoteError('gateway/bad-request', failureMessage(error), {}, { cause: error })
-    }
-    return { currentValue: this.current(session) }
-  }
-
-  /**
-   * Read the live Session one Remote call names.
-   * @param sessionId - id carried by the request.
-   * @returns the live Session.
-   * @throws {RemoteError} `gateway/bad-request` when no live Session carries the id.
-   */
-  private callSession(sessionId: PermissionPresetSetRequest['sessionId']): Session {
-    const session = this.ctx.sessions.get(sessionId)
-    if (session === undefined) {
-      throw new RemoteError('gateway/bad-request', `permission: no live session "${sessionId}"`, {})
-    }
-    return session
-  }
-
-  /**
-   * Publish the fixed current-session Auto preset for the calling
-   * integration's effect lifetime.
-   * @param admit - synchronous gate run before live Auto selection or restore.
-   * @returns the async effect disposer that removes Auto.
-   */
-  registerAuto(admit: () => void): () => Promise<void> {
-    return this.ctx.effect(() => {
-      if (this.autoAdmit !== undefined) throw new Error('permission: preset "auto" is already registered')
-      this.autoAdmit = admit
-      this.emitCatalogChanged()
-      return () => {
-        this.autoAdmit = undefined
-        this.emitCatalogChanged()
-      }
-    }, 'permissionPresets.registerAuto()')
+    return Object.keys(this.presets)
   }
 
   /**
@@ -408,24 +310,15 @@ export class PermissionPresetService extends TypertRemoteService {
     return this.defaultSettings().defaultPreset
   }
 
-  private permissionState(session: Session): PermissionProjectionState {
-    if (this.permissionProjectionHandle === undefined) {
-      throw new Error('permission: presets are not ready; await plugin activation before creating or restoring a session')
-    }
-    return this.permissionProjectionHandle.stateOf(session)
-  }
-
   /**
    * Resolve the preset matching the effective knob values. A still-matching
-   * last selection wins shared-bundle ties, and a still-selected Auto also
-   * matches the `never` approval policy; otherwise the first configured
-   * match wins. Returns
-   * {@link CUSTOM_PRESET} when no available preset matches.
-   * @param session - the session whose knob state is read.
+   * last selection wins shared-bundle ties; otherwise the first table match
+   * wins, or {@link CUSTOM_PRESET} when no entry matches.
+   * @param events - the session's events in log order.
    * @returns the effective preset name, or `custom` when nothing matches.
    */
-  current(session: Session): string {
-    return this.derive(this.permissionState(session))
+  current(events: readonly SessionEvent[]): string {
+    return this.derive(foldKnobs(events))
   }
 
   /** Resolve the preset for one folded knob state (the shared mathematics of `current` and the projection unit). */
@@ -434,9 +327,8 @@ export class PermissionPresetService extends TypertRemoteService {
     const approval = state.approval ?? this.ctx.approval.config.policy ?? 'ask'
     const matches = (spec: PresetSpec): boolean => spec.sandbox === sandbox && spec.approval === approval
     if (state.preset !== null) {
-      const spec = this.specOf(state.preset)
+      const spec = this.presets[state.preset]
       if (spec !== undefined && matches(spec)) return state.preset
-      if (state.preset === AUTO_PRESET && spec?.sandbox === sandbox && approval === 'never') return AUTO_PRESET
     }
     for (const [name, spec] of Object.entries(this.presets)) {
       if (matches(spec)) return name
@@ -445,25 +337,42 @@ export class PermissionPresetService extends TypertRemoteService {
   }
 
   /**
-   * Resolve an available preset's knob bundle.
+   * Build the whole select value for one folded knob state: every table
+   * option in declaration order, `custom` appended exactly while derived.
+   * @param state - the folded knob overrides.
+   * @returns the `permissions` projection payload.
+   */
+  selectFor(state: KnobState): PermissionSelect {
+    const currentValue = this.derive(state)
+    return {
+      options: [
+        ...this.names.map(name => this.optionOf(name)),
+        ...currentValue === CUSTOM_PRESET ? [this.optionOf(CUSTOM_PRESET)] : [],
+      ],
+      currentValue,
+    }
+  }
+
+  /**
+   * Resolve a preset's knob bundle.
    * @param name - the preset name to resolve.
    * @returns the configured bundle.
-   * @throws when `name` is neither configured nor the currently live Auto preset.
+   * @throws when `name` is not in the table.
    */
   resolve(name: string): PresetSpec {
-    const spec = this.specOf(name)
+    const spec = this.presets[name]
     if (spec === undefined) {
-      throw new Error(`permission: unknown preset "${name}" (known: ${this.names.join(', ')})`)
+      throw new Error(`permission: unknown preset "${name}" (known: ${Object.keys(this.presets).join(', ')})`)
     }
     return spec
   }
 
   /**
-   * Build the client option for an available preset or {@link CUSTOM_PRESET}.
-   * A missing label falls back to the preset key.
-   * @param name - a configured preset key, live `auto`, or `custom`.
+   * Build the client option for a table entry or {@link CUSTOM_PRESET}. A
+   * missing label falls back to the table key.
+   * @param name - a table key, or `custom`.
    * @returns the option a client renders.
-   * @throws when `name` is neither a configured preset, live `auto`, nor `custom`.
+   * @throws when `name` is neither a table key nor `custom`.
    */
   optionOf(name: string): PresetOption {
     if (name === CUSTOM_PRESET) {
@@ -480,46 +389,37 @@ export class PermissionPresetService extends TypertRemoteService {
    * @param name - the preset to switch to; unknown names throw.
    */
   set(session: Session, name: string): void {
-    this.apply(session, name, (policy) => { setApprovalPolicy(session, policy) })
+    this.apply(session, name, (policy) =>{  setApprovalPolicy(session, policy) })
   }
 
-  /** Apply one preset through its durable identity and canonical knob setters. */
+  /** Apply one preset with the caller-selected live or initialization policy writer. */
   private apply(session: Session, name: string, setApproval: (policy: ApprovalPolicy) => void): void {
     const spec = this.resolve(name)
-    if (name === AUTO_PRESET) this.autoAdmit?.()
-    const current = this.current(session)
-    const knobs = this.permissionState(session)
-    const updateKnobs = (): void => {
-      if (spec.sandbox !== (knobs.sandbox ?? this.ctx.shell.sandboxMode)) {
-        setSandboxMode(session, spec.sandbox)
-      }
-      if (spec.approval !== (knobs.approval ?? this.ctx.approval.config.policy ?? 'ask')) {
-        setApproval(spec.approval)
-      }
+    if (this.current(session.events) !== name) {
+      session.append('permission/preset', { preset: name })
     }
-    if (current !== name) session.append('permission/preset', { preset: name })
-    updateKnobs()
+    const events = session.events
+    if (spec.sandbox !== (effectiveSandboxMode(events) ?? this.ctx.shell.sandboxMode)) {
+      setSandboxMode(session, spec.sandbox)
+    }
+    if (spec.approval !== (effectiveApprovalPolicy(events) ?? this.ctx.approval.config.policy ?? 'ask')) {
+      setApproval(spec.approval)
+    }
   }
 
   /**
-   * Fill every missing permission fact during Agent creation. A
+   * Fill every missing permission fact before a session is published. A
    * genuinely fresh session uses the current user default; seeded or partially
    * initialized sessions preserve their effective knob values and only gain
-   * the missing durable facts. A stored Auto identity requires its live
-   * integration and passes its admission check before
-   * creation completes. Creation while the permission reader is still registering
-   * fails so the publishing caller can roll back.
+   * the missing durable facts.
    */
   private pinInitialPermission(session: Session): void {
-    const state = this.permissionState(session)
-    const { preset, sandbox, approval, seeded } = state
-    if (preset === AUTO_PRESET) {
-      if (this.autoAdmit === undefined) {
-        throw new Error('permission: cannot restore preset "auto" without its active integration')
-      }
-      this.autoAdmit()
-    }
-    if (preset === null && sandbox === null && approval === null && !seeded) {
+    const events = session.events
+    const selected = effectivePermissionPreset(events)
+    const sandbox = effectiveSandboxMode(events)
+    const approval = effectiveApprovalPolicy(events)
+    const seeded = events.some(event => event.type === 'session/end-seed')
+    if (selected === undefined && sandbox === undefined && approval === undefined && !seeded) {
       const name = this.defaultPreset
       const spec = this.resolve(name)
       session.append('permission/preset', { preset: name })
@@ -528,38 +428,21 @@ export class PermissionPresetService extends TypertRemoteService {
       return
     }
 
+    const state: KnobState = {
+      preset: selected ?? null,
+      sandbox: sandbox ?? null,
+      approval: approval ?? null,
+    }
     const effective = this.derive(state)
-    if (preset === null && effective !== CUSTOM_PRESET) {
+    if (selected === undefined && effective !== CUSTOM_PRESET) {
       session.append('permission/preset', { preset: effective })
     }
-    if (sandbox === null) {
+    if (sandbox === undefined) {
       setSandboxMode(session, this.ctx.shell.sandboxMode as SandboxMode)
     }
-    if (approval === null) {
+    if (approval === undefined) {
       setApprovalPolicy(session, this.ctx.approval.config.policy ?? 'ask')
     }
-  }
-
-  /** Publish a non-vetoing payload-free catalog invalidation. */
-  private emitCatalogChanged(): void {
-    for (const listener of this.ctx.events.dispatch('emit', ['permission-presets/catalog-changed']) as Array<() => unknown>) {
-      try {
-        const returned = listener()
-        if (returned != null && typeof (returned as PromiseLike<unknown>).then === 'function') {
-          void Promise.resolve(returned as PromiseLike<unknown>).catch((error: unknown) => {
-            this.ctx.logger.warn(`permission: catalog-changed listener failed: ${error instanceof Error ? error.message : String(error)}`)
-          })
-        }
-      } catch (error: unknown) {
-        this.ctx.logger.warn(`permission: catalog-changed listener failed: ${error instanceof Error ? error.message : String(error)}`)
-      }
-    }
-  }
-
-  /** Resolve one configured or currently live fixed preset without throwing. */
-  private specOf(name: string): PresetSpec | undefined {
-    return this.presets[name]
-      ?? (name === AUTO_PRESET && this.autoAdmit !== undefined ? AUTO_PRESET_SPEC : undefined)
   }
 }
 

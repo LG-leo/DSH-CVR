@@ -9,9 +9,6 @@
   ],
   "references": [
     {
-      "path": "../../util/brand"
-    },
-    {
       "path": "../../../vendor/cosmokit"
     },
     {
@@ -21,7 +18,10 @@
       "path": "../../interaction/commands"
     },
     {
-      "path": "../compaction/tsconfig.host.json"
+      "path": "../compaction"
+    },
+    {
+      "path": "../../runtime-diagnostics/invariants"
     }
   ]
 }

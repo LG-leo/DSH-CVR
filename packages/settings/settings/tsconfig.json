@@ -21,13 +21,7 @@
       "path": "../../util/brand"
     },
     {
-      "path": "../../util/values"
-    },
-    {
-      "path": "../../boot/config-editor"
-    },
-    {
-      "path": "../../../vendor/loader"
+      "path": "../../runtime-diagnostics/invariants"
     }
   ]
 }

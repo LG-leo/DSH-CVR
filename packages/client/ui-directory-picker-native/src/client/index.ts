@@ -1,56 +1,53 @@
 /**
- * Browser half of the native directory-picker backend: registers the reusable
- * `directory.browser.native` Component Factory, a renderless driver that opens
- * the local desktop bridge or the Host's OS chooser. This package occupies no
- * slot by itself: the definition is live while the current Peer may invoke the
- * picker, and `dsh-host-directory-picker-auto`'s browser half selects it at boot.
+ * Browser half of the native directory-picker backend: fills ui-workspace's
+ * two directory-flow holes with a renderless occupant that answers each
+ * `open` by driving Electron's fixed preload operation when present, or
+ * `host.pickDirectory` in an ordinary local Web deployment, and reporting
+ * the one outcome — picked path, cancellation, or failure — back through the
+ * owner conversation. Mounting this package composes the Host fallback and
+ * client interaction with one cordis.yml row; no client code branches on a
+ * capability kind.
  */
-import type { Context as ClientContext } from '@deepseek-ai/cordis'
-// Type-only: pulls the remoteAccess service merge (ctx.remoteAccess).
-import type {} from '@deepseek-ai/dsh-api-remote-access/client'
-// Type-only: pulls the SlotFactoryMap merge below and the hole owner's conversation contract.
-import type { DirectoryFlowOwnerProps } from '@deepseek-ai/dsh-client-ui-workspace/client'
-// Type-only: pulls the SlotRegistry service merge (ctx.slots).
-import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
+import type { ClientContext } from '@deepseek-ai/dsh-client-runtime/client'
+// Type-only: pulls the SlotMap merge declaring the directory-flow holes.
+import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { NativeFlowInjected } from './flow.ts'
 import { NativeDirectoryFlow } from './flow.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots/client' {
-  interface SlotFactoryMap {
-    /**
-     * Native picking interaction. Renderless: each rising `open` drives one
-     * local desktop or Host OS chooser and reports exactly one outcome through
-     * `onPicked`, `onCancel`, or `onError`. Input props are the owner
-     * conversation of a directory-flow hole.
-     */
-    'directory.browser.native': {
-      scope: 'root'
-      props: DirectoryFlowOwnerProps
-      inject: NativeFlowInjected
-    }
+/** Narrow optional face added by the sandboxed Electron preload. */
+interface DesktopDirectoryPickerBridge {
+  readonly workspace: {
+    pickDirectory(): Promise<string | null>
   }
 }
 
-/** Required services (cordis fiber inject): the slot registry, workspace UI service, and access. */
-export const inject = ['slots', 'uiWorkspace', 'remoteAccess']
+/** Prefer Electron's in-process dialog while retaining the local Web Host path. */
+function pickDirectory(ctx: ClientContext): Promise<string | null> {
+  const desktop = (window as unknown as { dshDesktop?: DesktopDirectoryPickerBridge }).dshDesktop
+  return desktop === undefined ? ctx.workspaces.pickDirectory() : desktop.workspace.pickDirectory()
+}
+
+/** Required services (cordis fiber inject): the slot registry and the wire-facing workspace service. */
+export const inject = ['slots', 'workspaces']
 
 /**
- * Client plugin body: while the current Peer may open the Host's directory
- * chooser, keep the renderless native Factory definition registered. The
- * definition is a contribution owned by this plugin's fiber; withdrawing
- * access unregisters it, and the next grant registers it again.
+ * Client plugin body: register the renderless native flow into both
+ * directory-flow holes through `slots.inject()` because the ui-workspace
+ * entries may activate later or replace their declarations.
  * @param ctx - client root context.
  */
 export function apply(ctx: ClientContext): void {
-  const desktop = (globalThis as typeof globalThis & {
-    __DSH_DIRECTORY_PICKER__?: NativeFlowInjected
-  }).__DSH_DIRECTORY_PICKER__
-  const pick = desktop === undefined ? () => ctx.uiWorkspace.pickDirectory() : () => desktop.pick()
-  const injected = (): NativeFlowInjected => ({ pick })
-  ctx.remoteAccess.whenAccess('directoryPicker/pick', () =>
-    ctx.slots.registerFactory({
-      name: 'directory.browser.native',
-      scope: 'root',
-      inject: injected,
-    }, NativeDirectoryFlow))
+  const injected = (): NativeFlowInjected => ({ pick: () => pickDirectory(ctx) })
+  // Both declaration lifetimes must be live before the pair installs; the
+  // generator makes the two registrations one transactional effect. The
+  // outer/inner nesting order is arbitrary; neither hole has precedence.
+  ctx.slots.inject('conversation.hero.workspace.directoryFlow', () =>
+    ctx.slots.inject('sidebar.workspaces.directoryFlow', function* () {
+      yield ctx.slots.register({
+        name: 'conversation.hero.workspace.directoryFlow', inject: injected,
+      }, NativeDirectoryFlow)
+      yield ctx.slots.register({
+        name: 'sidebar.workspaces.directoryFlow', inject: injected,
+      }, NativeDirectoryFlow)
+    }))
 }

@@ -21,10 +21,8 @@
     "**/.oxlint-contract-*/**", // Scratch files created by the executable lint-contract tests.
     "**/oxlint-contract-*", // Flat probes use real TypeScript project include paths.
     "packages/typert/generator/tests/fixtures/type-model/**", // tsgolint rejects this fixture's preserved project shapes before rules run.
-    "scripts/fixtures/client-package-consumer/**", // Resolves the Client packages only in the temporary install of verify-client-package-consumer-types, which type-checks it.
     "website/.generated/**",
     "vendor/**", // Vendored source keeps upstream style and idioms.
-    "packages/experimental/claude-code-mods/examples/*/{hooks,tests,types}/**", // Claude Code's published example mods and their tests keep the upstream style; see the headers.
     "native/**", // The imported landlock-run subtree has its own gates; see native/README.md.
     "**/*.js",
     "**/*.mjs",
@@ -59,14 +57,6 @@
           }
         ],
         "no-useless-constructor": "error",
-        "no-restricted-properties": [
-          "error",
-          {
-            "object": "crypto",
-            "property": "randomUUID",
-            "message": "browsers withhold crypto.randomUUID outside secure contexts (plain-HTTP LAN pages); mint through @deepseek-ai/dsh-util-crypto instead"
-          }
-        ],
         "typescript/await-thenable": "error",
         "typescript/ban-ts-comment": [
           "error",
@@ -205,39 +195,6 @@
         "scripts/**/*.spec.{ts,tsx}"
       ],
       "rules": {
-        // Test files may use these history readers; the deprecated API inventory records production source only, and other deprecated APIs remain errors.
-        "typescript/no-deprecated": [
-          "error",
-          {
-            "allow": [
-              {
-                "from": "file",
-                "name": ["snapshotEvents", "eventAt", "ownEvents"],
-                "path": "packages/core/session/src/session.ts"
-              },
-              {
-                "from": "file",
-                "name": ["snapshotEvents", "eventAt", "ownEvents"],
-                "path": "packages/core/session-store/src/index.ts"
-              },
-              {
-                "from": "file",
-                "name": ["snapshotEvents", "eventAt"],
-                "path": "packages/core/session-data/src/data.ts"
-              },
-              {
-                "from": "file",
-                "name": ["snapshotEvents", "eventAt"],
-                "path": "packages/core/session-data/src/data-array.ts"
-              },
-              {
-                "from": "file",
-                "name": ["events"],
-                "path": "packages/session-query/session-query/src/observation.ts"
-              }
-            ]
-          }
-        ],
         "typescript/no-invalid-void-type": "error",
         "typescript/no-non-null-assertion": "off", // Assertions commonly follow an expect() that proves presence.
         "typescript/no-unnecessary-condition": "off",
@@ -343,38 +300,6 @@
       ]
     },
     {
-      // React rules with existing findings stay off until #9586 clears them.
-      "files": [
-        "packages/**/*.{ts,tsx}",
-        "apps/**/*.{ts,tsx}"
-      ],
-      "rules": {
-        "react/error-boundaries": "error",
-        "react/forward-ref-uses-ref": "error",
-        "react/jsx-key": "error",
-        "react/jsx-no-comment-textnodes": "error",
-        "react/jsx-no-script-url": "error",
-        "react/jsx-no-target-blank": "error",
-        "react/jsx-props-no-spread-multi": "error",
-        "react/no-danger-with-children": "error",
-        "react/no-deriving-state-in-effects": "error",
-        "react/no-did-mount-set-state": "error",
-        "react/no-did-update-set-state": "error",
-        "react/no-direct-mutation-state": "error",
-        "react/no-namespace": "error",
-        "react/no-this-in-sfc": "error",
-        "react/no-unsafe": "error",
-        "react/no-will-update-set-state": "error",
-        "react/set-state-in-render": "error",
-        "react/style-prop-object": "error",
-        "react/void-dom-elements-no-children": "error",
-        "react/void-use-memo": "error"
-      },
-      "plugins": [
-        "react"
-      ]
-    },
-    {
       // The project-free staged profile re-includes this syntax-coverage fixture.
       "files": [
         "packages/typert/generator/tests/fixtures/type-model/**/*.{ts,tsx}"
@@ -391,34 +316,6 @@
       "rules": {
         "@stylistic/quotes": "off"
       }
-    },
-    {
-      "files": [
-        "packages/experimental/webworker-runtime/src/node/**/*.ts",
-        "packages/experimental/webworker-runtime/src/storage/memory.ts",
-        "packages/experimental/webworker-runtime/src/module-system/module-loader.ts",
-        "packages/experimental/webworker-runtime/src/transport/synthetic-http.ts"
-      ],
-      "rules": {
-        "typescript/require-await": "off", // Async faces Node and Cordis define (fs promises, the module seam) reject rather than throw; the VFS beneath them never awaits.
-        "typescript/no-extraneous-class": "off" // Node constructs these (`new Script()`, `new Worker()`), so a stub that refuses must still be a class.
-      },
-      "plugins": [
-        "typescript"
-      ]
-    },
-    {
-      // React performance rules govern shipped component code; test doubles create their props freely.
-      "files": [
-        "packages/*/*/src/**/*.{ts,tsx}",
-        "apps/*/src/**/*.{ts,tsx}"
-      ],
-      "rules": {
-        "react-perf/jsx-no-new-function-as-prop": ["error", { "nativeAllowList": "all" }]
-      },
-      "plugins": [
-        "react-perf"
-      ]
-    },
+    }
   ]
 }

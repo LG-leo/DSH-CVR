@@ -4,13 +4,8 @@
     "rootDir": "src",
     "outDir": "lib/types"
   },
-  "include": [
-    "src"
-  ],
+  "include": ["src"],
   "references": [
-    { "path": "../../credentials/authorization" },
-    { "path": "../../host/webserver/tsconfig.host.json" },
-    { "path": "../../util/brand" },
     {
       "path": "../../../vendor/cosmokit"
     },
@@ -24,40 +19,19 @@
       "path": "../../llm/llm"
     },
     {
-      "path": "../../util/error"
+      "path": "../../credentials/credentials"
     },
     {
       "path": "../../core/tools"
     },
     {
-      "path": "../../core/scope"
-    },
-    {
       "path": "../../subprocess/subprocess"
     },
     {
+      "path": "../../runtime-diagnostics/invariants"
+    },
+    {
       "path": "../../util/timeout"
-    },
-    {
-      "path": "../../util/http-proxy"
-    },
-    {
-      "path": "../mcp-resources"
-    },
-    {
-      "path": "../../core/system-prompt"
-    },
-    {
-      "path": "../../credentials/credentials"
-    },
-    {
-      "path": "../../util/values"
-    },
-    {
-      "path": "../../core/agent"
-    },
-    {
-      "path": "../../util/output-retention"
     }
   ]
 }

@@ -6,11 +6,9 @@ import { join } from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
-import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
-import { LspInstance } from '../src/instance.ts'
-import { readHostSource } from '../src/host.ts'
-import { encodeMessage } from '../src/framing.ts'
-import type { ConnectionSpawner, ConnectionWriter } from '@deepseek-ai/dsh-lsp-stdio/src/connection.ts'
+import { LspInstance, readHostSource } from '@deepseek-ai/dsh-lsp-stdio'
+import { encodeMessage } from '@deepseek-ai/dsh-lsp-stdio'
+import type { ConnectionWriter } from '@deepseek-ai/dsh-lsp-stdio/src/connection.ts'
 import type { InstanceSpec } from '@deepseek-ai/dsh-lsp-stdio/src/instance.ts'
 import type { LspProviderQuery, LspQueryResult } from '@deepseek-ai/dsh-lsp'
 import { scrubbedParentEnv } from '@deepseek-ai/dsh-subprocess'
@@ -22,7 +20,7 @@ let root: string
 let ws: string
 let ctx: Context
 let fs: LocalFileSystem
-const live: LspInstance[] = []
+let live: LspInstance[] = []
 
 beforeEach(async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), 'lsp-inst-')))
@@ -35,23 +33,16 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  const instances = live.splice(0)
-  const ownedContext = ctx
-  const directory = root
-  try {
-    for (const instance of instances) await instance.dispose()
-  } finally {
-    await ownedContext.fiber.dispose()
-    // Windows releases terminated child-process cwd and filesystem handles asynchronously.
-    await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
-  }
+  for (const instance of live) await instance.dispose()
+  live = []
+  await ctx.fiber.dispose()
+  await rm(root, { recursive: true, force: true })
 })
 
 function makeInstance(
   env: Record<string, string> = {},
   overrides: Partial<InstanceSpec> = {},
   writer?: ConnectionWriter,
-  spawner: ConnectionSpawner = spawnSubprocess,
 ): LspInstance {
   const instance = new LspInstance({
     command: process.execPath,
@@ -66,7 +57,7 @@ function makeInstance(
     shutdownTimeoutMs: 200,
     killGraceMs: 200,
     ...overrides,
-  }, spawner, writer)
+  }, spawnSubprocess, writer)
   live.push(instance)
   return instance
 }
@@ -87,11 +78,7 @@ async function run(instance: LspInstance, operation: LspProviderQuery['operation
 }
 
 /** Build an instance whose "server" is an inline node script (for teardown-escalation control). */
-function scriptInstance(
-  script: string,
-  overrides: Partial<InstanceSpec> = {},
-  spawner: ConnectionSpawner = spawnSubprocess,
-): LspInstance {
+function scriptInstance(script: string, overrides: Partial<InstanceSpec> = {}): LspInstance {
   const instance = new LspInstance({
     command: process.execPath,
     args: ['-e', script],
@@ -105,7 +92,7 @@ function scriptInstance(
     shutdownTimeoutMs: 150,
     killGraceMs: 150,
     ...overrides,
-  }, spawner)
+  }, spawnSubprocess)
   live.push(instance)
   return instance
 }
@@ -215,48 +202,25 @@ describe('LspInstance query and abort', () => {
     await instance.dispose()
   })
 
-  it('terminates when abort interrupts a backpressured didOpen write', async ({ task, signal }) => {
+  it('terminates when abort interrupts a backpressured didOpen write', async () => {
     // The fixture consumes initialized, then stops reading. A document larger than the stdio pipe
     // keeps didOpen's write callback pending until cancellation forces bounded process teardown.
     await writeFile(join(ws, 'a.ts'), 'x'.repeat(2_000_000))
     const marker = join(root, 'initialized.log')
-    const didOpenStarted = Promise.withResolvers<undefined>()
-    let didOpenFinished = false
-    let processClosed = false
     const instance = makeInstance({
       LSP_FAKE_INITIALIZED_MARKER: marker,
       LSP_FAKE_PAUSE_STDIN_AFTER_INITIALIZED: '1',
     }, {
       shutdownTimeoutMs: 100,
       killGraceMs: 100,
-    }, (stdin, message, done) => {
-      if ((message as { method?: unknown }).method !== 'textDocument/didOpen') {
-        stdin.write(encodeMessage(message), done)
-        return
-      }
-      stdin.write(encodeMessage(message), (error) => {
-        didOpenFinished = true
-        done(error)
-      })
-      didOpenStarted.resolve(undefined)
-    }, (spec) => {
-      const handle = spawnSubprocess(spec)
-      void Promise.allSettled([handle.done]).then(([result]) => { processClosed = result.status === 'fulfilled' })
-      return handle
     })
     const controller = new AbortController()
-    const outcome = run(instance, 'goToDefinition', controller.signal)
-      .then(() => undefined, (error: unknown) => error)
-    await waitForFile(marker, task.timeout, signal)
-    await didOpenStarted.promise
-    signal.throwIfAborted()
-    expect(didOpenFinished).toBe(false)
-    expect(processClosed).toBe(false)
+    const pending = run(instance, 'goToDefinition', controller.signal)
+    await waitForFile(marker)
+    // Let the client enter the large didOpen write after the fixture has paused stdin.
+    await new Promise<void>(resolve => setTimeout(resolve, 100))
     controller.abort(new Error('didOpen-abort'))
-    const failure = await outcome
-    expect(() => { throw failure }).toThrow(/didOpen-abort/)
-    expect(didOpenFinished).toBe(true)
-    expect(processClosed).toBe(true)
+    await expect(pending).rejects.toThrow(/didOpen-abort/)
     expect(instance.dead).toBe(true)
   })
 
@@ -265,30 +229,24 @@ describe('LspInstance query and abort', () => {
       shutdownTimeoutMs: 100,
       killGraceMs: 100,
     }, failingWriter('textDocument/didOpen'))
-    await expect(run(instance, 'goToDefinition')).rejects.toMatchObject({ name: 'LspError', code: 'LSP_SERVER_EXITED' })
+    await expect(run(instance, 'goToDefinition')).rejects.toThrow()
     expect(instance.dead).toBe(true)
   })
 
-  it('finishes teardown before rejecting a request write failure', async () => {
+  it('awaits process exit before rejecting a request write failure', async () => {
     const instance = makeInstance({}, {
       shutdownTimeoutMs: 100,
       killGraceMs: 100,
     }, failingWriter('textDocument/definition'))
-    await expect(run(instance, 'goToDefinition')).rejects.toMatchObject({
-      name: 'LspError',
-      code: 'LSP_SERVER_EXITED',
-      message: 'language server stopped accepting input: fixture textDocument/definition failure',
-    })
-    expect(instance.dead).toBe(true)
+    // The pid is observed only to prove the owned subprocess reached quiescence before rejection.
+    const pid = (instance as unknown as { connection: { pid: number } }).connection.pid
+    await expect(run(instance, 'goToDefinition')).rejects.toThrow(/fixture textDocument\/definition failure/)
+    expect(processAlive(pid)).toBe(false)
   })
 
   it('rejects when the server lacks the operation capability', async () => {
     const instance = makeInstance({ LSP_FAKE_CAPS: JSON.stringify({ definitionProvider: false }), LSP_FAKE_DEF: 'null' })
-    await expect(run(instance, 'goToDefinition')).rejects.toMatchObject({
-      name: 'LspError',
-      code: 'LSP_UNSUPPORTED_OPERATION',
-      message: 'server does not support goToDefinition',
-    })
+    await expect(run(instance, 'goToDefinition')).rejects.toThrow(/does not support goToDefinition/)
   })
 
   it('propagates a server error response even when a signal is supplied (not an abort)', async () => {
@@ -296,11 +254,7 @@ describe('LspInstance query and abort', () => {
     // without treating it as an abort.
     const instance = makeInstance({ LSP_FAKE_ERROR: '1' })
     const controller = new AbortController()
-    await expect(run(instance, 'goToDefinition', controller.signal)).rejects.toMatchObject({
-      name: 'LspError',
-      code: 'LSP_SERVER_ERROR',
-      message: 'language server rejected textDocument/definition with JSON-RPC error -32000: server refused the request',
-    })
+    await expect(run(instance, 'goToDefinition', controller.signal)).rejects.toThrow(/server refused/)
   })
 
   it('keeps a settled result but awaits teardown when didClose cannot be written', async () => {
@@ -314,33 +268,6 @@ describe('LspInstance query and abort', () => {
     })
     expect(instance.dead).toBe(true)
   })
-
-  it('reports the launch failure when the server executable cannot be spawned', async () => {
-    const instance = makeInstance({}, { command: join(root, 'missing-server') })
-    await expect(run(instance, 'goToDefinition')).rejects.toMatchObject({
-      name: 'LspError',
-      code: 'LSP_SPAWN_FAILED',
-      message: expect.stringMatching(/^language server process failed: .*ENOENT/) as string,
-    })
-    expect(instance.dead).toBe(true)
-  })
-
-  it.each([
-    ['a non-object result', 'null', 'LSP initialize result was not an object'],
-    ['no capabilities object', '{}', 'LSP initialize result had no capabilities object'],
-  ])('rejects an initialize result with %s', async (_label, result, message) => {
-    const script = 'let b=Buffer.alloc(0);'
-      + 'const fr=(s)=>{const x=Buffer.from(s);return Buffer.concat([Buffer.from(`Content-Length: ${x.length}\\r\\n\\r\\n`),x]);};'
-      + 'process.stdin.on("data",c=>{b=Buffer.concat([b,c]);const s=b.indexOf("\\r\\n\\r\\n");if(s<0)return;const len=Number(/(\\d+)/.exec(b.toString("ascii",0,s))[1]);const body=JSON.parse(b.toString("utf8",s+4,s+4+len));b=b.subarray(s+4+len);'
-      + `if(body.method==="initialize")process.stdout.write(fr(JSON.stringify({jsonrpc:"2.0",id:body.id,result:${result}})));});`
-    const instance = makeInstance({}, { args: ['-e', script], shutdownTimeoutMs: 100, killGraceMs: 100 })
-    await expect(run(instance, 'goToDefinition')).rejects.toMatchObject({
-      name: 'LspError',
-      code: 'LSP_MALFORMED_RESPONSE',
-      message,
-    })
-  })
-
 })
 
 describe('LspInstance disposal', () => {
@@ -385,53 +312,24 @@ describe('LspInstance disposal', () => {
     await expect(instance.dispose()).resolves.toBeUndefined()
   })
 
-  it('awaits a surviving managed-range helper on every concurrent dispose', async ({ task }) => {
-    // Route through LocalSubprocessRuntime so Windows uses Job Object containment instead of the
-    // taskkill fallback, whose waitForExit observes only the direct server child.
-    await ctx.plugin(LocalSubprocessRuntime)
+  it('awaits a surviving process-tree helper on every concurrent dispose', async () => {
     const marker = join(root, 'helper.pid')
-    // Keep the SIGTERM survivor single-threaded on POSIX. Older systemd versions can fail
-    // to signal a scope while enumerating the exiting threads of a Node helper (systemd/systemd#33084).
-    const helper = process.platform === 'win32'
-      ? [process.execPath, '-e', 'process.on("SIGTERM", () => {}); process.stdout.write("ready"); setInterval(() => {}, 1000)']
-      : ['/bin/sh', '-c', 'trap "" TERM; echo ready; exec sleep 600']
-    const script = `
-      const { spawn } = require('node:child_process')
-      const { writeFileSync } = require('node:fs')
-      const [command, ...args] = ${JSON.stringify(helper)}
-      const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'ignore'] })
-      child.stdout.once('data', () => {
-        writeFileSync(${JSON.stringify(marker)}, String(child.pid))
-        ${RESPONDING_SERVER}
-      })
-    `
-    const instance = scriptInstance(
-      script,
-      { shutdownTimeoutMs: 100, killGraceMs: 100 },
-      spec => ctx.subprocess.spawn(spec),
-    )
+    const helper = 'process.on("SIGTERM",()=>{});setInterval(()=>{},1000);'
+    const script = 'const{spawn}=require("node:child_process");const{writeFileSync}=require("node:fs");'
+      + `const helper=spawn(process.execPath,["-e",${JSON.stringify(helper)}],{stdio:"ignore"});`
+      + `writeFileSync(${JSON.stringify(marker)},String(helper.pid));`
+      + RESPONDING_SERVER
+    const instance = scriptInstance(script, { shutdownTimeoutMs: 100, killGraceMs: 100 })
     await run(instance, 'goToDefinition')
     const helperPid = Number(await readFile(marker, 'utf8'))
-    const disposeAndCheck = async () => {
+    try {
+      const first = instance.dispose()
       await instance.dispose()
       expect(processAlive(helperPid)).toBe(false)
-    }
-    try {
-      expect(processAlive(helperPid)).toBe(true)
-      const outcomes = await Promise.allSettled([disposeAndCheck(), disposeAndCheck()])
-      for (const outcome of outcomes) {
-        if (outcome.status === 'rejected') throw outcome.reason
-      }
-    } catch (failure) {
-      if (processAlive(helperPid)) {
-        try {
-          process.kill(helperPid, 'SIGKILL')
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
-        }
-        await waitForProcessExit(helperPid, task.timeout)
-      }
-      throw failure
+      await first
+    } finally {
+      if (processAlive(helperPid)) process.kill(helperPid, 'SIGKILL')
+      await waitForProcessExit(helperPid)
     }
   })
 
@@ -474,10 +372,10 @@ async function waitForProcessExit(pid: number, timeoutMs = 3_000): Promise<void>
 }
 
 /** Write normally except for one method whose callback receives a deterministic transport error. */
-function failingWriter(method: string, failure = new Error(`fixture ${method} failure`)): ConnectionWriter {
+function failingWriter(method: string): ConnectionWriter {
   return (stdin, message, done) => {
     if ((message as { method?: unknown }).method === method) {
-      queueMicrotask(() => { done(failure) })
+      queueMicrotask(() => { done(new Error(`fixture ${method} failure`)) })
       return
     }
     stdin.write(encodeMessage(message), done)
@@ -485,10 +383,9 @@ function failingWriter(method: string, failure = new Error(`fixture ${method} fa
 }
 
 /** Wait until a fixture marker exists, bounded so a broken handshake cannot hang the test. */
-async function waitForFile(path: string, timeoutMs: number, signal: AbortSignal): Promise<void> {
+async function waitForFile(path: string, timeoutMs = 3000): Promise<void> {
   const started = Date.now()
   for (;;) {
-    signal.throwIfAborted()
     try {
       await readFile(path)
       return

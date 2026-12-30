@@ -4,17 +4,18 @@
  * @module @deepseek-ai/dsh-file-reference
  */
 
-import { type Context } from '@deepseek-ai/cordis'
+import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 
 import type { FileReferenceCandidate } from './types.ts'
 
 export { activeAtToken, formatFileMention } from './grammar.ts'
-export type { ActiveAtToken, FileReferenceCandidate } from './types.ts'
+export type { ActiveAtToken } from './grammar.ts'
+export type { FileReferenceCandidate } from './types.ts'
 
 /** Model guidance for path-only references selected by a user interface. */
-export const FILE_REFERENCE_PROMPT = 'Tokens prefixed with @ are paths the user explicitly referenced. Relative paths resolve from the workspace root; absolute paths identify files or directories on the host. A trailing slash marks a directory: list it when its contents matter. Anything else is a file: use the read tool when its contents are needed, and do not claim to have inspected it before reading. @"..." quotes a path containing spaces.'
+export const FILE_REFERENCE_PROMPT = 'Paths prefixed with @ are files explicitly referenced by the user. Use the read tool when their contents are needed; do not claim to have inspected a file before reading it.'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -22,10 +23,7 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-/**
- * Host capability for cancellable file-reference discovery. The seam owns the
- * `fileReferences` Remote namespace, so every provider exports it.
- */
+/** Host capability for cancellable file-reference discovery. */
 export abstract class FileReferenceService extends TypertRemoteService {
   constructor(ctx: Context) {
     super(ctx, 'fileReferences')
@@ -45,14 +43,15 @@ export abstract class FileReferenceService extends TypertRemoteService {
   ): Promise<FileReferenceCandidate[]>
 
   /**
-   * Remote face of {@link FileReferenceService.list}, exported as `fileReferences/list`.
-   * @param agent - target agent resolved from the Session identity on the wire.
+   * Remote face of {@link list}; the decorator cannot mark the abstract
+   * member, so this concrete adapter carries the identical contract.
+   * @param agent - target agent whose session cwd bounds discovery.
    * @param query - path text following `@` or `@"`.
    * @param signal - caller cancellation.
-   * @returns deterministic path-only candidates from the active provider.
+   * @returns deterministic path-only candidates.
    */
   @Remote('list')
-  remoteList(
+  remoteExportList(
     agent: Agent,
     query: string,
     signal: AbortSignal,

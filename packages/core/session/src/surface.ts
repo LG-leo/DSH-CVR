@@ -2,54 +2,17 @@
  * Surface layer on top of the session event log: an ordered view of events
  * that produce LLM messages. The append-only log remains the source of truth.
  *
- * Browser-safe: `types.ts` re-exports this module and web clients import that
- * entry, so it must stay free of `node:` imports (they break the vite bundle).
+ * Browser-safe: web clients consume this subpath export, so it must stay free
+ * of `node:` imports (they break the vite bundle).
  *
  * @module @deepseek-ai/dsh-session/surface
  */
 
 import type { Message } from '@deepseek-ai/dsh-llm'
-import { KNOWN_SESSION_EVENT_TYPES } from './known-event-types.ts'
-import type {
-  SessionEvent,
-  SessionEventType,
-  SessionLogOffset,
-  SessionSeq,
-  SurfaceEvent,
-  SurfaceOp,
-} from './types.ts'
-
-/** Readonly history immediately before a message-projection event. */
-export interface SessionMessageProjectionContext {
-  /** Current message-producing event sequences in model-visible order. */
-  nodes: readonly SessionSeq[]
-  /** Contiguous event window; entries at or beyond the candidate seq are not committed inputs. */
-  events: readonly SessionEvent[]
-  /** Absolute sequence of the window's first event. */
-  baseSeq: SessionLogOffset
-  /** Previously projected messages keyed by their original event sequences. */
-  messages: ReadonlyMap<SessionSeq, Message>
-}
-
-/** Pure interpretation of one plugin-owned event that changes existing message content. */
-export interface SessionMessageProjection<T extends SessionEventType = SessionEventType> {
-  /** Event interpreted by this definition; declare it with `@messageProjection` in SessionEventMap. */
-  type: T
-  /**
-   * Validate the complete durable decision before returning any updates. Preserve
-   * message identities and publish immutable copies without mutating the input.
-   * @param event - candidate event, not yet applied to the supplied history.
-   * @param context - history preceding this decision.
-   * @returns changed current messages keyed by their original sequences.
-   * @throws when the durable decision cannot be applied to this history.
-   */
-  project(event: SessionEvent<T>, context: SessionMessageProjectionContext): ReadonlyMap<SessionSeq, Message>
-}
+import type { SessionEvent, SurfaceEvent, SurfaceEventType, SurfaceOp } from './types.ts'
 
 /** Runtime counterpart of the message-producing event union. */
 const SURFACE_EVENT_TYPES = new Set<string>([
-  'system/message',
-  'developer/message',
   'user/message',
   'assistant/message',
   'tool/result',
@@ -58,7 +21,7 @@ const SURFACE_EVENT_TYPES = new Set<string>([
 /**
  * Whether an event type can join the model-visible surface.
  * @param type - event type to test.
- * @returns true for one of the message-producing event types.
+ * @returns true for one of the three message-producing event types.
  */
 export function isSurfaceEligibleType(type: string): boolean {
   return SURFACE_EVENT_TYPES.has(type)
@@ -71,8 +34,7 @@ export function isSurfaceEligibleType(type: string): boolean {
  */
 export function isSurfaceEvent(event: SessionEvent): event is SurfaceEvent {
   if (!SURFACE_EVENT_TYPES.has(event.type)) return false
-  const candidate: { surfaceOp?: unknown } = event
-  return candidate.surfaceOp !== undefined
+  return (event as SessionEvent<SurfaceEventType>).surfaceOp !== undefined
 }
 
 /**
@@ -107,37 +69,37 @@ export function isReplacementSurfaceEvent(
 
 /**
  * Project a single event into the LLM message it derives to, or null when it
- * produces none — a non-surface event (attempt, boundary, log-only record) or an
- * empty-content system, developer, or assistant message. A caller
- * reconstructing model input supplies the same prefix's `projectedMessages`
- * from `foldSurface`; without that map this function reads original
- * event content. Session instance methods apply the live projection. Messages
- * are immutable and unchanged content retains its durable identity.
+ * produces none — a non-surface event (chunk, boundary, log-only record) or an
+ * empty-content assistant/message (which exists only to host usage). This is
+ * THE per-node projection rule: `Session.deriveMessages` folds it over the
+ * live surface, external reconstructors and pure projections fold the same
+ * function over a log prefix's surface to rebuild the exact messages any
+ * request was built from. The returned message is the already frozen message
+ * nested in the event wrapper and shared by delivery, durable history, and
+ * model requests.
  * @param event - the event to project.
- * @param projectedMessages - message projections from the same log prefix's surface fold.
  * @returns the derived message, or null when the event produces none.
  */
-export function deriveEventMessage(
-  event: SessionEvent,
-  projectedMessages?: ReadonlyMap<SessionSeq, Message>,
-): Message | null {
-  const projected = projectedMessages?.get(event.seq)
-  if (projected !== undefined) return projected
+export function deriveEventMessage(event: SessionEvent): Message | null {
   // Intentionally non-exhaustive: only message-producing events derive
-  // history; turn/step boundaries, failed attempts, and errors are trace/replay
+  // history; turn/step boundaries, chunks, usage, and errors are trace/replay
   // data.
   switch (event.type) {
-    // Ordinary prompts and injected context retain producer-owned framing.
-    // See Derived history in packages/core/session/README.md.
+    // Ordinary prompts and injected context project in user role: the event's
+    // model-facing content stays verbatim. Do NOT re-add per-type framing
+    // (e.g. `<context>`) here: framing is caller-owned — a producer bakes it
+    // into `content`, as agent-instructions does with `<system-reminder>` — or,
+    // if reintroduced, must be driven by the event `meta` map and a dedicated
+    // renderer, keeping this projection a verbatim pass-through. See the
+    // deferred design note in
+    // ../../../../.agents/notes/implemented/simplification/2026-07-20-unwrap-injected-content-envelopes.md
     case 'user/message': {
       return event.data
     }
-    // Empty system and developer nodes retain their surface positions without
-    // adding wire messages. An empty assistant event hosts a max-tokens step's
-    // usage and must not inject a content-less turn into the provider transcript.
-    case 'system/message':
-    case 'developer/message':
     case 'assistant/message': {
+      // Skip an empty-content assistant/message: it exists only to host a
+      // max-tokens step's usage and must not inject a content-less assistant
+      // turn into the provider transcript.
       if (event.data.message.content.length === 0) return null
       return event.data.message
     }
@@ -145,127 +107,66 @@ export function deriveEventMessage(
       return event.data.message
     }
     default:
-      // A non-surface event (boundary, attempt, log-only record) projects to
+      // A non-surface event (boundary, chunk, log-only record) projects to
       // no message. Merge-extensible union: no assertNever here.
       return null
-  }
-}
-
-/** Whether a payload field is a JSON object rather than an array or scalar. */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-/**
- * Reject noncanonical request-header fields, developer roles/content, and contradictory tool failure metadata.
- * This does not validate complete event payloads or embedded provider streams.
- * @param event - event whose locally related payload fields are inspected.
- * @param subject - event location to include in validation errors.
- * @throws when request-header fields, developer roles/content, or tool failure metadata are invalid.
- */
-export function validateSessionEventData(
-  event: Pick<SessionEvent, 'type' | 'data'>,
-  subject: string,
-): void {
-  const data: unknown = event.data
-  if (SURFACE_EVENT_TYPES.has(event.type) && isRecord(data)) {
-    const message = event.type === 'user/message' ? data : data['message']
-    if (isRecord(message)) {
-      if ((event.type === 'developer/message') !== (message['role'] === 'developer')) {
-        throw new Error(`${subject} developer/message and developer role must occur together`)
-      }
-      if (message['role'] !== 'developer' && Array.isArray(message['content'])
-        && message['content'].some((block: unknown) => isRecord(block)
-          && (block['type'] === 'tool-addition' || block['type'] === 'tool-removal'))) {
-        throw new Error(`${subject} tool-change blocks require developer role`)
-      }
-      if (event.type === 'developer/message' && Array.isArray(message['content'])) {
-        let hasAdditions = false
-        for (const block of message['content']) {
-          if (!isRecord(block) || (block['type'] !== 'tool-addition' && block['type'] !== 'tool-removal')) continue
-          if (typeof block['toolName'] !== 'string' || block['toolName'].length === 0) {
-            throw new Error(`${subject} ${block['type']} requires a nonempty toolName`)
-          }
-          if (block['type'] === 'tool-addition') {
-            hasAdditions = true
-            if (Object.hasOwn(block, 'tool')) throw new Error(`${subject} tool-addition must omit inline tool definitions`)
-          }
-        }
-        if (hasAdditions ? !isEventSeq(data['headerSeq']) : Object.hasOwn(data, 'headerSeq')) {
-          throw new Error(`${subject} requires headerSeq exactly when tool additions are present`)
-        }
-      }
-    }
-  }
-  if (event.type === 'request/header') {
-    if (!isRecord(data)) throw new Error(`${subject} data must be an object`)
-    const header = data['header']
-    if (!isRecord(header)) throw new Error(`${subject} header must be an object`)
-    if (Object.hasOwn(header, 'system')) throw new Error(`${subject} must omit header.system; use system/message`)
-    if (Array.isArray(header['tools']) && header['tools'].length === 0) {
-      throw new Error(`${subject} must omit empty tools`)
-    }
-    const defaults = header['adapterDefaults']
-    if (isRecord(defaults) && Object.keys(defaults).length === 0) {
-      throw new Error(`${subject} must omit empty adapterDefaults`)
-    }
-  } else if (event.type === 'tool/result') {
-    if (!isRecord(data)) throw new Error(`${subject} data must be an object`)
-    if (data['error'] === undefined) return
-    const message = data['message']
-    if (!isRecord(message) || message['isError'] !== true) {
-      throw new Error(`${subject} error requires message.isError === true`)
-    }
   }
 }
 
 /** One replacement operation observed while folding a session surface. */
 export interface SurfaceFoldReplacement {
   /** Seq of the event that replaced the prior surface range. */
-  seq: SessionSeq
+  seq: number
   /** Declared inclusive start seq of the replaced surface range. */
-  start: SessionSeq
+  start: number
   /** Declared inclusive end seq of the replaced surface range. */
-  end: SessionSeq
+  end: number
   /** Actual surface entries removed by the operation, in surface order. */
-  shadowedSeqs: SessionSeq[]
+  shadowedSeqs: number[]
 }
 
 /** Complete result of replaying the surface operations in a session log. */
 export interface SurfaceFoldResult {
   /** Current surface event sequences in model-visible order. */
-  nodes: SessionSeq[]
+  nodes: number[]
   /** Replacement operations in event order. */
   replacements: SurfaceFoldReplacement[]
-  /** Immutable projected messages, keyed by their original event sequences. */
-  projectedMessages: ReadonlyMap<SessionSeq, Message>
-}
-
-/** One system node on the current surface, including an empty head. */
-export interface SystemSurfaceNode {
-  readonly seq: SessionSeq
-  /** Whether the logged content array has no blocks; a node with empty text blocks is not empty. */
-  readonly isEmpty: boolean
 }
 
 /** Readonly live projection of the message-producing session events. */
 export interface SessionSurface {
   /** Current surface event sequences in model-visible order. */
-  readonly nodes: readonly SessionSeq[]
-  /** Current system nodes in surface order, scanned from the surface on each read; citations do not affect membership. */
-  readonly systemNodes: readonly SystemSurfaceNode[]
+  readonly nodes: readonly number[]
   /** Monotonic count of committed positional replacements. */
   readonly replaceGeneration: number
-  /** Monotonic count of committed replacements and plugin-owned message changes. */
-  readonly contentGeneration: number
+}
+
+/** Mutable state shared by complete and incremental folds. */
+interface SurfaceFoldState {
+  nodes: number[]
+  replaceGeneration: number
+}
+
+/** A validated replacement transition that has not mutated fold state yet. */
+interface SurfaceReplacePlan extends SurfaceFoldReplacement {
+  kind: 'replace'
+  startIdx: number
+  endIdx: number
+}
+
+/** One validated surface transition that has not mutated fold state yet. */
+type SurfacePlan =
+  | { kind: 'append'; seq: number }
+  | SurfaceReplacePlan
+
+/** Create an empty surface fold state. */
+function createFoldState(): SurfaceFoldState {
+  return { nodes: [], replaceGeneration: 0 }
 }
 
 /** Whether a runtime value is a non-negative safe event sequence. */
-function isEventSeq(value: unknown): value is SessionSeq {
-  return typeof value === 'number'
-    && Number.isSafeInteger(value)
-    && value >= 0
-    && !Object.is(value, -0)
+function isEventSeq(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
 
 /** Whether a runtime value is the exact positional-replacement shape. */
@@ -273,19 +174,17 @@ function isReplaceOp(value: object): value is Extract<SurfaceOp, { op: 'replace'
   const op = value as Record<string, unknown>
   return Object.keys(op).length === 3
     && Object.hasOwn(op, 'op')
-    && Object.hasOwn(op, 'startSeq')
-    && Object.hasOwn(op, 'endSeq')
+    && Object.hasOwn(op, 'start')
+    && Object.hasOwn(op, 'end')
     && op['op'] === 'replace'
-    && isEventSeq(op['startSeq'])
-    && isEventSeq(op['endSeq'])
+    && isEventSeq(op['start'])
+    && isEventSeq(op['end'])
 }
 
 /** Validate event-local surface eligibility and return its operation. */
 function surfaceOpOf(event: SessionEvent): SurfaceOp | undefined {
-  const raw: { surfaceOp?: unknown; sourceEventSeqs?: unknown } = event
+  const raw = event as SessionEvent & { surfaceOp?: unknown; sourceEventSeqs?: unknown }
   if (!isSurfaceEligibleType(event.type)) {
-    // Unknown ignorable records retain opaque metadata without affecting history.
-    if (!KNOWN_SESSION_EVENT_TYPES.has(event.type) && event.ignorable === true) return
     if (raw.surfaceOp !== undefined) {
       throw new Error(`session event "${event.type}" is not surface-eligible and cannot carry surfaceOp`)
     }
@@ -308,29 +207,21 @@ function surfaceOpOf(event: SessionEvent): SurfaceOp | undefined {
   return op
 }
 
-/**
- * Validate cited source-event seqs against prior log entries and the replacement range.
- * @param event - event whose `sourceEventSeqs` is inspected.
- * @param shadowedSeqs - surface nodes a replacement removes; empty when only the format is checked.
- * @throws when the list is malformed, cites the event itself or a later event, or omits a shadowed node.
- */
-export function assertSourceEventReferences(
+/** Validate cited source-event seqs against prior log entries and the replacement range. */
+function assertProvenance(
   event: SessionEvent,
-  shadowedSeqs: readonly SessionSeq[],
+  shadowedSeqs: readonly number[],
 ): void {
-  const raw: unknown = event.sourceEventSeqs
-  if (event.type === 'assistant/message' && raw !== undefined) {
-    throw new Error('assistant/message embeds its source stream and cannot carry sourceEventSeqs')
-  }
-  const sources = new Set<SessionSeq>()
+  const raw = (event as SessionEvent & { sourceEventSeqs?: unknown }).sourceEventSeqs
+  const sources = new Set<number>()
   if (raw !== undefined) {
     if (!Array.isArray(raw)) {
       throw new Error(`sourceEventSeqs on event at seq ${event.seq} must be an array when present`)
     }
-    if (raw.length === 0) {
-      throw new Error('sourceEventSeqs must not be empty')
+    if (raw.length === 0 && event.type !== 'assistant/message') {
+      throw new Error('sourceEventSeqs must not be empty except on assistant/message')
     }
-    let nonEarlierSource: SessionSeq | undefined
+    let nonEarlierSource: number | undefined
     for (const source of raw) {
       if (!isEventSeq(source)) {
         throw new Error(`session event "${event.type}" sourceEventSeqs must densely contain non-negative safe integers`)
@@ -351,19 +242,219 @@ export function assertSourceEventReferences(
   }
 }
 
-/**
- * Validate one event's surface metadata without checking membership in a log or surface.
- * @param event - event whose marker and source sequence values are inspected.
- * Unknown ignorable records retain opaque metadata and never change the surface.
- * @returns the validated operation, or undefined for a log-only or unknown ignorable event.
- * @throws when metadata violates event-local eligibility, marker, or source-sequence rules.
- */
-export function validateSurfaceMetadata(event: SessionEvent): SurfaceOp | undefined {
-  const op = surfaceOpOf(event)
-  if (op !== undefined && op !== 'append'
-    && (op.startSeq >= event.seq || op.endSeq >= event.seq)) {
-    throw new Error(`surface replace at seq ${event.seq}: startSeq and endSeq must reference earlier events`)
+/** Locate one replacement range without mutating the current fold state. */
+function replacementRange(
+  state: SurfaceFoldState,
+  op: Extract<SurfaceOp, { op: 'replace' }>,
+): Pick<SurfaceReplacePlan, 'startIdx' | 'endIdx' | 'shadowedSeqs'> {
+  const startIdx = state.nodes.indexOf(op.start)
+  if (startIdx === -1) {
+    throw new Error(`surface replace: start seq ${op.start} not found in surface`)
   }
-  if (op !== undefined) assertSourceEventReferences(event, [])
-  return op
+  const endIdx = state.nodes.indexOf(op.end)
+  if (endIdx === -1) {
+    throw new Error(`surface replace: end seq ${op.end} not found in surface`)
+  }
+  if (startIdx > endIdx) {
+    throw new Error(`surface replace: start seq ${op.start} (index ${startIdx}) is after end seq ${op.end} (index ${endIdx})`)
+  }
+  return {
+    startIdx,
+    endIdx,
+    shadowedSeqs: state.nodes.slice(startIdx, endIdx + 1),
+  }
+}
+
+/**
+ * Deep structural equality over the session-event JSON value domain
+ * (null/boolean/number/string, arrays, plain objects). Replaces
+ * `node:util`'s isDeepStrictEqual to keep this module browser-safe.
+ */
+function isDeepEqualJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
+    return a.every((item, i) => isDeepEqualJson(item, b[i]))
+  }
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false
+  const aKeys = Object.keys(a)
+  const bRecord = b as Record<string, unknown>
+  if (aKeys.length !== Object.keys(b).length) return false
+  return aKeys.every(key => Object.hasOwn(b, key) && isDeepEqualJson((a as Record<string, unknown>)[key], bRecord[key]))
+}
+
+/** Restrict a tool-result replacement to one current result's content. */
+function assertToolResultRewrite(
+  event: SessionEvent,
+  shadowedSeqs: readonly number[],
+  events: readonly SessionEvent[],
+  baseSeq: number,
+): void {
+  if (event.type !== 'tool/result') return
+  if (shadowedSeqs.length !== 1) {
+    throw new Error('tool/result surface replacement must rewrite exactly one current node')
+  }
+  for (const originalSeq of shadowedSeqs) {
+    const original = events[originalSeq - baseSeq]
+    if (original?.type !== 'tool/result') {
+      throw new Error('tool/result surface replacement must target a current tool/result')
+    }
+    const originalRest = { ...original.data } as Record<string, unknown>
+    const replacementRest = { ...event.data } as Record<string, unknown>
+    const originalResult = original.data.message.content[0]
+    const replacementResult = event.data.message.content[0]
+    originalRest['message'] = {
+      ...original.data.message,
+      content: [{ ...originalResult, content: null }],
+    }
+    replacementRest['message'] = {
+      ...event.data.message,
+      content: [{ ...replacementResult, content: null }],
+    }
+    if (!isDeepEqualJson(originalRest, replacementRest)) {
+      throw new Error('tool/result surface replacement may change only content')
+    }
+  }
+}
+
+/** Validate one event at its replay boundary and prepare its atomic fold transition. */
+function planSurfaceEvent(
+  state: SurfaceFoldState,
+  event: SessionEvent,
+  expectedSeq: number,
+  events: readonly SessionEvent[],
+  baseSeq: number,
+): SurfacePlan | undefined {
+  if (event.seq !== expectedSeq) {
+    throw new Error(`session event seq ${event.seq} is not contiguous; expected ${expectedSeq}`)
+  }
+  const surfaceOp = surfaceOpOf(event)
+  if (surfaceOp === undefined) return
+  if (surfaceOp === 'append') {
+    assertProvenance(event, [])
+    return { kind: 'append', seq: event.seq }
+  }
+  const range = replacementRange(state, surfaceOp)
+  assertProvenance(event, range.shadowedSeqs)
+  assertToolResultRewrite(event, range.shadowedSeqs, events, baseSeq)
+  return {
+    kind: 'replace',
+    seq: event.seq,
+    start: surfaceOp.start,
+    end: surfaceOp.end,
+    ...range,
+  }
+}
+
+/** Apply one event and return replacement metadata only when one occurred. */
+function applySurfaceEvent(
+  state: SurfaceFoldState,
+  event: SessionEvent,
+  expectedSeq: number,
+  events: readonly SessionEvent[],
+  baseSeq: number,
+): SurfaceFoldReplacement | undefined {
+  const plan = planSurfaceEvent(state, event, expectedSeq, events, baseSeq)
+  return applySurfacePlan(state, plan)
+}
+
+/** Commit one previously validated surface transition. */
+function applySurfacePlan(
+  state: SurfaceFoldState,
+  plan: SurfacePlan | undefined,
+): SurfaceFoldReplacement | undefined {
+  if (plan?.kind === 'append') {
+    state.nodes.push(plan.seq)
+  } else if (plan?.kind === 'replace') {
+    state.nodes.splice(plan.startIdx, plan.endIdx - plan.startIdx + 1, plan.seq)
+    state.replaceGeneration += 1
+  }
+  if (plan?.kind !== 'replace') return
+  return {
+    seq: plan.seq,
+    start: plan.start,
+    end: plan.end,
+    shadowedSeqs: plan.shadowedSeqs,
+  }
+}
+
+/**
+ * Replay a complete session log through the canonical surface fold.
+ * @param events - session events in contiguous seq order.
+ * @returns detached current sequences and replacement history.
+ * @throws when an event violates surface metadata, source-event references, range, or tool-result rewrite rules.
+ */
+export function foldSurface(events: readonly SessionEvent[]): SurfaceFoldResult {
+  const state = createFoldState()
+  const replacements: SurfaceFoldReplacement[] = []
+  for (const [index, event] of events.entries()) {
+    const replacement = applySurfaceEvent(state, event, index, events, 0)
+    if (replacement !== undefined) replacements.push(replacement)
+  }
+  return { nodes: [...state.nodes], replacements }
+}
+
+/** Incremental ordered surface view and append-boundary validator. */
+export class SurfaceManager implements SessionSurface {
+  /** Shared transition state; replacement history is not retained. */
+  private _state = createFoldState()
+  /** Last processed absolute seq. */
+  private _lastProcessedSeq: number
+  /** Candidate already validated by `validateNext`, pending exact log admission. */
+  private _pendingPlan: { event: SessionEvent; expectedSeq: number; plan: SurfacePlan | undefined } | undefined
+
+  /**
+   * @param log - Contiguous complete log or loaded event window.
+   * @param baseSeq - Absolute sequence of the window's first event.
+   */
+  constructor(
+    private log: readonly SessionEvent[],
+    private readonly baseSeq = 0,
+  ) {
+    this._lastProcessedSeq = baseSeq - 1
+  }
+
+  /**
+   * Validate the next candidate without mutating the committed surface.
+   * @param event - candidate event that has not entered the log yet.
+   */
+  validateNext(event: SessionEvent): void {
+    if (this._lastProcessedSeq < this.baseSeq + this.log.length - 1) this._processDelta()
+    const expectedSeq = this.baseSeq + this.log.length
+    this._pendingPlan = {
+      event,
+      expectedSeq,
+      plan: planSurfaceEvent(this._state, event, expectedSeq, this.log, this.baseSeq),
+    }
+  }
+
+  /** Monotonic count of folded positional replacements. */
+  get replaceGeneration(): number {
+    if (this._lastProcessedSeq < this.baseSeq + this.log.length - 1) this._processDelta()
+    return this._state.replaceGeneration
+  }
+
+  /** Surface event sequences in model-visible order. */
+  get nodes(): readonly number[] {
+    if (this._lastProcessedSeq < this.baseSeq + this.log.length - 1) this._processDelta()
+    return this._state.nodes
+  }
+
+  /** Fold events appended since the previous access. */
+  private _processDelta(): void {
+    const tailSeq = this.baseSeq + this.log.length - 1
+    for (let seq = this._lastProcessedSeq + 1; seq <= tailSeq; seq++) {
+      const index = seq - this.baseSeq
+      // oxlint-disable-next-line typescript/no-non-null-assertion -- bounded by the loop condition
+      const event = this.log[index]!
+      const pending = this._pendingPlan
+      if (pending?.event === event && pending.expectedSeq === seq) {
+        applySurfacePlan(this._state, pending.plan)
+      } else {
+        applySurfaceEvent(this._state, event, seq, this.log, this.baseSeq)
+      }
+      if (pending !== undefined && pending.expectedSeq <= seq) this._pendingPlan = undefined
+      this._lastProcessedSeq = seq
+    }
+  }
 }

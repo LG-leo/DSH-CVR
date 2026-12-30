@@ -8,7 +8,6 @@
  * CALLING fiber, so disposing it must remove them (HMR safety).
  */
 import { Context } from '@deepseek-ai/cordis'
-import { brandString } from '@deepseek-ai/dsh-brand'
 import { describe, expect, it, vi } from 'vitest'
 import type { FC } from 'react'
 import type {
@@ -17,7 +16,7 @@ import type {
   CordisDynamicPluginRunId,
   DynamicCordisPackage,
 } from '@deepseek-ai/dsh-api-remotes/client'
-import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
+import { SlotRegistry } from '@deepseek-ai/dsh-client-runtime/client'
 import { dynamicCordisContext } from '../src/client/guard.ts'
 import type { DynamicCordisSlotLedgerRow } from '../src/client/guard.ts'
 
@@ -26,9 +25,9 @@ const C: FC<object> = () => null
 /** The exact running package carried by a Client dispatch. */
 function pkg(): DynamicCordisPackage {
   return {
-    pluginId: brandString<CordisDynamicPluginId>('dyn-1'),
-    packageId: brandString<CordisDynamicPackageId>('pkg-1'),
-    pluginRunId: brandString<CordisDynamicPluginRunId>('run-1'),
+    pluginId: 'dyn-1' as CordisDynamicPluginId,
+    packageId: 'pkg-1' as CordisDynamicPackageId,
+    pluginRunId: 'run-1' as CordisDynamicPluginRunId,
     name: 'demo',
   }
 }
@@ -127,7 +126,7 @@ describe('facade surface', () => {
     expect('slots' in bench.facade).toBe(true)
     expect('registry' in bench.facade).toBe(false)
     expect(Symbol.iterator in bench.facade).toBe(false)
-    expect((bench.facade as Record<symbol, unknown>)[Symbol.iterator]).toBeUndefined()
+    expect((bench.facade as unknown as Record<symbol, unknown>)[Symbol.iterator]).toBeUndefined()
     expect(() => { bench.facade.slots = 1 }).toThrow(/dynamic ctx is read-only/)
   })
 
@@ -144,15 +143,6 @@ describe('facade surface', () => {
   it('passes a primitive service through untouched', async () => {
     const bench = await boot(['flag'], { flag: 'on' })
     expect(bench.facade.flag).toBe('on')
-  })
-
-  it('resolves a legacy dot-separated declaration and property read (P19)', async () => {
-    // Cordis normalizes the declaration to `probe:child`; the façade must
-    // normalize the requested property name the same way before gating it.
-    const bench = await boot(['probe.child'], { 'probe.child': { ping: () => 'pong' } })
-    const child = bench.facade['probe.child'] as { ping(): string }
-    expect(child.ping()).toBe('pong')
-    expect('probe.child' in bench.facade).toBe(true)
   })
 })
 
@@ -179,22 +169,6 @@ describe('slots seat', () => {
     slots.register({ name: 'root', priority: 5 }, C)
     spec.mockRestore()
     expect(bench.ledger).toEqual([{ slot: 'root', priority: 5 }])
-  })
-
-  it('ledgers and claims Factory definitions without assigning Slot priority', async () => {
-    const bench = await boot(['slots'])
-    const slots = bench.facade.slots as {
-      registerFactory(options: object, component: unknown): () => void
-    }
-    slots.registerFactory({ name: 'guard.factory', scope: 'root' }, C)
-
-    expect(bench.ledger).toEqual([{ slot: 'factory:guard.factory', priority: undefined }])
-    expect(bench.claimed).toEqual([C])
-    expect(bench.slots.snapshot('factory:guard.factory')).toMatchObject([{
-      type: 'factory', name: 'guard.factory', scope: 'root',
-    }])
-    await bench.dispose()
-    expect(bench.slots.snapshot('factory:guard.factory')).toEqual([])
   })
 
   it('rejects a malformed register call before touching the registry', async () => {

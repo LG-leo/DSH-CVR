@@ -8,7 +8,6 @@ import email
 import json
 import os
 import re
-import runpy
 import shutil
 import stat
 import subprocess
@@ -20,11 +19,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SDK_DISTRIBUTION = "deepseek-harness-sdk"
 RUNTIME_DISTRIBUTION = "deepseek-harness-runtime-bin"
-# The runtime project is owned by the PyPI organization.
-PYPI_WHEEL_LIMITS = {
-    SDK_DISTRIBUTION: 100 * 1024**2,
-    RUNTIME_DISTRIBUTION: 200 * 1024**2,
-}
 PLATFORM_MANIFEST = ROOT / "python" / "sdk-runtime" / "platforms.json"
 
 
@@ -53,17 +47,9 @@ def load_platforms(path: Path = PLATFORM_MANIFEST) -> dict[str, tuple[str, str]]
 PLATFORMS = load_platforms()
 
 
-def wheel_filename(distribution: str, version: str, platform_tag: str) -> str:
-    """Return the release wheel filename for a distribution and platform tag."""
-    return f"{distribution.replace('-', '_')}-{version}-py3-none-{platform_tag}.whl"
-
-
-def runtime_filenames(executable_name: str) -> tuple[str, ...]:
-    """Return the exact platform payload names for one runtime executable."""
-    if executable_name.endswith(".exe"):
-        return (executable_name, f"{executable_name.removesuffix('.exe')}-rg.exe")
-    names = (executable_name, f"{executable_name}-rg")
-    return (*names, f"{executable_name}-spawn-helper") if "-macos-" in executable_name else names
+def runtime_suffixes(executable_name: str) -> tuple[str, ...]:
+    suffixes = ("", "-rg")
+    return (*suffixes, "-spawn-helper") if "-macos-" in executable_name else suffixes
 
 
 def main() -> None:
@@ -93,12 +79,12 @@ def main() -> None:
         if args.package == "sdk":
             stage_sdk(staging, wheel_version)
             environment = None
-            expected = output_dir / wheel_filename(SDK_DISTRIBUTION, wheel_version, "any")
+            expected = output_dir / f"deepseek_harness_sdk-{wheel_version}-py3-none-any.whl"
         else:
             platform_tag, executable_name = PLATFORMS[args.platform]
             stage_runtime(staging, wheel_version, args.runtime_exe.resolve(), executable_name)
             environment = {"DSH_RUNTIME_PLATFORM_TAG": platform_tag}
-            expected = output_dir / wheel_filename(RUNTIME_DISTRIBUTION, wheel_version, platform_tag)
+            expected = output_dir / f"deepseek_harness_runtime_bin-{wheel_version}-py3-none-{platform_tag}.whl"
         command = ["uv", "build", "--wheel", "--out-dir", str(output_dir), str(staging)]
         subprocess.run(command, cwd=ROOT, env=None if environment is None else {**os.environ, **environment}, check=True)
     if not expected.is_file():
@@ -154,21 +140,18 @@ def validate_release_tag(tag: str | None, version: str) -> None:
 
 
 def copy_package(source: Path, destination: Path) -> None:
-    generated_parent = source / "src" / "deepseek_harness_runtime"
-    ignore_files = shutil.ignore_patterns(
-        ".venv", ".pytest_cache", "__pycache__", "*.pyc", "dist", "node_modules",
-    )
-
-    def ignore(directory: str, names: list[str]) -> set[str]:
-        ignored = ignore_files(directory, names)
-        if Path(directory) == generated_parent:
-            ignored.add("runtime")
-        return ignored
-
     shutil.copytree(
         source,
         destination,
-        ignore=ignore,
+        ignore=shutil.ignore_patterns(
+            ".venv",
+            ".pytest_cache",
+            "__pycache__",
+            "*.pyc",
+            "dist",
+            "node_modules",
+            "dsh-jsonrpc-agent-pkg-*",
+        ),
     )
 
 
@@ -222,45 +205,13 @@ def stage_sdk(destination: Path, version: str) -> None:
 
 
 def stage_runtime(destination: Path, version: str, executable: Path, executable_name: str) -> None:
-    if executable.name != executable_name:
-        raise ValueError(
-            f"runtime executable must be named {executable_name}, got {executable.name}"
-        )
     copy_package(ROOT / "python" / "sdk-runtime", destination)
     stage_license_files(destination, include_notices=True)
     rewrite_version(destination / "pyproject.toml", version)
     runtime_dir = destination / "src" / "deepseek_harness_runtime" / "runtime"
     runtime_dir.mkdir(parents=True, exist_ok=True)
-    source_directory = executable.parent
-    for filename in runtime_filenames(executable_name):
-        shutil.copy2(source_directory / filename, runtime_dir / filename)
-    resources = executable_name.removeprefix("deepseek-harness-sdk-runtime-").removesuffix(".exe")
-    # Wheels materialize interpreter aliases because pip does not restore symlinks.
-    shutil.copytree(source_directory / resources, runtime_dir / resources)
-
-
-def verify_wheel_size(wheel: Path, distribution: str) -> None:
-    """Reject a wheel above its PyPI project's per-file limit."""
-    size = wheel.stat().st_size
-    limit = PYPI_WHEEL_LIMITS[distribution]
-    if size > limit:
-        raise RuntimeError(f"{wheel} is {size} bytes and exceeds the PyPI single-file limit of {limit} bytes")
-
-
-def verify_release_contents(directory: Path, version: str) -> None:
-    """Verify the downloaded release contains the expected wheels within their upload limits."""
-    expected = {
-        wheel_filename(RUNTIME_DISTRIBUTION, version, tag): RUNTIME_DISTRIBUTION
-        for tag, _ in PLATFORMS.values()
-    }
-    expected[wheel_filename(SDK_DISTRIBUTION, version, "any")] = SDK_DISTRIBUTION
-    actual = {wheel.name for wheel in directory.glob("*.whl") if not wheel.is_symlink() and wheel.is_file()}
-    missing = sorted(expected.keys() - actual)
-    unexpected = sorted(actual - expected.keys())
-    if missing or unexpected:
-        raise RuntimeError(f"{directory} has missing wheels {missing} and unexpected wheels {unexpected}")
-    for filename, distribution in expected.items():
-        verify_wheel_size(directory / filename, distribution)
+    for suffix in runtime_suffixes(executable_name):
+        shutil.copy2(Path(f"{executable}{suffix}"), runtime_dir / f"{executable_name}{suffix}")
 
 
 def verify_wheel(
@@ -270,18 +221,16 @@ def verify_wheel(
     platform: tuple[str, str] | None,
 ) -> None:
     expected_tag = "py3-none-any" if platform is None else f"py3-none-{platform[0]}"
-    expected_distribution = SDK_DISTRIBUTION if package == "sdk" else RUNTIME_DISTRIBUTION
-    verify_wheel_size(wheel, expected_distribution)
-    dist_info = f"{expected_distribution.replace('-', '_')}-{version}.dist-info"
     with zipfile.ZipFile(wheel) as archive:
-        wheel_metadata_path = f"{dist_info}/WHEEL"
-        metadata_path = f"{dist_info}/METADATA"
+        wheel_metadata_path = next(name for name in archive.namelist() if name.endswith(".dist-info/WHEEL"))
+        metadata_path = next(name for name in archive.namelist() if name.endswith(".dist-info/METADATA"))
         wheel_metadata = email.message_from_bytes(archive.read(wheel_metadata_path))
         metadata = email.message_from_bytes(archive.read(metadata_path))
         if wheel_metadata.get_all("Tag") != [expected_tag]:
             raise RuntimeError(f"{wheel} has wrong WHEEL tags: {wheel_metadata.get_all('Tag')}")
         if metadata.get("Version") != version:
             raise RuntimeError(f"{wheel} has version {metadata.get('Version')}, expected {version}")
+        expected_distribution = SDK_DISTRIBUTION if package == "sdk" else RUNTIME_DISTRIBUTION
         if metadata.get("Name") != expected_distribution:
             raise RuntimeError(
                 f"{wheel} has distribution name {metadata.get('Name')}, expected {expected_distribution}"
@@ -296,27 +245,21 @@ def verify_wheel(
             raise RuntimeError(
                 f"{wheel} has license files {license_files}, expected {expected_license_files}"
             )
-        runtime_payload = [
-            name for name in archive.namelist() if name.startswith("deepseek_harness_runtime/runtime/")
+        runtime_files = [
+            name for name in archive.namelist() if "/runtime/dsh-jsonrpc-agent-pkg-" in name
         ]
         if package == "runtime":
             assert platform is not None
-            resources = platform[1].removeprefix("deepseek-harness-sdk-runtime-").removesuffix(".exe")
-            expected_files = sorted((*runtime_filenames(platform[1]), resources))
-            found_files = sorted({name.split("/runtime/", 1)[1].split("/", 1)[0] for name in runtime_payload})
+            expected_files = [f"{platform[1]}{suffix}" for suffix in runtime_suffixes(platform[1])]
+            found_files = sorted(Path(name).name for name in runtime_files)
             if found_files != expected_files:
                 raise RuntimeError(f"{wheel} runtime payload must be {expected_files}, found {found_files}")
-            validate = runpy.run_path(str(ROOT / "python/sdk-runtime/src/deepseek_harness_runtime/_resources.py"))["validate_downloads"]
-            target = next(name for name, value in PLATFORMS.items() if value == platform)
-            validate(zipfile.Path(archive, f"deepseek_harness_runtime/runtime/{resources}/"), target)
-            for runtime_file in runtime_payload:
-                if "/" in runtime_file.split("/runtime/", 1)[1]:
-                    continue
+            for runtime_file in runtime_files:
                 mode = archive.getinfo(runtime_file).external_attr >> 16
-                if platform[0] != "win_amd64" and mode & stat.S_IXUSR == 0:
+                if mode & stat.S_IXUSR == 0:
                     raise RuntimeError(f"{wheel} runtime executable lost its executable bit: {runtime_file}")
-        elif runtime_payload:
-            raise RuntimeError(f"SDK wheel unexpectedly contains runtime files: {runtime_payload}")
+        elif runtime_files:
+            raise RuntimeError(f"SDK wheel unexpectedly contains runtime executables: {runtime_files}")
         if package == "sdk":
             requirements = metadata.get_all("Requires-Dist") or []
             expected_requirement = f"{RUNTIME_DISTRIBUTION}=={version}"

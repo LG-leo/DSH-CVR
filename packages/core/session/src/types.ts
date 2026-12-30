@@ -1,24 +1,22 @@
-import { brandNumber, brandString, type Branded, type BrandedNumber } from '@deepseek-ai/dsh-brand'
+import type { Branded } from '@deepseek-ai/dsh-brand'
 import type {
   AssistantMessage,
-  DeveloperMessage,
-  AssistantStreamRecord,
-  ToolCallId,
+  CallId,
   LlmCallConfig,
   LlmCallConfigAdapterDefaults,
   LlmFailure,
-  SystemMessage,
-  SystemPromptUpdate,
+  StreamChunk,
   TokenUsage,
   ToolResultMessage,
   ToolSchema,
   UserMessage,
 } from '@deepseek-ai/dsh-llm'
-import type { TypertResource } from '@deepseek-ai/dsh-typert-protocol'
-import type { JsonValue } from '@deepseek-ai/dsh-util-values'
-import './retired-events.ts'
+import type { JsonValue } from './json.ts'
 
-export * from './surface.ts'
+// The lossless-JSON payload type belongs to this client-safe face too: a wire
+// contract carrying JSON data must not import the root entry, which merges
+// `ctx.sessions` (a Host-only SessionStore) into every consumer's program.
+export type { JsonValue } from './json.ts'
 
 /** Identifies one session in the store (and its persistence artifacts). */
 export type SessionId = Branded<'SessionId'>
@@ -26,112 +24,65 @@ export type SessionId = Branded<'SessionId'>
 /**
  * Brand a string as a {@link SessionId}.
  * @param id - the raw session id string.
- * @returns the same string with the session-id brand.
+ * @returns the same string, branded (a compile-time cast — no runtime cost).
  */
 export function SessionId(id: string): SessionId {
-  return brandString<SessionId>(id)
+  return id as SessionId
 }
 
-/** Sequence number of one existing event in a Session log. */
-export type SessionSeq = BrandedNumber<'SessionSeq'>
-
 /**
- * Admit a numeric value as an existing Session event position.
- * @param value - non-negative safe integer admitted by the owning log operation.
- * @returns the same number with the Session-sequence brand.
- */
-export function SessionSeq(value: number): SessionSeq {
-  if (!Number.isSafeInteger(value) || value < 0 || Object.is(value, -0)) {
-    throw new TypeError(`SessionSeq must be a non-negative safe integer, got ${String(value)}`)
-  }
-  return brandNumber<SessionSeq>(value)
-}
-
-/** A Session log gap, prefix length, or read offset, which may equal the event count. */
-export type SessionLogOffset = BrandedNumber<'SessionLogOffset'>
-
-/**
- * Admit a numeric value as a Session log offset.
- * @param value - non-negative safe integer used as a gap or prefix length.
- * @returns the same number with the Session-log-offset brand.
- */
-export function SessionLogOffset(value: number): SessionLogOffset {
-  if (!Number.isSafeInteger(value) || value < 0 || Object.is(value, -0)) {
-    throw new TypeError(`SessionLogOffset must be a non-negative safe integer, got ${String(value)}`)
-  }
-  return brandNumber<SessionLogOffset>(value)
-}
-
-/** Inclusive Session event watermark, or `-1` before any event exists. */
-export type SessionSeqCursor = SessionSeq | -1
-
-/** One existing Session event position, or explicit absence. */
-export type OptionalSessionSeq = SessionSeq | null
-
-/**
- * Current logical Session format version, stamped into every newly written
- * {@link SessionHeader}. Current Session and persistence code accept only this
- * value; header-only readers classify supported historical formats, while an
- * event-body read composes the build-static adjacent chain and publishes only
- * this final generation before constructing a Session.
+ * The on-disk session format version, stamped into every newly-written {@link SessionHeader}
+ * and enforced by every persistence backend on load. The single source of truth for the
+ * version — write sites and the load-time check all read it.
+ * While the harness is unreleased it is pinned at `0`: no compatibility is
+ * implied, incompatible logs are rejected, and no migration is provided.
  *
- * The version is a single monotonic integer with no major/minor split. Retain
- * it when older readers resume correctly, preserve safely ignorable records,
- * or refuse required features before execution, mutation, or tail repair.
- * New readers must preserve historical meanings, including logs mixing old
- * and new record representations. Bump when an existing discriminator cannot
- * prevent unsafe interpretation; a structural difference alone is insufficient.
- * Unknown fields and values require evidence of the released reader's actual
- * admission behavior. The per-event {@link SessionEvent.ignorable} marker
- * governs unknown event types, not arbitrary nested payload changes.
- * Same-version readers retain earlier representations: the adjacent migration
- * chain does not run when stored and current versions match. A subsequent
- * migration must account for all supported representations of its source.
- * Compatibility review and the retained migration obligations are recorded in
- * `.agents/notes/implemented/process/2026-10-08-session-reader-compatibility-review.md`.
+ * The version is a single monotonic integer with no major/minor split. Whether
+ * a bump is needed is decided by what the WRITER emits, never by what a newer
+ * reader can accept: bump exactly when an older runtime could no longer handle
+ * a new log with full semantic correctness ("parses without error" is not
+ * correctness — silently skipping content that shapes reconstruction is a
+ * wrong read). Only structural changes reach that bar: the header shape, the
+ * {@link SessionEvent} envelope, core event semantics, or the surface
+ * mechanism (the {@link SurfaceEventType} set and {@link SurfaceOp} variants).
+ * Adding an ordinary event type does not bump — the per-event
+ * {@link SessionEvent.ignorable} guard covers vocabulary growth instead. When
+ * in doubt, bump: a near-identity upgrade step is almost free, a missed bump
+ * makes older runtimes read new logs wrong silently. The full mechanism
+ * (upgrade-step chain, in-memory view conversion, migrate-on-continue) is
+ * recorded in the session-log-version-mechanism Agent Note
+ * (`.agents/notes/implemented/architecture/2026-08-10-session-log-version-mechanism.md`).
  */
-export const SESSION_FORMAT_VERSION = 4
+export const SESSION_FORMAT_VERSION = 0
 
 /**
  * Immutable validated storage metadata, kept outside the conversation event log.
  */
 export interface SessionHeader {
   /**
-   * Current logical format version, stamped from {@link SESSION_FORMAT_VERSION}.
-   * Historical physical headers are translated before entering this interface.
+   * On-disk format version, stamped from {@link SESSION_FORMAT_VERSION} when the
+   * session is created. A persistence backend rejects any other version on load
+   * (no migration — see the constant).
    */
-  readonly version: typeof SESSION_FORMAT_VERSION
+  readonly version: number
   /** The session's id (mirrors the {@link Session}'s id). */
   readonly id: SessionId
   /** Non-negative safe-integer Unix epoch milliseconds when the session was created. */
   readonly createdAt: number
-  /**
-   * Canonical absolute working directory the session was created in (if any). Producers resolve the
-   * requested directory through the execution-world filesystem before recording it, so the later
-   * canonical directory records of the working-directory service compare with it lexically.
-   */
+  /** Absolute working directory the session was created in (if any). */
   readonly cwd?: string
-  /**
-   * Direct creator of a subagent Session, or the source of a side conversation or of a rewind child. Ordinary
-   * forks omit this field; historical ordinary forks may retain their source id here. Presence alone
-   * does not classify a Session as a subagent; use `origin` for that distinction.
-   */
+  /** The session this one was forked from (seed lineage), if any. */
   readonly parentSession?: SessionId
   /**
-   * Whether this Session contains a fork-inherited event prefix. The exact prefix
-   * length is Session state rather than ordinary header metadata.
+   * How many leading events were inherited through a seed. Persisting this
+   * boundary lets resume and replay distinguish parent history from child work.
    */
-  readonly isSeeded: boolean
+  readonly seedLength?: number
   /**
-   * Coarse product classification: `subagent` for a subagent child, `side` for
-   * a side conversation forked from another Session, `rewind` for a child that
-   * takes its source's place after a retracted message. Absence means an
-   * ordinary Session. A `rewind` child is listed and used like an ordinary
-   * Session; it names its archived source as `parentSession`, so a reader
-   * follows the lineage back through archived sources. This is presentation
-   * metadata, not proof that the Session is continuable.
+   * Coarse product classification for a session created as a subagent child.
+   * This is presentation metadata, not proof that the child is continuable.
    */
-  readonly origin?: SessionOrigin
+  readonly origin?: 'subagent'
   /**
    * Delegation depth: absent (zero) for a top-level session, parent depth + 1
    * for a subagent child. Persisted so a recursion budget survives restart and
@@ -148,43 +99,45 @@ export interface SessionHeader {
 }
 
 /**
- * Durable product classification of a Session created from another one: a
- * subagent child, a side conversation, or a rewind child that takes its
- * source's place.
+ * Options for creating a {@link Session} via the store. `seed` replays/forks
+ * an existing event log; `meta` carries the caller-supplied storage fields the
+ * store folds into a {@link SessionHeader}.
  */
-export type SessionOrigin = 'subagent' | 'side' | 'rewind'
-
-/**
- * Caller-supplied storage fields that `SessionDataService.create(id, meta)` and
- * `buildSessionHeader` fold into a new {@link SessionHeader}.
- * `isSeeded` marks fork lineage; supplying replay history alone does not make it inherited.
- */
-export interface SessionHeaderMeta {
-  readonly cwd?: string
-  /** Direct creator of a subagent Session or source of a side conversation or rewind child; see {@link SessionHeader.parentSession}. */
-  readonly parentSession?: SessionId
-  readonly createdAt?: number
-  readonly isSeeded?: boolean
-  readonly origin?: SessionOrigin
-  readonly delegationDepth?: number
-  readonly agentPreset?: string
+export interface CreateSessionOptions {
+  /** Initial replay or fork history supplied at construction. */
+  readonly seed?: readonly SessionEvent[]
+  /**
+   * Storage metadata read once before publication. `seedLength` is explicit
+   * because a resumed seed contains the full stored log, not only its inherited prefix.
+   */
+  readonly meta?: {
+    readonly cwd?: string
+    readonly parentSession?: SessionId
+    readonly createdAt?: number
+    readonly seedLength?: number
+    readonly origin?: 'subagent'
+    readonly delegationDepth?: number
+    readonly agentPreset?: string
+  }
 }
 
 /**
- * Shared construction semantics for a Session built from writable Session data.
- * `create` marks a fresh log, including fork lineage; `restore` adopts an opened
- * stored log and applies its resume marker rules.
+ * Fresh storage values transferred to {@link SessionStore.prepare} without a
+ * second serialization copy. Callers retain no mutable aliases.
  */
-export interface SessionConstructionOptions {
-  /** Whether the data was newly created (`create`) or restored from storage (`restore`). */
-  readonly mode: 'create' | 'restore'
+export interface RestoredSessionOptions {
+  /** Fresh detached storage events to validate and freeze in place. */
+  readonly seed: SessionEvent[]
+  /** Fresh detached storage metadata to validate and freeze in place. */
+  readonly meta: SessionHeader
+  /** Select the persistence ownership-transfer path. */
+  readonly seedSource: 'persistence'
 }
 
-/**
- * Aliasing state of an adoptable Session seed. `shared-frozen` permits deeply
- * frozen aliases plus independently owned unfrozen values in the same seed.
- */
-export type SessionSeedEventState = 'detached' | 'shared-frozen'
+/** Inputs accepted while constructing an unpublished Session. */
+export type PrepareSessionOptions =
+  | (CreateSessionOptions & { readonly seedSource?: undefined })
+  | RestoredSessionOptions
 
 /** Why an active agent driver was cancelled. */
 export type AgentCancelCause =
@@ -207,36 +160,42 @@ export interface TurnEndReasonMap {
   blocked: { kind: 'blocked' }
   /**
    * The turn failed. `error` is always a structured failure: the `LlmError`
-   * facts verbatim, or `{ message: errorChain(error), code }` flattened from
-   * any other error under the `UNKNOWN` code. Released logs may also carry
-   * `TOOL_ACTIVATION_FAILED`.
+   * facts verbatim, or `{ message: errorChain(error), code: 'UNKNOWN' }`
+   * flattened from any other error.
    */
   error: { kind: 'error'; error: LlmFailure }
   /** At least one step reached its output-token ceiling, even if a plugin continued the turn. */
   'max-tokens': { kind: 'max-tokens' }
   /**
-   * A crash-orphaned turn was closed after the fact: agent-loop resume appends
-   * this closer for a stored log whose last turn never ended, and session-query
-   * synthesizes it on cold reads. The loop never emits this marker live, and
-   * the events recorded before the crash remain intact.
+   * A persistence backend closed a crash-orphaned turn on reload. The loop never
+   * emits this marker, and the events recorded before the crash remain intact.
    */
   interrupted: { kind: 'interrupted' }
-  /**
-   * Fork-seed construction closed a turn that was still open at the fork
-   * boundary in the source session. Only fork seeds carry this marker — the
-   * loop never emits it — and the source events before the boundary remain
-   * intact in the child.
-   */
-  forked: { kind: 'forked' }
 }
 
 /** The union over {@link TurnEndReasonMap} — why a turn ended; plugins extend it by merging variants into the map. */
 export type TurnEndReason = TurnEndReasonMap[keyof TurnEndReasonMap]
 
 /**
- * Logged request state outside derived history: call config and tools. The
- * system prompt is derived history — the initial and subsequent `system/message` nodes.
- * The latest full `request/header` snapshot reconstructs the header; canonical
+ * One entry in an agent's todo list — the unit of the `todo/write`
+ * {@link SessionEventMap} event's whole-list snapshot.
+ *
+ * Deliberately minimal: a human-readable `content` line and a three-state
+ * `status`. No id, priority, or `activeForm` — the list is replaced wholesale
+ * on every write (last-write-wins), so entries need no stable identity. The
+ * three statuses describe the complete portable lifecycle needed by model and
+ * UI consumers.
+ */
+export interface TodoItem {
+  /** What this task is — a short imperative line shown in the UI. */
+  content: string
+  /** Lifecycle state. `in_progress` marks a task being worked now; parallel work may mark several. */
+  status: 'pending' | 'in_progress' | 'completed'
+}
+
+/**
+ * Logged request state outside derived history: call config, system prompt, and
+ * tools. The latest full `request/header` snapshot reconstructs it; canonical
  * empty optional fields are absent.
  */
 export interface EpochHeader {
@@ -244,12 +203,10 @@ export interface EpochHeader {
   config: LlmCallConfig
   /** Effective config fields materialized from the exact adapter rather than proposed by a caller. */
   adapterDefaults?: LlmCallConfigAdapterDefaults
+  /** Rendered system prompt text; absent for a system-less request. */
+  system?: string
   /** Assembled tool schemas; absent for a tool-less request. */
   tools?: ToolSchema[]
-  /** Retired request text; system prompts belong to system/message events.
-   * @persistenceReserved
-   */
-  system?: never
 }
 
 /** Registration-bound metadata for one resolved model route. */
@@ -260,25 +217,21 @@ export interface RequestContext {
   model: string
   /** Maximum combined request and response context in tokens, when advertised. */
   contextWindow?: number
-  /** `'in-history'` when the route reads the latest `system` message at any position as the effective system prompt. */
-  systemPromptUpdate?: SystemPromptUpdate
 }
 
 /**
  * Why a `request/header` snapshot was appended: `'initial'` — the log's first
  * header (a new conversation); `'resume'` — a loop instance's first request
  * over a log that already has header events (process restart, fork seed);
- * `'change'` — a later request used a different header; `'series'` — an unchanged
- * header began an explicitly distinct message series or followed a surface
- * replacement. Other reasons carry `startsSeries` when a new series coincides.
+ * `'change'` — a later request used a different header.
  */
-export type RequestHeaderReason = 'initial' | 'resume' | 'change' | 'series'
+export type RequestHeaderReason = 'initial' | 'resume' | 'change'
 
 /**
  * The merge-extensible, append-only source of truth for an agent interaction.
  * Message history is derived from this log. Every event is lossless JSON and
- * sequence numbers stay contiguous. Assistant attempt events embed their exact
- * compact raw streams so persistence stores one durable settlement per attempt.
+ * sequence numbers stay contiguous, including raw chunks, so persistence can
+ * store the canonical log verbatim.
  */
 export interface SessionEventMap {
   /**
@@ -309,26 +262,8 @@ export interface SessionEventMap {
    * project their `content` verbatim; `source` tells them apart.
    */
   'user/message': UserMessage
-  /** An incremental agent session change admitted at the named turn and step. */
-  'developer/message': {
-    turn: number
-    step: number
-    message: DeveloperMessage
-    /** Earlier request/header defining every tool addition; required exactly when additions are present. */
-    headerSeq?: SessionSeq
-  }
-  /**
-   * System instructions and notices on the model-visible surface. The first
-   * accepted assembly reserves node 0, even with empty content. Later admissions
-   * append new or changed sections independently of the route's capabilities.
-   * Source metadata identifies canonical text and notices; retired records remove
-   * a source from committed state. Empty active text withdraws its instructions
-   * while preserving the source. Earlier messages retain their positions.
-   * `source.reset` replaces committed state, including when compaction rebuilds
-   * the initial system node from current instructions.
-   * Empty system nodes remain in the surface but produce no model message.
-   */
-  'system/message': { turn: number; step: number; message: SystemMessage }
+  /** Raw stream chunk — token-level replay fidelity. */
+  'assistant/chunk': { turn: number; step: number; chunk: StreamChunk }
   /**
    * Assembled assistant message for one step (derived history uses this).
    * Carries the step's `usage` when the adapter reported token accounting, so
@@ -339,32 +274,16 @@ export interface SessionEventMap {
    * marker distinguishes that prefix without re-deriving interruption from turn
    * boundaries. An aborted turn with no such event streamed no visible content.
    */
-  'assistant/message': {
-    turn: number
-    step: number
-    message: AssistantMessage
-    /** Exact timed model stream, compacted without joining delta boundaries. */
-    stream: AssistantStreamRecord[]
-    usage?: TokenUsage
-    interrupted?: true
-  }
-  /**
-   * One model attempt that committed no surface message. The embedded stream
-   * preserves a failed, retried, cancelled, or stream-error attempt that
-   * reached settlement without fabricating model-visible history.
-   */
-  'assistant/attempt': { turn: number; step: number; stream: AssistantStreamRecord[] }
+  'assistant/message': { turn: number; step: number; message: AssistantMessage; usage?: TokenUsage; interrupted?: true }
   /**
    * The model requested one tool invocation: `name` with the raw `arguments`
    * JSON string exactly as the model produced it (unparsed). `callId` pairs the
    * call with its `tool/result`.
    */
-  'tool/call': { turn: number; step: number; callId: ToolCallId; name: string; arguments: string }
+  'tool/call': { turn: number; step: number; callId: CallId; name: string; arguments: string }
   /**
    * A completed tool call's model-facing result, optional internal failure
-   * identity and user-facing reason, and optional tool-private `meta`
-   * presentation payload. The reason remains outside the model-facing message.
-   * `meta` is
+   * identity, and optional tool-private `meta` presentation payload. `meta` is
    * opaque to the core (the producing tool owns its shape and reads it back in
    * `presentResult`) but MUST be JSON-serializable: `Session.append`
    * runtime-validates all event data with `isJsonValue`, so a non-serializable
@@ -377,45 +296,34 @@ export interface SessionEventMap {
     turn: number
     step: number
     message: ToolResultMessage
-    /**
-     * Optional failure identity and raw user-facing reason, outside model content;
-     * allowed only when the message has `isError: true`.
-     */
-    error?: { name: string; code: string; reason?: string }
+    error?: { name: string; code: string }
     meta?: JsonValue
   }
+  /** Whole-list snapshot; latest write wins on replay. Log-only UI state; never derived history. */
+  'todo/write': { todos: TodoItem[] }
   /**
    * Full header for the next request, appended inside its step before dispatch.
    * It is log-only; the latest snapshot reconstructs the request header.
    */
-  'request/header': {
-    header: EpochHeader
-    reason: RequestHeaderReason
-    /** This request begins a distinct model-message series, independently of the header reason. */
-    startsSeries?: true
-  }
+  'request/header': { header: EpochHeader; reason: RequestHeaderReason }
   /**
-   * Route metadata for the next request, logged only when the route, capacity,
-   * or system prompt update mode changes. It does not participate in request
-   * reconstruction, header equality, or system-section admission. The bound
-   * prepared call's capabilities determine adapter representation.
+   * Route metadata for the next request, logged only when the route or capacity
+   * changes. It does not participate in request reconstruction or header equality.
    */
   'request/context': RequestContext
   /**
-   * Separates inherited or restored history from later lifecycle-owned work.
-   * This log-only marker need not be at {@link Session.firstLiveSeq}: a fork
-   * seed can already contain its tagged marker and child-owned synthetic
-   * closers before construction.
+   * Marks the end of a constructor seed. Events before it have smaller seq
+   * values and came from the seed (resume, fork, or replay); this lifecycle
+   * produced none of them. This log-only event is the durable projection of
+   * {@link Session.firstLiveSeq}. Its payload is empty — position and `time`
+   * carry the meaning.
    *
-   * A fresh fork child owns one `{ inherited: true }` marker at its exact
-   * inherited-prefix cut, even when that prefix ends in an ancestor marker.
-   * `buildForkSeed` appends that marker before any synthetic closers; the
-   * `Session` constructor supplies it when given only the inherited prefix.
-   * The last tagged marker is the current Session's cut; untagged markers
-   * keep ordinary restore and replay lifecycle boundaries.
+   * Locate the LAST one in stored history. A seed already ending in one is not
+   * re-marked, so reopening an untouched session does not grow its log per
+   * pickup and the event need not be at the current `firstLiveSeq`.
    *
-   * Only the `Session` constructor and `buildForkSeed` may create this marker.
-   * Session append does not reject other writers, so a plugin appending one
+   * `Session`'s constructor is the only legitimate writer. The invariant
+   * companion deliberately constrains nothing here, so a plugin appending one
    * would silently classify every live bracket before it as seed history.
    *
    * An owner of a standalone open/close bracket (`compaction/start` …
@@ -425,7 +333,7 @@ export interface SessionEventMap {
    * writers — a concurrently live session holds its own boundary elsewhere,
    * so tolerating concurrent writers needs a signal beyond the log.
    */
-  'session/end-seed': { inherited?: true }
+  'session/end-seed': Record<string, never>
 }
 
 /** The appendable event-type keys of {@link SessionEventMap}, plugin-merged extensions included. */
@@ -434,18 +342,23 @@ export type SessionEventType = keyof SessionEventMap
 /**
  * The subset of {@link SessionEventType} values whose events produce LLM
  * messages and are eligible to appear on the ordered surface. Only these
- * event types may carry {@link SurfaceOp}; system, user, and tool events may also cite
- * earlier sources through {@link SessionEvent.sourceEventSeqs}.
+ * event types may carry {@link SurfaceOp} and {@link SessionEvent.sourceEventSeqs}.
  */
 export type SurfaceEventType =
-  | 'system/message'
-  | 'developer/message'
   | 'user/message'
   | 'assistant/message'
   | 'tool/result'
 
-/** A message-producing event carrying its required surface operation. */
-export type SurfaceEvent = SessionEvent<SurfaceEventType>
+/**
+ * A {@link SessionEvent} that is **on** the ordered surface — its
+ * `surfaceOp` is guaranteed present (mandatory), narrowed from a
+ * surface-eligible {@link SessionEvent} by checking both `type` and
+ * `surfaceOp` at runtime.
+ *
+ * Use the `isSurfaceEvent` type guard (in `surface.ts`) to narrow a
+ * `SessionEvent` to this type.
+ */
+export type SurfaceEvent = SessionEvent<SurfaceEventType> & { surfaceOp: SurfaceOp }
 
 /**
  * How a session event entered the ordered surface. Only valid on
@@ -453,35 +366,31 @@ export type SurfaceEvent = SessionEvent<SurfaceEventType>
  *
  * - `'append'`: added to the tail — normal path for user/assistant/tool
  *   messages.
- * - `{ op: 'replace', startSeq, endSeq }`: replaces surface nodes from `startSeq`
- *   (inclusive) through `endSeq` (inclusive) with this node. Both must exist as
- *   surface nodes in the current surface. `startSeq === endSeq` replaces a single
+ * - `{ op: 'replace', start, end }`: replaces surface nodes from `start`
+ *   (inclusive) through `end` (inclusive) with this node. Both must exist as
+ *   surface nodes in the current surface. `start === end` replaces a single
  *   node. The node's {@link SessionEvent.sourceEventSeqs} must include every
  *   shadowed surface node. Used by compaction; any surface-replacing producer
  *   may use it.
  */
 export type SurfaceOp =
   | 'append'
-  | { op: 'replace'; startSeq: SessionSeq; endSeq: SessionSeq }
+  | { op: 'replace'; start: number; end: number }
 
 /**
  * Surface placement and cited source-event seqs for {@link Session.append}. Required on
  * message-producing events and forbidden on log-only events.
  */
-export type SurfaceIntent<T extends SurfaceEventType = SurfaceEventType> = {
+export interface SurfaceIntent {
   surfaceOp: SurfaceOp
-} & (T extends 'assistant/message' ? {
-  /** Assistant messages embed their provider stream instead of citing source events. */
-  sourceEventSeqs?: never
-} : {
-  /** Complete non-empty set of known earlier source-event seqs. */
-  sourceEventSeqs?: SessionSeq[]
-})
-
-/** One positional event call proposed for append, without assigned sequence or time. */
-export type SessionEventInput = {
-  [K in SessionEventType]: readonly [type: K, data: SessionEventMap[K], ...opts: K extends SurfaceEventType ? [opts: SurfaceIntent<K>] : []]
-}[SessionEventType]
+  /**
+   * Complete set of known source-event seqs. `assistant/message` may use a
+   * present empty array for a known empty provider stream; when the field is
+   * absent, the event does not record which earlier events produced the message.
+   * Other surface events require a non-empty set when this field is present.
+   */
+  sourceEventSeqs?: number[]
+}
 
 /**
  * One immutable entry in the session log.
@@ -490,9 +399,9 @@ export type SessionEventInput = {
  * unions), so `switch (event.type)` narrows `event.data` without casts.
  *
  * The {@link sourceEventSeqs} and {@link surfaceOp} fields are conditional:
- * they only exist on {@link SurfaceEventType} variants (`system/message`, `user/message`,
+ * they only exist on {@link SurfaceEventType} variants (`user/message`,
  * `assistant/message`, `tool/result`).
- * Non-surface events (boundary markers, attempts, errors) never carry
+ * Non-surface events (boundary markers, chunks, usage, errors) never carry
  * surface metadata — the compiler enforces this at `Session.append()`
  * call sites.
  */
@@ -500,7 +409,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
   [K in SessionEventType]: {
     type: K
     /** Monotonic sequence number within the session. */
-    seq: SessionSeq
+    seq: number
     /** Unix epoch milliseconds. */
     time: number
     data: SessionEventMap[K]
@@ -515,53 +424,17 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
      * inconvenience) rather than silently resuming a gutted session.
      */
     ignorable?: true
-  } & (K extends SurfaceEventType ? SurfaceIntent<K> : {
-    surfaceOp?: never
-    sourceEventSeqs?: never
-  })
+  } & (K extends SurfaceEventType ? {
+    /**
+     * Seq numbers of earlier events that this event cites as sources
+     * (e.g. the `assistant/chunk` seqs that built an `assistant/message`,
+     * or the surface nodes shadowed by a compaction replace node). An
+     * `assistant/message` may carry a present empty array for a known empty
+     * provider stream; when the field is absent, the event does not record which
+     * earlier events produced the message.
+     */
+    sourceEventSeqs?: number[]
+    /** How this event entered the surface; absent for non-surface events. */
+    surfaceOp?: SurfaceOp
+  } : object)
 }[T]
-
-/**
- * Event type of an experimental plugin record: `plugin:` followed by
- * slash-separated segments of lowercase letters, digits, `.`, `_`, and `-`,
- * each starting with a letter or digit. A record type is never a
- * {@link SessionEventMap} member.
- */
-export type PluginRecordType = `plugin:${string}`
-
-/**
- * Payloads written by experimental packages, keyed by their `plugin:` record
- * names. Packages augment this map to type writes and enter the current plugin
- * record catalog; these declarations do not enter {@link SessionEventMap} or
- * released persistence schemas. Stored records still require owner validation.
- */
-export interface PluginRecordMap {}
-
-/**
- * One committed experimental plugin record, read from the log by
- * `pluginRecordOf`. The record's owner validates `data` before use, because a
- * restored record carries whatever JSON an earlier build of its owner wrote,
- * or a V3 event that a format migration renamed into the `plugin:` namespace held.
- */
-export interface PluginRecord {
-  /** The record type, chosen by the owning plugin. */
-  readonly type: PluginRecordType
-  /** The record's position in the Session log. */
-  readonly seq: SessionSeq
-  /** Unix epoch milliseconds at append. */
-  readonly time: number
-  /** The JSON payload as committed. */
-  readonly data: unknown
-}
-
-declare module '@deepseek-ai/dsh-typert-protocol' {
-  interface TypertResourceMap {
-    /** One Session; the Session Controller registers its default `sessionId` wire field. */
-    session: TypertResource<SessionId>
-  }
-
-  interface RemoteErrorDetailsMap {
-    /** The named Session does not exist; produced by every layer that resolves a SessionId. */
-    'session/not-found': { readonly sessionId: SessionId }
-  }
-}

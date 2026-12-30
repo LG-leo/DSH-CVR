@@ -15,13 +15,7 @@
       "path": "../../../vendor/cordis"
     },
     {
-      "path": "../../util/http-proxy"
-    },
-    {
-      "path": "../../util/launch-environment"
-    },
-    {
-      "path": "../../util/error"
+      "path": "../../runtime-diagnostics/invariants"
     }
   ]
 }

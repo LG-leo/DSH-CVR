@@ -1,116 +1,114 @@
 {
   "name": "@deepseek-ai/dsh-desktop",
-  "description": "Electron desktop shell for a bundled dsh runtime and external plugins",
-  "version": "0.4.0-alpha.1",
+  "description": "DeepSeek Harness desktop application with tray-owned Host lifecycle",
+  "version": "0.1.0-rc.19",
   "private": true,
-  "license": "MIT",
-  "author": {
-    "name": "Hangzhou DeepSeek Artificial Intelligence Co., Ltd."
-  },
   "type": "module",
-  "desktopName": "deepseek-harness.desktop",
   "main": "lib/main.js",
   "scripts": {
-    "test:installer": "node scripts/test-windows-installer.mjs",
-    "build": "tsc-compat -b && pnpm run bundle",
-    "bundle": "tsdown --config-loader native",
-    "build:native": "tsx native/shared-texture/scripts/build.ts",
-    "dev": "tsx scripts/dev.ts",
-    "start": "tsx scripts/dev.ts --skip-build",
-    "test:updates:channels": "pnpm run build && node scripts/test-update-channels.mjs",
-    "test:updates:local": "pnpm run build && node scripts/test-local-updater.mjs",
-    "prepare:runtime": "tsx scripts/prepare-runtime.ts",
-    "render:tray-icon": "tsx scripts/render-tray-icon.ts",
-    "prepare:primary-runtime": "tsx scripts/prepare-primary-runtime.ts",
-    "sign:primary-runtime": "tsx scripts/sign-primary-runtime.ts",
-    "cache:windows-signatures": "node scripts/manage-windows-signature-cache.mjs",
-    "prepare:packages": "tsx scripts/prepare-package-set.ts",
-    "prepare:dsh": "tsx scripts/prepare-dsh.ts",
-    "prepare:package": "tsx scripts/package-target.ts --prepare-only",
-    "verify:mac-signature": "node scripts/verify-macos-signature.mjs",
-    "package": "tsx scripts/package-target.ts",
-    "package:with-kernel": "tsx scripts/package-target.ts --with-kernel",
-    "package:slim": "tsx scripts/package-target.ts --slim",
-    "fetch:kernel": "node scripts/fetch-target-kernel.mjs",
-    "gate:release": "node scripts/pre-release-gate.mjs",
-    "check:package": "tsx scripts/package-target.ts --check",
-    "restore:mac-proxy": "tsx scripts/macos-notarization-proxy.ts",
-    "package:dir": "tsx scripts/package-target.ts --dir",
-    "package:mac:arm64": "tsx scripts/package-target.ts mac-arm64",
-    "package:mac:arm64:unsigned": "tsx scripts/package-target.ts mac-arm64 --unsigned",
-    "package:mac:arm64:dir": "tsx scripts/package-target.ts mac-arm64 --dir",
-    "package:mac:x64": "tsx scripts/package-target.ts mac-x64",
-    "package:mac:x64:unsigned": "tsx scripts/package-target.ts mac-x64 --unsigned",
-    "package:mac:x64:dir": "tsx scripts/package-target.ts mac-x64 --dir",
-    "package:linux:x64:local": "tsx scripts/package-target.ts linux-x64 --unsigned",
-    "package:linux:x64": "tsx scripts/package-target.ts linux-x64",
-    "package:win:x64": "tsx scripts/package-target.ts win-x64",
-    "package:win:x64:unsigned": "tsx scripts/package-target.ts win-x64 --unsigned",
-    "package:win:x64:dir": "tsx scripts/package-target.ts win-x64 --dir",
-    "upload:mac:arm64": "tsx scripts/upload-target.ts mac-arm64",
-    "upload:mac:x64": "tsx scripts/upload-target.ts mac-x64",
-    "upload:win:x64": "tsx scripts/upload-target.ts win-x64",
-    "upload:latest:mac:arm64": "tsx scripts/upload-target.ts mac-arm64 --latest",
-    "upload:latest:mac:x64": "tsx scripts/upload-target.ts mac-x64 --latest",
-    "upload:latest:win:x64": "tsx scripts/upload-target.ts win-x64 --latest",
-    "purge:latest": "tsx scripts/upload-target.ts --latest --purge-only"
+    "build": "tsc -p tsconfig.json && tsdown",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tests/tsconfig.json",
+    "dev": "node --import tsx scripts/dev-desktop.ts",
+    "dev:rebuild": "node --import tsx scripts/dev-desktop.ts --rebuild",
+    "build:applications": "pnpm --filter @fufan/dsh-plugin-llm-wiki run build:application",
+    "package": "pnpm run build:applications && pnpm --workspace-root run build && node --import tsx scripts/stage-runtime.ts && electron-builder --dir",
+    "dist": "pnpm run build:applications && pnpm --workspace-root run build && node --import tsx scripts/stage-runtime.ts && electron-builder",
+    "dist:mac": "node --import tsx scripts/release-mac.ts",
+    "dist:win": "pnpm run build:applications && pnpm --workspace-root run build && DSH_DESKTOP_TARGET_PLATFORM=win32 DSH_DESKTOP_TARGET_ARCH=x64 node --import tsx scripts/stage-runtime.ts && node --import tsx scripts/release-win.ts",
+    "publish:update": "node --import tsx scripts/publish-update.ts"
   },
+  "license": "MIT",
   "dependencies": {
-    "electron-updater": "^6.8.9",
-    "semver": "^7.8.5",
-    "ws": "^8.21.3",
-    "@deepseek-ai/dsh-api-gateway": "workspace:*",
-    "@deepseek-ai/dsh-error": "workspace:*",
-    "@deepseek-ai/cordis": "workspace:~"
+    "@deepseek-ai/cordis": "workspace:^",
+    "@deepseek-ai/cordis-plugin-group": "workspace:^",
+    "@deepseek-ai/cordis-plugin-include": "workspace:^",
+    "@deepseek-ai/cordis-plugin-loader": "workspace:^",
+    "@deepseek-ai/dsh-atomic-write": "workspace:^",
+    "@deepseek-ai/dsh-app-boot": "workspace:^",
+    "@deepseek-ai/dsh-home-paths": "workspace:^",
+    "@deepseek-ai/dsh-launch-environment": "workspace:^",
+    "@deepseek-ai/dsh-plugin-center-contracts": "workspace:^",
+    "electron-updater": "6.8.9",
+    "fflate": "^0.8.2",
+    "js-yaml": "^4.2.0",
+    "semver": "7.8.5",
+    "tar": "7.5.22",
+    "yaml": "^2.9.0"
   },
   "devDependencies": {
-    "@deepseek-ai/dsh-shared-texture": "workspace:*",
-    "@deepseek-ai/dsh-brand": "workspace:*",
-    "@deepseek-ai/dsh-app-boot": "workspace:*",
-    "@deepseek-ai/dsh-client-connection": "workspace:*",
-    "@deepseek-ai/dsh-host-authentication-desktop": "workspace:*",
-    "@deepseek-ai/dsh-host-webserver": "workspace:*",
-    "@deepseek-ai/dsh-client-ui-settings-general": "workspace:*",
-    "@deepseek-ai/dsh-client-ui-settings-cvr-proxy": "workspace:*",
-    "@deepseek-ai/dsh-cvr-proxy": "workspace:*",
-    "@deepseek-ai/dsh-client-ui-sidebar-browser": "workspace:*",
-    "@deepseek-ai/dsh-home-paths": "workspace:*",
-    "@deepseek-ai/dsh-official-bundles": "workspace:*",
-    "@deepseek-ai/node-addon-system": "workspace:~",
-    "@electron/get": "^5.1.0",
-    "@electron/notarize": "2.5.0",
+    "@types/ali-oss": "6.23.3",
     "@types/js-yaml": "^4.0.9",
-    "@types/node": "^22.20.1",
-    "@types/semver": "^7.8.0",
-    "app-builder-lib": "26.17.0",
-    "cos-nodejs-sdk-v5": "3.0.0",
-    "electron": "^44.11.5",
-    "electron-builder": "^26.17.0",
-    "extract-zip": "^2.0.1",
-    "js-yaml": "^4.3.2",
-    "koffi": "3.1.1",
-    "node-api-headers": "1.9.0",
-    "pnpm": "11.28.5",
-    "sharp": "0.35.5",
+    "@types/node": "^22.20.0",
+    "ali-oss": "6.23.0",
+    "electron": "43.4.0",
+    "electron-builder": "26.15.3",
+    "tsdown": "^0.22.2",
     "typescript": "^6.0.3",
-    "@deepseek-ai/dsh-deepseek-account": "workspace:*",
-    "@types/ws": "^8.18.1",
-    "@deepseek-ai/dsh-client-ui-primitives": "workspace:*",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
-    "vite": "^6.4.3",
-    "@deepseek-ai/dsh-client-ui-theme": "workspace:*",
-    "@deepseek-ai/dsh-client-shortcuts": "workspace:*",
-    "@deepseek-ai/dsh-subprocess": "workspace:*",
-    "@deepseek-ai/dsh-atomic-write": "workspace:*",
-    "@deepseek-ai/dsh-client-product-analytics": "workspace:*",
-    "@deepseek-ai/dsh-plugin-manager": "workspace:*",
-    "zod": "4.6.6",
-    "@deepseek-ai/dsh-util-file-drag": "workspace:*",
-    "@deepseek-ai/dsh-client-ui-file-actions": "workspace:*",
-    "tencentcloud-sdk-nodejs-teo": "4.1.330",
-    "@deepseek-ai/dsh-desktop-publisher": "workspace:*",
-    "@deepseek-ai/dsh-util-values": "workspace:*",
-    "@deepseek-ai/dsh-credentials-local": "workspace:*"
+    "vitest": "^4.1.8"
+  },
+  "build": {
+    "appId": "ai.deepseek.harness.desktop",
+    "productName": "DeepSeek Harness",
+    "afterPack": "./scripts/verify-packaged-runtime.ts",
+    "asar": true,
+    "files": [
+      "lib/**",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "resources",
+        "to": "desktop-resources"
+      },
+      {
+        "from": "runtime-host/package.json",
+        "to": "host/package.json"
+      },
+      {
+        "from": "runtime-host/node_modules",
+        "to": "host/node_modules"
+      }
+    ],
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "https://ml2022.oss-cn-hangzhou.aliyuncs.com/deepseek-harness-desktop/releases",
+        "channel": "rc"
+      }
+    ],
+    "toolsets": {
+      "nsis": "1.2.1"
+    },
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "hardenedRuntime": true,
+      "icon": "build/icon.png",
+      "notarize": true,
+      "target": [
+        "dir"
+      ]
+    },
+    "win": {
+      "icon": "build/icon.png",
+      "artifactName": "DeepSeek-Harness-Desktop-Windows-x64-${version}-Setup.${ext}",
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "include": "build/installer.nsh",
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "DeepSeek Harness"
+    },
+    "linux": {
+      "category": "Development",
+      "target": [
+        "dir"
+      ]
+    }
   }
 }

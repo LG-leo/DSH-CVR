@@ -1,25 +1,27 @@
 /**
- * Shows unfinished goals from the Session projection. Wait for live activation state before enabling
- * pause. Creation belongs to the optional /goal command.
- * @see [Use this package](../../README.md#use-this-package)
+ * GoalBar: the goal indicator docked above the message composer (input dock
+ * strip). A present goal shows a goal glyph, a phase label, the truncated
+ * objective, and icon actions — resume when paused, edit (inline form in the
+ * same strip), and clear. Goal creation lives on the `/goal` command, not
+ * here: loading (undefined), no goal (null), and complete goals render
+ * nothing. Live state arrives as the projected whole snapshot; the verbs are
+ * the injected face.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { GoalActivation, GoalSnapshot } from '@deepseek-ai/dsh-goal/client'
+import type { GoalSnapshot } from '@deepseek-ai/dsh-goal/client'
 import {
-  IconCheckOutlineRegular, IconCloseOutlineRegular, IconEditOutlineRegular, IconGoalOutlineRegular,
-  IconPauseOutlineRegular, IconPlayOutlineRegular, IconTrashOutlineRegular, InlineEditor, Tooltip,
-} from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { InjectFace, PropsLocale, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { GoalActionResult, GoalBarActions, GoalBarInjected } from './slots.ts'
+  IconCheckOutline16, IconCloseOutline16, IconEditOutline16, IconGoalOutline16,
+  IconPauseOutline16, IconPlayOutline16, IconTrashOutline16, Tooltip,
+} from '@deepseek-ai/dsh-client-ui-primitives'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { GoalActionResult, GoalBarActions } from './slots.ts'
 import type { GoalKey } from './locales.ts'
 import css from './GoalBar.module.css'
 
 export interface GoalBarProps extends GoalBarActions {
   /** Current goal snapshot; undefined = capability absent or loading, null = no goal set. */
   goal: GoalSnapshot | null | undefined
-  /** Process-local continuation activation; absent while the live read is pending. */
-  activation?: GoalActivation
 }
 
 /** Strip label keys per visible phase; complete goals render nothing. */
@@ -29,13 +31,7 @@ const PHASE_LABELS = {
   blocked: 'phase.blocked',
 } as const satisfies Record<string, GoalKey>
 
-/** Strip label for an active goal using its process-local activation. */
-function activeLabel(activation: GoalActivation | undefined, t: TranslateNS<'goal'>): string {
-  if (activation === 'disarmed') return t('phase.active.disarmed')
-  return t(PHASE_LABELS.active)
-}
-
-export function GoalBar({ goal, activation, onEdit, onPause, onResume, onClear, t }: GoalBarProps & PropsLocale<'goal'>) {
+export function GoalBar({ goal, onEdit, onPause, onResume, onClear, t }: GoalBarProps & PropsLocale<'goal'>) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
   const [pending, setPending] = useState(false)
@@ -78,26 +74,28 @@ export function GoalBar({ goal, activation, onEdit, onPause, onResume, onClear, 
     if (result?.ok) setClearedGoalId(clearedId)
   }, [onClear, runAction])
 
-  const saveEdit = useCallback((): void => { void handleEdit() }, [handleEdit])
-  const cancelEdit = useCallback((): void => { setEditing(false) }, [])
-
   // Loading, absent, and complete goals have no strip at all.
   if (goal === undefined || goal === null || goal.phase === 'complete' || goal.id === clearedGoalId) return null
 
   if (editing) {
     return (
       <div className={css.dock} data-goal-bar>
-        <div className={`${css.bar} ${css.editBar}`}>
-          <InlineEditor
+        <div className={css.bar}>
+          <input
+            className={css.objectiveInput}
+            type="text"
+            aria-label={t('objective.aria')}
             value={draft}
-            label={t('objective.aria')}
-            onChange={setDraft}
-            onSave={saveEdit}
-            onCancel={cancelEdit}
+            onChange={(e) => { setDraft(e.target.value) }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void handleEdit()
+              if (e.key === 'Escape') setEditing(false)
+            }}
+            autoFocus
           />
           {actionError !== null && <span className={css.error} role="alert">{actionError}</span>}
           <div className={css.actions}>
-            <Tooltip portal label={t('action.save')} side="bottom" delayMs={500}>
+            <Tooltip label={t('action.save')} side="bottom" delayMs={500}>
               <button
                 type="button"
                 className={css.iconBtn}
@@ -105,10 +103,10 @@ export function GoalBar({ goal, activation, onEdit, onPause, onResume, onClear, 
                 disabled={pending || draft.trim() === ''}
                 aria-label={t('action.save')}
               >
-                <IconCheckOutlineRegular size={14} />
+                <IconCheckOutline16 size={14} />
               </button>
             </Tooltip>
-            <Tooltip portal label={t('action.cancel')} side="bottom" delayMs={500}>
+            <Tooltip label={t('action.cancel')} side="bottom" delayMs={500}>
               <button
                 type="button"
                 className={css.iconBtn}
@@ -116,7 +114,7 @@ export function GoalBar({ goal, activation, onEdit, onPause, onResume, onClear, 
                 disabled={pending}
                 aria-label={t('action.cancel')}
               >
-                <IconCloseOutlineRegular size={14} />
+                <IconCloseOutline16 size={14} />
               </button>
             </Tooltip>
           </div>
@@ -126,18 +124,29 @@ export function GoalBar({ goal, activation, onEdit, onPause, onResume, onClear, 
   }
 
   const title = goal.phase === 'blocked' ? goal.blockedReason?.message : undefined
-  const label = goal.phase === 'active' ? activeLabel(activation, t) : t(PHASE_LABELS[goal.phase])
-  const resume = goal.phase !== 'active' || activation === 'disarmed'
-  const toggleLabel = t(resume ? 'action.resume' : 'action.pause')
   return (
     <div className={css.dock} data-goal-bar>
       <div className={css.bar} title={title}>
-        <span className={css.goalGlyph}><IconGoalOutlineRegular size={14} /></span>
-        <span className={css.label}>{label}</span>
+        <span className={css.goalGlyph}><IconGoalOutline16 size={14} /></span>
+        <span className={css.label}>{t(PHASE_LABELS[goal.phase])}</span>
         <span className={css.objective}>{goal.objective}</span>
         {actionError !== null && <span className={css.error} role="alert">{actionError}</span>}
         <div className={css.actions}>
-          <Tooltip portal label={t('action.edit')} side="bottom" delayMs={500}>
+          {goal.phase === 'active' && (
+            <Tooltip label={t('action.pause')} side="bottom" delayMs={500}>
+              <button type="button" className={css.iconBtn} disabled={pending} onClick={() => { void runAction(onPause) }} aria-label={t('action.pause')}>
+                <IconPauseOutline16 size={14} />
+              </button>
+            </Tooltip>
+          )}
+          {goal.phase === 'paused' && (
+            <Tooltip label={t('action.resume')} side="bottom" delayMs={500}>
+              <button type="button" className={css.iconBtn} disabled={pending} onClick={() => { void runAction(onResume) }} aria-label={t('action.resume')}>
+                <IconPlayOutline16 size={14} />
+              </button>
+            </Tooltip>
+          )}
+          <Tooltip label={t('action.edit')} side="bottom" delayMs={500}>
             <button
               type="button"
               className={css.iconBtn}
@@ -145,24 +154,12 @@ export function GoalBar({ goal, activation, onEdit, onPause, onResume, onClear, 
               onClick={() => { setDraft(goal.objective); setEditing(true) }}
               aria-label={t('action.edit')}
             >
-              <IconEditOutlineRegular size={14} />
+              <IconEditOutline16 size={14} />
             </button>
           </Tooltip>
-          <Tooltip portal label={t('action.clear')} side="bottom" delayMs={500}>
+          <Tooltip label={t('action.clear')} side="bottom" delayMs={500}>
             <button type="button" className={css.iconBtn} disabled={pending} onClick={() => { void handleClear(goal.id) }} aria-label={t('action.clear')}>
-              <IconTrashOutlineRegular size={14} />
-            </button>
-          </Tooltip>
-          {/* Until activation arrives, an active goal keeps a disabled pause so edit and clear stay in place. */}
-          <Tooltip portal label={toggleLabel} side="bottom" delayMs={500}>
-            <button
-              type="button"
-              className={css.iconBtn}
-              disabled={pending || (!resume && activation === undefined)}
-              onClick={() => { void runAction(resume ? onResume : onPause) }}
-              aria-label={toggleLabel}
-            >
-              {resume ? <IconPlayOutlineRegular size={14} /> : <IconPauseOutlineRegular size={14} />}
+              <IconTrashOutline16 size={14} />
             </button>
           </Tooltip>
         </div>
@@ -171,28 +168,15 @@ export function GoalBar({ goal, activation, onEdit, onPause, onResume, onClear, 
   )
 }
 
-/** Full props of the dock entry: InputZone owner share + injected verbs/activation hook + the locale seat. */
-export type GoalDockProps =
-  import('@deepseek-ai/dsh-client-ui-slots/client').PropsRuntime<'conversation.input.dock'>
-  & InjectFace<GoalBarInjected>
-  & PropsLocale<'goal'>
+/** Full props of the dock entry: InputZone owner share + session standard kit + injected verbs + the locale seat. */
+export type GoalDockProps = import('@deepseek-ai/dsh-client-ui-slots').PropsRuntime<'conversation.input.dock'> & GoalBarActions & PropsLocale<'goal'>
 
-/** Dock adapter: overlays process-local activation on the durable goal projection. */
-export function GoalDock({
-  useProjection, useGoalActivation, onEdit, onPause, onResume, onClear, t,
-}: GoalDockProps) {
+/** Dock adapter: reads the host-computed 'goal' projection (whole value; absent or null renders nothing). */
+export function GoalDock({ useProjection, onEdit, onPause, onResume, onClear, t }: GoalDockProps) {
   const projection = useProjection('goal')
-  const goal = projection === undefined || projection === null ? projection : projection.goal
-  const goalId = goal?.id
-  const revision = goal?.revision
-  const activation = useGoalActivation(next => (
-    next.id === goalId && next.revision === revision ? next.activation : undefined
-  ))
-
   return (
     <GoalBar
-      goal={goal}
-      {...activation === undefined ? {} : { activation }}
+      goal={projection === undefined ? undefined : projection === null ? null : projection.goal}
       onEdit={onEdit}
       onPause={onPause}
       onResume={onResume}

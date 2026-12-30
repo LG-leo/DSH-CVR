@@ -199,7 +199,7 @@ function memberDoc(ctx: RenderContext, where: string, name: string, group: Membe
     doc,
     params,
     returns,
-    source: rel,
+    source: pointer(rel, sf, first),
   }
 }
 
@@ -303,7 +303,7 @@ function classMembers(ctx: RenderContext, rel: string, className: string): {
     doc,
     instance: render(instance, `${className}#`),
     statics: render(statics, `${className}.`),
-    source: rel,
+    source: pointer(rel, sf, cls),
   }
 }
 
@@ -352,11 +352,12 @@ function declarationPaste(ctx: RenderContext, rel: string, symbol: string): { do
     const declaration = stripBodies(statement, sf).replace(/^export\s+(default\s+)?/, '')
     return jsDoc === '' ? declaration : `${jsDoc}\n${declaration}`
   }).join('\n\n')
-  return { doc, code, source: rel }
+  return { doc, code, source: pointer(rel, sf, first) }
 }
 
-function sourceLink(file: string): string {
-  return `[Source](../../${file})`
+function sourceLink(source: string): string {
+  const [file, line] = source.split(':')
+  return `[Source](../../${file}${line === undefined ? '' : `#L${line}`})`
 }
 
 function unlink(text: string): string {

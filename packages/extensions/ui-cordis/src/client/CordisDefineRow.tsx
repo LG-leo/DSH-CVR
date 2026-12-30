@@ -1,17 +1,16 @@
 /** Read-only `cordis_define` card with Host and Client source tabs. */
 
-import { useCallback, useId, useState } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import {
-  CodeBlock, DisclosureRow, IconCodeOutlineRegular, InspectButton,
-} from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
+  CodeBlock, DisclosureRow, IconCodeOutline16, IconInspectOutline12, StateDot,
+} from '@deepseek-ai/dsh-client-ui-primitives'
+import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import { cordisDefineCard, type CordisToolState } from './card-model.ts'
 import type { CordisCardFace } from './slots.ts'
 import { cordisVisibleStatus, type CordisVisibleStatus } from './status.ts'
 import type { CordisKey } from './locales.ts'
 import css from './CordisDefineRow.module.css'
-import { CordisPreparingRow } from './CordisPreparingRow.tsx'
 
 /** Full card props composed by the keyed Tool slot. */
 export type CordisDefineRowProps = ToolCallViewProps & InjectFace<CordisCardFace> & PropsLocale<'cordis'>
@@ -35,24 +34,24 @@ function stateStatus(state: CordisToolState): CordisKey | null {
   }
 }
 
-/** Render one immutable Package definition. */
-export function CordisDefineRow(props: CordisDefineRowProps) {
-  if (props.phase === 'preparing') return <CordisPreparingRow {...props}
-    icon={<IconCodeOutlineRegular size={14} />} title={props.t('row.defineTitle')}
-    className={css.card} rowClassName={css.row} titleClassName={css.title} />
-  return <StartedCordisDefineRow {...props} />
+function leadingFor(state: CordisToolState): ReactNode {
+  switch (state) {
+    case 'error': return <StateDot state="error" />
+    case 'stopped': return <StateDot state="warning" />
+    default: return <IconCodeOutline16 size={14} />
+  }
 }
 
-function StartedCordisDefineRow({
+/** Render one immutable Package definition. */
+export function CordisDefineRow({
   callId, block, inspect, useInventory, useLoaded, t,
-}: Exclude<CordisDefineRowProps, { phase: 'preparing' }>) {
+}: CordisDefineRowProps) {
   const card = cordisDefineCard(block)
   const inventory = useInventory(snapshot => snapshot)
   const loaded = useLoaded(snapshot => snapshot)
   const [expanded, setExpanded] = useState(false)
   const [selectedSource, setSelectedSource] = useState<SourceTab>(card.clientCode !== null ? 'client' : 'host')
   const sourcePanelId = useId()
-  const onToggle = useCallback(() => { setExpanded(value => !value) }, [])
 
   const row = card.pluginId === null
     ? undefined
@@ -77,7 +76,6 @@ function StartedCordisDefineRow({
   return (
     <div
       className={css.card}
-      data-inspect-scope
       data-tool="cordis_define"
       data-state={card.state}
       data-terminal={reading === 'removed' || undefined}
@@ -90,13 +88,13 @@ function StartedCordisDefineRow({
         rowClassName={css.row}
         titleClassName={css.title}
         chevronClassName={css.chevron}
-        icon={<IconCodeOutlineRegular size={14} />}
+        icon={leadingFor(card.state)}
         title={t('row.defineTitle')}
         open={open}
         expandable={expandable}
         expandOnRowClick
         keepContentWhenOpen
-        onToggle={onToggle}
+        onToggle={() => { setExpanded(value => !value) }}
         collapsedContent={(
           <>
             <span className={css.separator} aria-hidden />
@@ -144,7 +142,6 @@ function StartedCordisDefineRow({
                 aria-labelledby={`${sourcePanelId}-${activeSource}`}
               >
                 <CodeBlock
-                  toolbarLabels={{ codeLabel: t('codeBlock.title'), wrapLabel: t('codeBlock.wrap'), unwrapLabel: t('codeBlock.unwrap') }}
                   code={activeCode}
                   lang="javascript"
                   copyLabel={t('body.copy')}
@@ -162,7 +159,10 @@ function StartedCordisDefineRow({
           )}
           {card.pluginId !== null && <div className={css.panelHint}>{t('panel.hint')}</div>}
           {inspect !== undefined && (
-            <InspectButton label={t('action.inspect')} onClick={inspect} />
+            <button type="button" className={css.inspectButton} onClick={inspect}>
+              <IconInspectOutline12 />
+              Inspect
+            </button>
           )}
         </div>
       </DisclosureRow>

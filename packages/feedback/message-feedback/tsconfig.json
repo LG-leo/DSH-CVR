@@ -27,22 +27,19 @@
       "path": "../../core/session"
     },
     {
-      "path": "../../core/session-store"
-    },
-    {
       "path": "../../session/session-persistence"
     },
     {
-      "path": "../../session/session-projection"
+      "path": "../../storage/storage"
+    },
+    {
+      "path": "../../storage/storage-domain"
     },
     {
       "path": "../../typert/protocol"
     },
     {
-      "path": "../../api/session-controller/tsconfig.host.json"
-    },
-    {
-      "path": "../command-feedback"
+      "path": "../../runtime-diagnostics/invariants"
     }
   ]
 }

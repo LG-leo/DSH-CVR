@@ -10,7 +10,7 @@
  * @module @deepseek-ai/dsh-subagent/assistant-output
  */
 
-import { joinAssistantStreamText, type ContentBlock } from '@deepseek-ai/dsh-llm'
+import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 
 /**
@@ -20,36 +20,30 @@ import type { SessionEvent } from '@deepseek-ai/dsh-session'
  * text into the same streamed fallback.
  */
 export class AssistantOutputFold {
-  private message: readonly ContentBlock[] | undefined
+  private message: ContentBlock[] | undefined
   private partial: string[] = []
 
   /**
    * Fold one session event: a non-empty assistant message becomes the
-   * candidate final answer and discards the streamed fallback. Before one
-   * exists, the stream of an empty message or of a log-only attempt extends
-   * that fallback. Every other event contributes nothing.
+   * candidate final answer, and a `text-delta` chunk extends the streamed
+   * fallback; every other event contributes nothing.
    * @param event - the next observed session event.
    */
   push(event: SessionEvent): void {
     if (event.type === 'assistant/message') {
       const content = event.data.message.content
-      if (content.length > 0) {
-        this.message = content
-        this.partial = []
-      }
-    }
-    if (event.type === 'assistant/message' || event.type === 'assistant/attempt') {
-      this.pushText(joinAssistantStreamText(event.data.stream))
+      if (content.length > 0) this.message = content
+    } else if (event.type === 'assistant/chunk' && event.data.chunk.type === 'text-delta') {
+      this.pushText(event.data.chunk.text)
     }
   }
 
   /**
    * Extend the streamed fallback with text observed outside session events.
-   * The fallback is discarded once a non-empty message exists.
    * @param text - the next streamed text piece (an empty piece is a no-op).
    */
   pushText(text: string): void {
-    if (this.message === undefined && text.length > 0) this.partial.push(text)
+    if (text.length > 0) this.partial.push(text)
   }
 
   /**
@@ -57,7 +51,7 @@ export class AssistantOutputFold {
    * @returns the last non-empty assistant message, else the accumulated
    *   streamed text, or `undefined` when the child produced neither.
    */
-  collect(): readonly ContentBlock[] | undefined {
+  collect(): ContentBlock[] | undefined {
     if (this.message !== undefined) return this.message
     const text = this.partial.join('')
     return text.length > 0 ? [{ type: 'text', text }] : undefined
@@ -69,7 +63,11 @@ export class AssistantOutputFold {
  * @param events - the child-owned events (after any seed or epoch boundary).
  * @returns the selected output, or `undefined` when the child produced none.
  */
-export function finalAssistantOutput(events: readonly SessionEvent[]): readonly ContentBlock[] | undefined {
+export function finalAssistantOutput(events: readonly SessionEvent[]): ContentBlock[] | undefined {
+  // TODO: this folds the complete suffix once per run/epoch settlement. If a
+  // long continuable epoch ever profiles hot here, scan backward with early
+  // exit for the last non-empty message and fold text deltas only on the
+  // no-message fallback.
   const fold = new AssistantOutputFold()
   for (const event of events) fold.push(event)
   return fold.collect()

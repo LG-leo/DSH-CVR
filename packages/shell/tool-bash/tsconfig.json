@@ -45,16 +45,10 @@
       "path": "../../sandbox/sandbox"
     },
     {
+      "path": "../../runtime-diagnostics/invariants"
+    },
+    {
       "path": "../../sandbox/sandbox-policy"
-    },
-    {
-      "path": "../../session/working-directory"
-    },
-    {
-      "path": "../../subprocess/subprocess"
-    },
-    {
-      "path": "../../experimental/exec-host"
     }
   ]
 }

@@ -7,10 +7,9 @@
  * (HMR safety), and the service satisfies the frozen CommandUiContract.
  */
 import { Context } from '@deepseek-ai/cordis'
-import { describe, expect, it, onTestFinished } from 'vitest'
-import { TestSessions } from '@deepseek-ai/dsh-client-test-runtime'
-import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { describe, expect, it } from 'vitest'
+import { createScope, scopeOf, SlotRegistry } from '@deepseek-ai/dsh-client-runtime/client'
+import type { SessionId } from '@deepseek-ai/dsh-client-runtime/client'
 import type { InputTriggerSource } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import type { CommandUiContract } from '../src/client/contract.ts'
 import type { PopupSelectInjected } from '../src/client/PopupSelectView.tsx'
@@ -28,21 +27,16 @@ async function bench() {
       return () => { sources.delete(`${src.trigger} ${src.name}`) }
     },
   })
-  const sessions = new TestSessions(async (action) => { await action() }, ctx)
-  onTestFinished(async () => {
-    await sessions.disposeScopes()
-    await ctx.fiber.dispose()
+  const scopes = new Map<SessionId, Context>()
+  ctx.provide('sessions', {
+    scope: (id: SessionId) => scopes.get(id),
+    scopeOf: (c: Context) => scopeOf(c),
   })
-  ctx.provide('sessions', sessions)
-  await sessions.add({ id: 's1' })
-  await sessions.add({ id: 'child' })
-  sessions.retainFor(ctx, sid('s1'))
-  sessions.retainFor(ctx, { parentSessionId: sid('parent'), childSessionId: sid('child'), mode: 'continuable' })
-  const commandsRemote = { list: () => Promise.resolve({ ok: true as const, value: [] }) }
+  const commandsRemote = { list: () => Promise.resolve([]) }
   // The service subscribes its cache-invalidation events on construction, so
   // the Remote face needs `$on` even where this spec dispatches none.
   ctx.provide('remote', { commands: commandsRemote, $on: () => () => {} })
-  ctx.provide('remote:commands', commandsRemote)
+  ctx.provide('remote.commands', commandsRemote)
   await ctx.plugin(SlotRegistry).await()
   ctx.slots.register({
     name: 'root', children: { 'conversation.input.overlay': { kind: 'list', scope: 'session' } },
@@ -51,16 +45,16 @@ async function bench() {
   const fiber = ctx.plugin({ inject: [...inject], apply })
   await fiber.await()
   const mint = (key: string) => {
-    const id = sid(key)
-    const binding = sessions.binding(id) ?? sessions.retainFor(ctx, id).binding
-    return { ctx: binding.ctx, fiber: binding.ctx.fiber }
+    const handle = createScope(ctx, sid(key))
+    scopes.set(sid(key), handle.ctx)
+    return handle
   }
   return { ctx, fiber, sources, slots: ctx.slots, mint }
 }
 
 describe('apply', () => {
   it('declares the services it binds', () => {
-    expect(inject).toEqual(['inputTriggers', 'sessions', 'remote', 'remote:commands', 'locale'])
+    expect(inject).toEqual(['inputTriggers', 'sessions', 'remote', 'remote.commands', 'locale'])
   })
 
   it('mounts ctx.commandUi, registers the source and the overlay entry, and folds up on disposal', async () => {
@@ -76,15 +70,6 @@ describe('apply', () => {
     await fiber.dispose()
     expect(sources.size).toBe(0)
     expect(slots.entries('conversation.input.overlay')).toHaveLength(0)
-  })
-
-  it('provides no File action without its composer owner', async () => {
-    const { fiber, sources } = await bench()
-    onTestFinished(() => fiber.dispose())
-    const source = sources.get('/ command')!
-    const req = { query: '', position: 'leading' as const, drilled: false, signal: new AbortController().signal }
-    expect(await source.candidates({ sessionId: sid('s1') }, req)).toEqual([])
-    expect(await source.candidates({ sessionId: sid('child') }, req)).toEqual([])
   })
 
   it('the overlay inject resolves the per-session popup controller by sessionId and fails loud on an unknown id', async () => {

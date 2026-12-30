@@ -18,7 +18,7 @@
       "path": "../../../vendor/schemastery"
     },
     {
-      "path": "../../../native/system/packages/entry"
+      "path": "../../../native/landlock-run/packages/entry"
     },
     {
       "path": "../../llm/llm"
@@ -33,7 +33,7 @@
       "path": "../../core/session"
     },
     {
-      "path": "../../util/bwrap"
+      "path": "../../runtime-diagnostics/invariants"
     }
   ]
 }

@@ -18,40 +18,25 @@
       "path": "../../feedback/message-feedback"
     },
     {
-      "path": "../../core/session"
+      "path": "../../runtime-diagnostics/invariants"
     },
     {
       "path": "../../typert/protocol"
     },
     {
-      "path": "../locale/tsconfig.client.json"
+      "path": "../locale"
     },
     {
-      "path": "../ui-chat/tsconfig.client.json"
+      "path": "../runtime"
     },
     {
-      "path": "../ui-renderer"
-    },
-    {
-      "path": "../ui-session"
-    },
-    {
-      "path": "../ui-conversation/tsconfig.client.json"
+      "path": "../ui-conversation"
     },
     {
       "path": "../ui-primitives"
     },
     {
       "path": "../ui-slots"
-    },
-    {
-      "path": "../../feedback/command-feedback"
-    },
-    {
-      "path": "../ui-commands"
-    },
-    {
-      "path": "../store"
     }
   ]
 }

@@ -1,26 +1,30 @@
 /**
- * Stage new-session choices until a blank Session becomes current. Never apply a staged choice to a
- * started Session. Its own picks go directly to the Host.
- * @see [Use this package](../../README.md#use-this-package)
+ * Hero-chip controller: which preset the NEXT session gets.
+ *
+ * The new-session screen has no session, so a pick is staged rather than
+ * applied. It reaches a session when one becomes current and is still blank —
+ * whether the workspace connect created it or reused an existing blank one,
+ * which is why staging cannot simply ride along on `sessions.create`.
+ *
+ * The stage is forgotten once applied: the next new session starts from the
+ * deployment default again, matching the workspace picker beside it.
  */
 
-import type { Context as ClientContext } from '@deepseek-ai/cordis'
-// Type-only: pulls the ctx.remote merge into this program.
-import type {} from '@deepseek-ai/dsh-api-remotes/client'
-import type { SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
-import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
-import type {} from '@deepseek-ai/dsh-agent-preset-registry/types'
-import { presetOptions, readRoster } from './settings-store.ts'
+import type { IApiClient } from '@deepseek-ai/dsh-api-remotes/client'
+import {
+  createSnapshotStore, type SessionId, type SnapshotStore,
+} from '@deepseek-ai/dsh-client-runtime/client'
+import { messageOf, presetOptions } from './settings-store.ts'
 import type { AgentPresetOption } from './settings-store.ts'
 
 /** Hero-chip snapshot. */
 export interface AgentPresetSeatState {
   /** Presets the deployment supplies; empty means the chip renders nothing. */
   options: readonly AgentPresetOption[]
-  /** The staged choice or the current Session's preset; empty until the roster loads or while the Session's preset is unknown. */
+  /** The staged choice, empty until the roster loads. */
   current: string
-  /** An error message; explicit selection failures also carry the preset for a Toast. */
-  error: string | { readonly preset: AgentPresetOption; readonly reason: string } | null
+  /** A rejected apply's message, cleared by the next attempt. */
+  error: string | null
   busy: boolean
   /**
    * One-shot cue that the chip should introduce itself (the creator-draft
@@ -34,27 +38,15 @@ const INITIAL: AgentPresetSeatState = {
   options: [], current: '', error: null, busy: false, introduce: false,
 }
 
-/** Mutable one-shot preset choice shared across Provider-bound seat controllers. */
-export interface AgentPresetStage {
-  /** Preset awaiting application; absence means no staged choice. */
-  id: string | undefined
-  /** Whether the receiving chip should announce the applied choice once. */
-  introduce: boolean
+/** One session's identity and whether it has started. */
+export interface SeatSessionSummary {
+  /** The session the chip would apply its staged choice to. */
+  id: SessionId
+  /** False once a turn has run — applying is refused from then on. */
+  blank: boolean
+  /** The preset the session already runs, when the summary reports one. */
+  agentPreset?: string
 }
-
-/**
- * Result of one attempt to hand a staged preset to the current Session: the Host applied it,
- * it waits for a Session to appear, nothing changed (busy, already composed, started, or no
- * stage), or the Host refused it.
- */
-export type AgentPresetApplyOutcome =
-  | { readonly kind: 'applied' | 'staged' | 'unchanged' }
-  | { readonly kind: 'refused'; readonly reason: string }
-
-const UNCHANGED: AgentPresetApplyOutcome = { kind: 'unchanged' }
-
-/** The Session summary fields a chip reads about its current Session. */
-type SeatSession = Pick<SessionSummary, 'id' | 'blank' | 'projectionValues'>
 
 /** Stages the next session's preset and applies it when one appears. */
 export class AgentPresetSeatController {
@@ -62,121 +54,69 @@ export class AgentPresetSeatController {
   readonly store: SnapshotStore<AgentPresetSeatState> = createSnapshotStore(INITIAL)
 
   /**
-   * The Host-effective default, so a consumed stage can fall back to it without
+   * The deployment default, so a consumed stage can fall back to it without
    * re-reading the roster.
    */
   private fallback = ''
 
-  /**
-   * Preset the current Session's Agent is composed under, read while its log
-   * records none; a recorded preset takes precedence wherever both exist.
-   */
-  private composed: { readonly sessionId: SessionSummary['id']; readonly preset: string } | undefined
-
-  /** Only the newest roster read may publish after overlapping refreshes. */
-  private loadGeneration = 0
-  /** Completion of the active Host selection; Settings choices wait before staging. */
-  private pendingSelection: Promise<undefined> | undefined
+  /** Set while a pick is waiting for a session; cleared once applied. */
+  private staged: string | undefined
 
   constructor(
-    private readonly ctx: ClientContext,
+    private readonly api: Pick<IApiClient, 'agentPresets'>,
     /** The session the hero is about to hand over to, when there is one. */
-    private readonly currentSession: () => SeatSession | undefined,
-    private readonly staged: AgentPresetStage = { id: undefined, introduce: false },
+    private readonly currentSession: () => SeatSessionSummary | undefined,
+    /**
+     * Publish an applied switch into the session list, so the header label
+     * moves with the composition instead of waiting for the next full list
+     * refresh. Optional: a harness that renders no list omits it.
+     */
+    private readonly onApplied?: (sessionId: string, agentPreset: string) => void,
   ) {}
 
   private set(patch: Partial<AgentPresetSeatState>): void {
     this.store.set({ ...this.store.getSnapshot(), ...patch })
   }
 
-  private clearStage(): void {
-    this.staged.id = undefined
-    this.staged.introduce = false
-  }
-
   /**
-   * Read the roster and open the chip on the Host-effective default.
-  * @returns once the snapshot reflects the host.
-  */
-  async load(): Promise<void> {
-    const generation = ++this.loadGeneration
-    const roster = await readRoster(this.ctx)
-    if (generation !== this.loadGeneration) return
-    if (!roster.ok) {
-      // A roster refresh can finish after a selection; leave its announcement for the chip.
-      const announced = this.store.getSnapshot().error
-      if (typeof announced !== 'object' || announced === null) this.set({ error: roster.error })
-      return
-    }
-    const { presets } = roster.value
-    this.fallback = presets.find(preset => preset.isDefault)?.id ?? presets[0]?.id ?? ''
-    const session = this.currentSession()
-    if (session !== undefined && presetOf(session) === undefined) {
-      const preset = await this.readComposed(session.id)
-      if (generation !== this.loadGeneration) return
-      this.composed = preset === undefined ? undefined : { sessionId: session.id, preset }
-    }
-    // Read after the waits above: a selection refused during either keeps its announcement for the chip.
-    const error = this.store.getSnapshot().error
-    this.set({
-      options: presetOptions(presets),
-      // Staged pick first, then the composition the current session
-      // already carries, then the Host-effective default. The middle term is
-      // what keeps a late-landing load from regressing the display after
-      // an applied stage was consumed — the chip mounts (and loads) only
-      // once the flow's session is current, so the reply can arrive after
-      // apply() already composed it.
-      current: this.shown(session),
-      error: typeof error === 'object' ? error : null,
-      introduce: this.staged.introduce,
-    })
-    await this.apply()
-  }
-
-  /**
-   * Read the preset a Session's Agent is composed under.
-   * @param sessionId - Session whose log records no preset.
-   * @returns the preset, or undefined when none composes the Agent or the read fails; the chip then renders nothing for it.
+   * Read the roster and open the chip on the deployment default.
+   * @returns once the snapshot reflects the host.
    */
-  private async readComposed(sessionId: SessionSummary['id']): Promise<string | undefined> {
+  async load(): Promise<void> {
     try {
-      const composed = await this.ctx.remote.agentPresets.composed(sessionId)
-      return composed.ok && composed.value !== null ? composed.value : undefined
-    } catch (_transportFailure) {
-      // The next roster refresh reads it again.
-      return undefined
+      const response = await this.api.agentPresets.list({})
+      if (!response.result.ok) {
+        this.set({ error: response.result.error.message })
+        return
+      }
+      const { presets } = response.result.value
+      this.fallback = presets.find(preset => preset.isDefault)?.id ?? presets[0]?.id ?? ''
+      this.set({
+        options: presetOptions(presets),
+        // Staged pick first, then the composition the current session
+        // already carries, then the deployment default. The middle term is
+        // what keeps a late-landing load from regressing the display after
+        // an applied stage was consumed — the chip mounts (and loads) only
+        // once the flow's session is current, so the reply can arrive after
+        // apply() already composed it.
+        current: this.staged ?? this.currentSession()?.agentPreset ?? this.fallback,
+        error: null,
+      })
+    } catch (error) {
+      this.set({ error: messageOf(error) })
     }
-  }
-
-  /** The preset the chip names: the stage, then the current Session's preset, then the Host-effective default without one. */
-  private shown(session: SeatSession | undefined): string {
-    return this.staged.id ?? (session === undefined ? this.fallback : this.presetOfSession(session) ?? '')
-  }
-
-  /** The preset a Session's log records, or the one its Agent is composed under while it records none. */
-  private presetOfSession(session: Pick<SessionSummary, 'id' | 'projectionValues'>): string | undefined {
-    return presetOf(session) ?? (this.composed?.sessionId === session.id ? this.composed.preset : undefined)
   }
 
   /**
    * Stage one preset for the next session, applying it immediately when a
-   * blank session is already current. On a started Session whose preset can
-   * still change, the pick goes to the Host without touching the stage.
-   *
-   * The refusal is stored for the chip's announcement and returned to callers
-   * such as Settings that also report the result of their own write.
-   * @param id - the preset to stage or select.
-   * @returns how the pick settled; a refusal carries its text.
+   * blank session is already current.
+   * @param id - the preset to stage.
+   * @returns once the stage settled, and the apply too when one happened.
    */
-  async select(id: string): Promise<AgentPresetApplyOutcome> {
-    if (this.store.getSnapshot().busy) return UNCHANGED
-    const session = this.currentSession()
-    if (session !== undefined && !session.blank) {
-      if (session.projectionValues?.agentPresetSelectable !== true || this.presetOfSession(session) === id) return UNCHANGED
-      return await this.commit(session, id)
-    }
+  async select(id: string): Promise<void> {
+    if (this.store.getSnapshot().busy) return
     this.stage(id)
-    return await this.apply()
+    await this.apply()
   }
 
   /**
@@ -191,52 +131,13 @@ export class AgentPresetSeatController {
    * chip should announce itself on the session it lands on.
    */
   stage(id: string, introduce = false): void {
-    this.staged.id = id
-    this.staged.introduce = introduce
+    this.staged = id
     this.set({ current: id, error: null, introduce })
-  }
-
-  /** Acknowledge a displayed refusal without dismissing a newer attempt.
-   * @param refusal - the selection error whose Toast finished.
-   */
-  dismissRefusal(refusal: AgentPresetSeatState['error']): void {
-    if (refusal !== null && typeof refusal === 'object' && this.store.getSnapshot().error === refusal) {
-      this.set({ error: refusal.reason })
-    }
-  }
-
-  /**
-   * Capture the exact blank Session a Settings action may bring along.
-   * @returns its id, or undefined outside a blank Session.
-   */
-  blankSessionId(): SessionSummary['id'] | undefined {
-    const session = this.currentSession()
-    return session?.blank === true ? session.id : undefined
-  }
-
-  /**
-   * Apply a Settings choice only if its captured Session is still current and
-   * blank after any pending selection settles. The selection uses the existing stage/apply path.
-   * @param expectedSessionId - blank Session captured before the Settings write.
-   * @param id - the effective default that the write persisted.
-   * @returns the Host refusal text, or undefined when applied or no longer relevant.
-   */
-  async syncBlankSession(
-    expectedSessionId: SessionSummary['id'],
-    id: string,
-  ): Promise<string | undefined> {
-    while (this.pendingSelection !== undefined) await this.pendingSelection
-    const session = this.currentSession()
-    if (session === undefined || !session.blank || session.id !== expectedSessionId) return undefined
-    this.stage(id)
-    const outcome = await this.apply()
-    return outcome.kind === 'refused' ? outcome.reason : undefined
   }
 
   /** Acknowledge the introduction cue once the chip has played it. */
   introduced(): void {
     if (!this.store.getSnapshot().introduce) return
-    this.staged.introduce = false
     this.set({ introduce: false })
   }
 
@@ -245,75 +146,39 @@ export class AgentPresetSeatController {
    *
    * Called both by `select()` and by whoever observes the current session
    * changing, because the session may appear either before or after the pick.
-   * List updates do not repeat a selection while its response is pending.
-   * @returns how this attempt settled; only a Host commit of the staged preset is applied.
+   * @returns once the switch settled, or immediately when there is nothing to do.
    */
-  async apply(): Promise<AgentPresetApplyOutcome> {
-    if (this.store.getSnapshot().busy) return UNCHANGED
-    const staged = this.staged.id
+  async apply(): Promise<void> {
+    const staged = this.staged
     const session = this.currentSession()
     if (staged === undefined) {
-      const current = this.shown(session)
-      const shown = this.store.getSnapshot()
-      if (current !== shown.current) this.set({ current })
-      return UNCHANGED
-    }
-    if (session === undefined) return { kind: 'staged' }
-    // The stage names the next new session's preset, so a started session never takes it.
-    if (!session.blank || presetOf(session) === staged) {
-      this.clearStage()
-      return UNCHANGED
-    }
-    this.clearStage()
-    return await this.commit(session, staged)
-  }
-
-  /**
-   * Ask the Host to select one preset for a Session and publish the answer.
-   * @param session - Session whose preset can still change.
-   * @param id - the preset to select.
-   * @returns how the selection settled; only a Host commit of `id` is applied.
-   */
-  private async commit(
-    session: Pick<SessionSummary, 'id' | 'projectionValues'>,
-    id: string,
-  ): Promise<AgentPresetApplyOutcome> {
-    const completion = Promise.withResolvers<undefined>()
-    this.pendingSelection = completion.promise
-    const refuse = (reason: string): AgentPresetApplyOutcome => {
-      this.set({
-        error: { reason, preset: this.store.getSnapshot().options.find(option => option.id === id) ?? { id } },
-        current: this.staged.id ?? this.presetOfSession(session) ?? '',
-      })
-      return { kind: 'refused', reason }
-    }
-    try {
-      this.set({ busy: true, error: null })
-      const result = await this.ctx.remote.agentPresets.select(session.id, id)
-      if (!result.ok) {
-        const { error } = result
-        // Prefer the bare cause; the Toast already names the rejected preset.
-        const refusal = 'reason' in error.details && typeof error.details.reason === 'string'
-          ? error.details.reason
-          : error.message
-        return refuse(refusal)
+      const committed = session?.agentPreset ?? this.fallback
+      if (committed !== '' && this.store.getSnapshot().current !== committed) {
+        this.set({ current: committed, error: null, introduce: false })
       }
-      this.composed = { sessionId: session.id, preset: result.value }
-      this.set({ current: this.staged.id ?? result.value })
-      return result.value === id ? { kind: 'applied' } : UNCHANGED
+      return
+    }
+    if (session === undefined) return
+    // A started session's history was produced under its own composition; the
+    // host refuses the swap, so the stage is no longer meaningful.
+    if (!session.blank || session.agentPreset === staged) {
+      this.staged = undefined
+      return
+    }
+    this.set({ busy: true, error: null })
+    try {
+      const response = await this.api.agentPresets.select({ sessionId: session.id, agentPreset: staged })
+      this.staged = undefined
+      if (!response.result.ok) {
+        this.set({ busy: false, error: response.result.error.message, current: this.fallback })
+        return
+      }
+      // Consumed: the next new session opens on the deployment default again.
+      this.set({ busy: false, current: response.result.value.agentPreset })
+      this.onApplied?.(session.id, response.result.value.agentPreset)
     } catch (error) {
-      return refuse(error instanceof Error ? error.message : String(error))
-    } finally {
-      this.pendingSelection = undefined
-      this.set({ busy: false })
-      completion.resolve(undefined)
+      this.staged = undefined
+      this.set({ busy: false, error: messageOf(error), current: this.fallback })
     }
   }
-}
-
-function presetOf(
-  session: Pick<SessionSummary, 'projectionValues'> | undefined,
-): string | undefined {
-  const value = session?.projectionValues?.agentPreset
-  return typeof value === 'string' ? value : undefined
 }

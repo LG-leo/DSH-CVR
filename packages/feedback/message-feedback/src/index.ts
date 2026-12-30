@@ -1,5 +1,5 @@
 /**
- * Canonical Session-log feedback for finalized assistant messages.
+ * Durable, lifecycle-bound feedback for finalized assistant messages.
  * @module @deepseek-ai/dsh-message-feedback
  */
 
@@ -7,32 +7,43 @@ import { Buffer } from 'node:buffer'
 import { randomUUID } from 'node:crypto'
 import { Context, Service } from '@deepseek-ai/cordis'
 import s from '@deepseek-ai/schemastery'
-import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session/types'
-import type { Session } from '@deepseek-ai/dsh-session'
-import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
-import { messageFeedbackProjection, type MessageFeedbackState, type ProjectedItem } from './message-feedback-projection.ts'
-import { RemoteError, TypertRemoteService, Remote } from '@deepseek-ai/dsh-typert-protocol'
-// Type-only: pulls the Session controller's Context merge (`resolveAgent`).
-import type {} from '@deepseek-ai/dsh-api-session-controller'
+import { deriveEventMessage, isAppendSurfaceEvent } from '@deepseek-ai/dsh-session/surface'
+import type { SessionHeader, SessionId } from '@deepseek-ai/dsh-session/types'
+import type { SessionInspection } from '@deepseek-ai/dsh-session-persistence'
+import type { KvTable } from '@deepseek-ai/dsh-storage-domain'
+import { TypertRemoteService, Remote } from '@deepseek-ai/dsh-typert-protocol'
+import { messageFeedbackDomainSpec } from './spec.ts'
+import type { MessageFeedbackRow, MessageFeedbackSessionIdentity } from './spec.ts'
 import type {
   MessageFeedbackDeleteRequest,
   MessageFeedbackDeleteResult,
+  MessageFeedbackDeleteValue,
   MessageFeedbackFailure,
   MessageFeedbackItem,
   MessageFeedbackListRequest,
   MessageFeedbackListResult,
+  MessageFeedbackListValue,
   MessageFeedbackNoteBlank,
   MessageFeedbackNoteTooLarge,
   MessageFeedbackPutRequest,
   MessageFeedbackPutResult,
   MessageFeedbackRejected,
+  MessageFeedbackSessionNotFound,
   MessageFeedbackSuccess,
   MessageFeedbackVersion,
   MessageFeedbackVersionConflict,
 } from './types.ts'
-import type { MessageId } from '@deepseek-ai/dsh-llm/types'
 
 export type * from './types.ts'
+export {
+  messageFeedbackDomainSpec,
+  messageFeedbackItemSchema,
+  messageFeedbackRatingSchema,
+  messageFeedbackRowSchema,
+  messageFeedbackSessionIdentitySchema,
+  messageFeedbackVersionSchema,
+} from './spec.ts'
+export type { MessageFeedbackRow, MessageFeedbackSessionIdentity } from './spec.ts'
 
 /** Required deployment policy for optional notes. */
 export interface Config {
@@ -46,44 +57,98 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-type Mutation = Pick<SessionEvent<'feedback/message-put'>, 'type' | 'data'>
-  | Pick<SessionEvent<'feedback/message-delete'>, 'type' | 'data'>
-type Append = (event?: Mutation) => Promise<void>
-type ResolvedNote = MessageFeedbackSuccess<string | undefined>
-  | MessageFeedbackRejected<MessageFeedbackNoteBlank | MessageFeedbackNoteTooLarge>
+/** Immutable empty list reused only as an input to caller-owned copying. */
+const EMPTY_ITEMS: readonly MessageFeedbackItem[] = Object.freeze([])
 
-/** Return a caller-owned immutable value, detached from the log. */
-function snapshotItem(item: ProjectedItem): MessageFeedbackItem {
+/** Validate the one deployment-varying limit at the configuration boundary. */
+function resolveMaxNoteBytes(value: number): number {
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new TypeError(
+      `message-feedback: maxNoteBytes must be a positive safe integer, got ${String(value)}`,
+    )
+  }
+  return value
+}
+
+/** Copy and freeze one item before it crosses the service boundary. */
+function snapshotItem(item: MessageFeedbackItem): MessageFeedbackItem {
   return Object.freeze({
-    messageId: item.messageId as MessageId,
+    messageId: item.messageId,
     rating: item.rating,
-    ...item.note === undefined ? {} : { note: item.note },
-    ...item.category === undefined ? {} : { category: item.category },
-    version: item.version as MessageFeedbackVersion,
+    ...(item.note === undefined ? {} : { note: item.note }),
+    version: item.version,
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
   })
 }
 
+/** Copy and freeze a list response. */
+function snapshotList(items: readonly MessageFeedbackItem[]): MessageFeedbackListValue {
+  return Object.freeze({ items: Object.freeze(items.map(snapshotItem)) })
+}
+
+/** Build a frozen success branch. */
 function success<T>(value: T): MessageFeedbackSuccess<T> {
   return Object.freeze({ ok: true, value })
 }
 
+/** Build a frozen business-failure branch. */
 function rejected<E extends MessageFeedbackFailure>(error: E): MessageFeedbackRejected<E> {
   return Object.freeze({ ok: false, error: Object.freeze(error) })
 }
 
+/** Project the Session fields that distinguish one persisted log lifecycle. */
+function identityOf(header: SessionHeader): MessageFeedbackSessionIdentity {
+  return Object.freeze({
+    createdAt: header.createdAt,
+    ...(header.cwd === undefined ? {} : { cwd: header.cwd }),
+  })
+}
+
+/** Whether a stored row belongs to the inspected Session lifecycle. */
+function sameIdentity(row: MessageFeedbackRow, header: SessionHeader): boolean {
+  return row.session.createdAt === header.createdAt && row.session.cwd === header.cwd
+}
+
+/** Whether two observations name the same persisted Session lifecycle. */
+function sameHeaderIdentity(left: SessionHeader, right: SessionHeader): boolean {
+  return left.id === right.id && left.createdAt === right.createdAt && left.cwd === right.cwd
+}
+
+/** Freeze the replacement row so storage-domain never exposes mutable aliases. */
+function rowSnapshot(
+  session: MessageFeedbackSessionIdentity,
+  items: readonly MessageFeedbackItem[],
+): MessageFeedbackRow {
+  const copiedItems = items.map(snapshotItem)
+  Object.freeze(copiedItems)
+  return Object.freeze({
+    session,
+    items: copiedItems,
+  })
+}
+
+/** Generate an opaque equality token for one material mutation. */
+function nextVersion(): MessageFeedbackVersion {
+  return randomUUID() as MessageFeedbackVersion
+}
+
+/** Session inspection result that keeps absence inside the business union. */
+type KnownSession =
+  | MessageFeedbackSuccess<SessionInspection>
+  | MessageFeedbackRejected<MessageFeedbackSessionNotFound>
+
+/** Validated note or one explicit request failure. */
+type ResolvedNote =
+  | MessageFeedbackSuccess<string | undefined>
+  | MessageFeedbackRejected<MessageFeedbackNoteBlank | MessageFeedbackNoteTooLarge>
+
 /**
- * Canonical message-feedback service. Every operation resolves the wire
- * `sessionId` to a live Session before touching the log. It does so itself
- * rather than through Typert's `session` lookup, because that lookup is
- * Agent-bound and refuses a subagent child by design, while feedback needs only
- * the Session behind the id: a live child's log is readable and ratable like
- * any other. Mutations append to the live log; `list` reads the final state of
- * the Session's feedback projection.
+ * Storage-domain sidecar service. It inspects persisted Session history and
+ * never creates or resumes an Agent or Session.
  */
 export class MessageFeedbackService extends TypertRemoteService {
-  static inject = ['sessions', 'sessionProjections']
+  static inject = ['storageDomain', 'sessionPersistence', 'sessions']
 
   /** Loader validation for the required note-size policy. */
   static Config: s<Config> = s.object({
@@ -91,160 +156,189 @@ export class MessageFeedbackService extends TypertRemoteService {
   })
 
   private readonly maxNoteBytes: number
+  private table?: KvTable<SessionId, MessageFeedbackRow>
   private readonly operationTails = new Map<SessionId, Promise<void>>()
-  private feedbackProjection!: ProjectionHandle<MessageFeedbackState>
   private mutationAdmissionOpen = true
 
   /**
-   * @param ctx - Host context carrying Session persistence and live owners.
+   * @param ctx - Host context carrying persistence and the storage-domain form.
    * @param config - Required note-size policy.
    */
   constructor(ctx: Context, config: Config) {
     super(ctx, 'messageFeedback')
-    if (!Number.isSafeInteger(config.maxNoteBytes) || config.maxNoteBytes < 1) {
-      throw new TypeError('message-feedback: maxNoteBytes must be a positive safe integer')
-    }
-    this.maxNoteBytes = config.maxNoteBytes
+    this.maxNoteBytes = resolveMaxNoteBytes(config.maxNoteBytes)
   }
 
+  /** Open and own the one message-feedback sidecar domain. */
   protected async [Service.init](): Promise<void> {
-    this.feedbackProjection = await this.ctx.sessionProjections.register(messageFeedbackProjection)
+    const domain = await this.ctx.storageDomain.open(messageFeedbackDomainSpec)
     this.ctx.effect(() => async () => {
       this.mutationAdmissionOpen = false
       await Promise.all(this.operationTails.values())
-    }, 'message-feedback.drain')
+      await domain.close()
+    }, 'message-feedback.domainClose')
+    this.table = domain.table('sessions')
   }
 
   /**
-   * Read current feedback from the resolved live Session's projection state.
-   * @param request - Session to read, by wire id.
-   * @returns immutable current items in log order.
+   * Read feedback belonging to the current persisted Session lifecycle.
+   * A stale row from a reused Session id is invisible.
+   * @param request - Session identity to inspect and list.
+   * @returns current immutable items or `session-not-found`.
    */
   @Remote('list')
-  list(request: MessageFeedbackListRequest): Promise<MessageFeedbackListResult> {
-    return this.enqueue(request.sessionId, async () => {
-      const session = await this.liveSession(request.sessionId)
-      return success(Object.freeze({
-        items: Object.freeze(this.stateOf(session).items.map(snapshotItem)),
-      }))
-    })
+  async list(request: MessageFeedbackListRequest): Promise<MessageFeedbackListResult> {
+    const known = await this.inspectSession(request.sessionId)
+    if (!known.ok) return known
+    const row = this.requireTable().get(request.sessionId)
+    const items = row !== undefined && sameIdentity(row, known.value.meta) ? row.items : EMPTY_ITEMS
+    return success(snapshotList(items))
   }
 
   /**
-   * Create or replace feedback after checking its current version.
-   * Matching no-ops retain the version and append no event.
-   * @param request - Session, desired value, and observed item version.
-   * @returns the durable item or an explicit business failure.
+   * Create or replace feedback for one derived append-origin assistant
+   * message. Every request must match the addressed item's current version;
+   * a matching no-op returns the stored item without changing its revision.
+   * @param request - target, desired value, and observed item version.
+   * @returns the committed item or an explicit business failure.
    */
   @Remote('put')
   put(request: MessageFeedbackPutRequest): Promise<MessageFeedbackPutResult> {
     const note = this.resolveNote(request.note)
     if (!note.ok) return Promise.resolve(note)
     return this.enqueue(request.sessionId, async () => {
-      const session = await this.liveSession(request.sessionId)
-      return this.applyToLiveSession(session, async (append) => {
-        const state = this.stateOf(session)
-        if (!state.targets.includes(request.messageId)) {
-          return rejected({ code: 'target-not-found', sessionId: session.id, messageId: request.messageId })
-        }
-        const existing = state.items.find(item => item.messageId === request.messageId)
-        if (request.ifVersion !== (existing?.version ?? null)) {
-          return rejected(this.versionConflict(existing ?? null))
-        }
-        if (existing !== undefined && existing.rating === request.rating && existing.note === note.value
-          && existing.category === request.category) {
-          await append()
-          return success(snapshotItem(existing))
-        }
-        const now = Date.now()
-        const item: MessageFeedbackItem = {
+      const known = await this.inspectSession(request.sessionId)
+      if (!known.ok) return known
+      if (!this.hasFeedbackTarget(known.value, request.messageId)) {
+        return rejected({
+          code: 'target-not-found',
+          sessionId: request.sessionId,
           messageId: request.messageId,
-          rating: request.rating,
-          ...(note.value === undefined ? {} : { note: note.value }),
-          ...(request.category === undefined ? {} : { category: request.category }),
-          version: randomUUID() as MessageFeedbackVersion,
-          createdAt: existing?.createdAt ?? now,
-          updatedAt: existing === undefined ? now : Math.max(now, existing.updatedAt),
-        }
-        await append({ type: 'feedback/message-put', data: { sessionId: session.id, item } })
-        return success(snapshotItem(item))
+        })
+      }
+
+      const durable = await this.ensureTargetDurable(known.value)
+      if (!sameHeaderIdentity(durable.meta, known.value.meta)
+        || !this.hasFeedbackTarget(durable, request.messageId)) {
+        return rejected({
+          code: 'target-not-found',
+          sessionId: request.sessionId,
+          messageId: request.messageId,
+        })
+      }
+
+      const table = this.requireTable()
+      const stored = table.get(request.sessionId)
+      const current = stored !== undefined && sameIdentity(stored, durable.meta) ? stored : undefined
+      const items = current?.items ?? EMPTY_ITEMS
+      const index = items.findIndex(item => item.messageId === request.messageId)
+      const existing = items[index]
+      if (request.ifVersion !== (existing?.version ?? null)) {
+        return rejected(this.versionConflict(existing ?? null))
+      }
+      if (existing !== undefined
+        && existing.rating === request.rating
+        && existing.note === note.value) {
+        return success(snapshotItem(existing))
+      }
+
+      const now = Date.now()
+      const item = snapshotItem({
+        messageId: request.messageId,
+        rating: request.rating,
+        ...(note.value === undefined ? {} : { note: note.value }),
+        version: nextVersion(),
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: existing === undefined ? now : Math.max(now, existing.updatedAt),
       })
+      const nextItems = [...items]
+      if (index === -1) nextItems.push(item)
+      else nextItems[index] = item
+      await table.put(
+        request.sessionId,
+        rowSnapshot(identityOf(durable.meta), nextItems),
+      )
+      return success(snapshotItem(item))
     })
   }
 
   /**
-   * Delete one item after checking its version; absence succeeds without an event.
+   * Delete one feedback item. Absence is successful regardless of the
+   * supplied version; an existing item requires an exact version match.
    * @param request - Session, message, and observed item version.
-   * @returns the stable absent postcondition or an explicit failure.
+   * @returns the stable absent postcondition, or an explicit failure.
    */
   @Remote('delete')
   delete(request: MessageFeedbackDeleteRequest): Promise<MessageFeedbackDeleteResult> {
     return this.enqueue(request.sessionId, async () => {
-      const session = await this.liveSession(request.sessionId)
-      return this.applyToLiveSession(session, async (append) => {
-        const existing = this.stateOf(session).items.find(item => item.messageId === request.messageId)
-        if (existing !== undefined) {
-          if (request.ifVersion !== existing.version) return rejected(this.versionConflict(existing))
-          await append({ type: 'feedback/message-delete', data: { sessionId: session.id, messageId: request.messageId } })
-        } else {
-          await append()
-        }
-        return success(Object.freeze({ absent: true as const }))
-      })
+      const known = await this.inspectSession(request.sessionId)
+      if (!known.ok) return known
+
+      const table = this.requireTable()
+      const stored = table.get(request.sessionId)
+      const current = stored !== undefined && sameIdentity(stored, known.value.meta) ? stored : undefined
+      const items = current?.items ?? EMPTY_ITEMS
+      const existing = items.find(item => item.messageId === request.messageId)
+      if (existing === undefined) {
+        return success<MessageFeedbackDeleteValue>(Object.freeze({ absent: true }))
+      }
+      if (request.ifVersion !== existing.version) {
+        return rejected(this.versionConflict(existing))
+      }
+
+      await table.put(
+        request.sessionId,
+        rowSnapshot(identityOf(known.value.meta), items.filter(item => item !== existing)),
+      )
+      return success<MessageFeedbackDeleteValue>(Object.freeze({ absent: true }))
     })
   }
 
   /**
-   * Resolve one wire Session id to the live Session that owns its log.
-   *
-   * An attached Session answers directly, which is what makes a running or
-   * parked subagent child's log readable and ratable: only ordinary stored
-   * Sessions need the Session controller's Agent resume. A child whose Agent is
-   * gone stays unresolvable and rejects with the controller's own failure.
-   * @param sessionId - ordinary Session or subagent child identity.
-   * @returns the live Session owning the log.
+   * Resolve a live owner directly; otherwise use the storage catalog as the
+   * existence authority before inspecting the log. Inspection failures for a
+   * catalogued Session remain infrastructure failures rather than being
+   * guessed into the business `session-not-found` branch.
    */
-  private async liveSession(sessionId: SessionId): Promise<Session> {
-    const attached = this.ctx.sessions.get(sessionId)
-    if (attached !== undefined) return attached
-    const controller = this.ctx.get('sessionController')
-    if (controller === undefined) {
-      throw new RemoteError('session/not-found', `session "${sessionId}" is not live`, { sessionId })
+  private async inspectSession(sessionId: SessionId): Promise<KnownSession> {
+    if (this.ctx.sessions.get(sessionId) === undefined) {
+      const snapshots = await this.ctx.sessionPersistence.listSnapshots()
+      if (!snapshots.some(snapshot => snapshot.header.id === sessionId)
+        && this.ctx.sessions.get(sessionId) === undefined) {
+        return rejected({ code: 'session-not-found', sessionId })
+      }
     }
-    const resolved = await controller.resolveAgent(sessionId)
-    if ('error' in resolved) throw resolved.error
-    return resolved.agent.session
+    return success(await this.ctx.sessionPersistence.inspect(sessionId))
   }
 
-  /** Read the final projection state of a live Session. */
-  private stateOf(session: Session): MessageFeedbackState {
-    return this.feedbackProjection.stateOf(session)
+  /** Require the exact finalized append-origin assistant message projection. */
+  private hasFeedbackTarget(inspection: SessionInspection, messageId: MessageFeedbackItem['messageId']): boolean {
+    return inspection.events.some((event) => {
+      if (event.type !== 'assistant/message' || !isAppendSurfaceEvent(event)) return false
+      const message = deriveEventMessage(event)
+      return message?.role === 'assistant' && message.id === messageId
+    })
   }
 
   /**
-   * Run one material mutation against the resolved live Session: append through
-   * the Session and await its durability flush listeners.
-   * @param live - live Session receiving the mutation.
-   * @param operation - projection-state comparison and append work.
-   * @returns the operation result.
+   * Put the target log prefix behind a durability barrier before its sidecar.
+   * A live owner flushes through the SessionStore's canonical checkpoint; a
+   * cold owner is re-read from the physical durable prefix.
    */
-  private async applyToLiveSession<T>(
-    live: Session,
-    operation: (append: Append) => T | Promise<T>,
-  ): Promise<T> {
-    const sessionId = live.id
-    return operation(async (event) => {
-      if (event !== undefined) {
-        live.append(event.type, event.data)
-      }
+  private async ensureTargetDurable(inspection: SessionInspection): Promise<SessionInspection> {
+    const live = this.ctx.sessions.get(inspection.meta.id)
+    if (live !== undefined && sameHeaderIdentity(live.header, inspection.meta)) {
       if (!(await this.ctx.sessions.flush(live))) {
         throw new Error(
-          `message-feedback: no durability listener participated for live session '${sessionId}'`,
+          `message-feedback: no durability listener participated for live session '${inspection.meta.id}'`,
         )
       }
-    })
+      return await this.ctx.sessionPersistence.readFrom(inspection.meta.id, 0)
+    }
+    return await this.ctx.sessionPersistence.readFrom(inspection.meta.id, 0)
   }
 
+  /** Validate optional-note semantics and the configured complete UTF-8 byte bound. */
   private resolveNote(note: string | undefined): ResolvedNote {
     if (note === undefined) return success(undefined)
     if (note.trim().length === 0) return rejected({ code: 'note-blank' })
@@ -255,13 +349,19 @@ export class MessageFeedbackService extends TypertRemoteService {
     return success(note)
   }
 
-  private versionConflict(current: ProjectedItem | null): MessageFeedbackVersionConflict {
-    return { code: 'version-conflict', current: current === null ? null : snapshotItem(current) }
+  /** Return the authoritative item needed to reconcile one failed comparison. */
+  private versionConflict(current: MessageFeedbackItem | null): MessageFeedbackVersionConflict {
+    return {
+      code: 'version-conflict',
+      current: current === null ? null : snapshotItem(current),
+    }
   }
 
-  /** Serialize complete operations and drain their handles before disposal. */
+  /** Queue a complete read/compare/write mutation behind this Session's prior mutation. */
   private enqueue<T>(sessionId: SessionId, operation: () => Promise<T>): Promise<T> {
-    if (!this.mutationAdmissionOpen) return Promise.reject(new Error('message-feedback: service is disposing'))
+    if (!this.mutationAdmissionOpen) {
+      return Promise.reject(new Error('message-feedback: service is disposing'))
+    }
     const previous = this.operationTails.get(sessionId) ?? Promise.resolve()
     const result = previous.then(operation)
     const tail = result.then(() => undefined, () => undefined)
@@ -269,6 +369,14 @@ export class MessageFeedbackService extends TypertRemoteService {
     return result.finally(() => {
       if (this.operationTails.get(sessionId) === tail) this.operationTails.delete(sessionId)
     })
+  }
+
+  /** Resolve the initialized durable table or fail a broken service lifecycle. */
+  private requireTable(): KvTable<SessionId, MessageFeedbackRow> {
+    if (this.table === undefined) {
+      throw new Error('message-feedback: durable domain is not initialized')
+    }
+    return this.table
   }
 }
 

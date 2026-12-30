@@ -4,17 +4,16 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { GoalView } from '@deepseek-ai/dsh-goal'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
-import type { Session } from '@deepseek-ai/dsh-session'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
-import type { GoalToolTurnState, OpenTurnAuthority } from './projection.ts'
 
-/** Read a Session's open-turn authority inputs at its current cursor. */
-export type GoalToolTurnReader = (session: Session) => GoalToolTurnState
+type TurnStartEvent = Extract<SessionEvent, { type: 'turn/start' }>
 
-/** The calling agent plus the authority inputs of its open turn when the call started. */
+/** Current open turn plus the events accepted after its start boundary. */
 export interface GoalToolExecution {
   readonly agent: Agent
-  readonly turn: OpenTurnAuthority
+  readonly start: TurnStartEvent
+  readonly events: readonly SessionEvent[]
 }
 
 /** Hard authority granted to one state-changing call. */
@@ -27,18 +26,28 @@ function reject(message: string, code = 'GOAL_TOOL_AUTHORITY_REQUIRED'): never {
   throw new HarnessError(message, code)
 }
 
+/** Locate the open turn enclosing a model tool call. */
+function openTurn(agent: Agent): { start: TurnStartEvent; events: readonly SessionEvent[] } {
+  const events = agent.session.events
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const boundary = events[index]
+    if (boundary?.type === 'turn/end') {
+      reject('goal tools require an open model turn', 'GOAL_TOOL_DRIVER_REQUIRED')
+    }
+    if (boundary?.type === 'turn/start') {
+      return { start: boundary, events: events.slice(index + 1) }
+    }
+  }
+  return reject('goal tools require an open model turn', 'GOAL_TOOL_DRIVER_REQUIRED')
+}
+
 /**
- * Resolve and authenticate the calling agent and its open turn.
+ * Resolve and authenticate the calling agent and its driver boundary.
  * @param ctx - Context carrying the live agent registry.
  * @param exec - Tool execution metadata supplied by the registry.
- * @param turnOf - Reader of the calling Session's open-turn authority inputs.
- * @returns The authenticated agent and its open turn's authority inputs.
+ * @returns The authenticated agent and its current turn window.
  */
-export function goalToolExecution(
-  ctx: Context,
-  exec: ToolRunContext,
-  turnOf: GoalToolTurnReader,
-): GoalToolExecution {
+export function goalToolExecution(ctx: Context, exec: ToolRunContext): GoalToolExecution {
   const agent = exec.agent
   if (agent === undefined) {
     return reject('goal tools require a calling agent', 'GOAL_TOOL_AGENT_REQUIRED')
@@ -50,11 +59,7 @@ export function goalToolExecution(
       'GOAL_TOOL_DRIVER_REQUIRED',
     )
   }
-  const turn = turnOf(agent.session)
-  if (turn === null) {
-    return reject('goal tools require an open model turn', 'GOAL_TOOL_DRIVER_REQUIRED')
-  }
-  return { agent, turn }
+  return { agent, ...openTurn(agent) }
 }
 
 /**
@@ -63,15 +68,18 @@ export function goalToolExecution(
  * producers must supply their own source rather than inheriting this authority.
  */
 function hasDirectHumanInput(ctx: Context, execution: GoalToolExecution): boolean {
-  if (ctx.agents.get(execution.agent.id) !== execution.agent || execution.agent.session.header.origin === 'subagent') return false
-  return execution.turn.directHuman
+  if (!ctx.agents.roots().includes(execution.agent)) return false
+  return execution.events.some(event =>
+    event.type === 'user/message' && event.data.source.kind === 'user')
 }
 
 /** Whether this turn is the current goal's exact admitted round. */
 function isMatchingGoalRound(execution: GoalToolExecution, goal: GoalView): boolean {
-  return execution.turn.goalRounds.some(round => round.goalId === goal.id
-    && round.revision === goal.revision
-    && round.round === goal.roundsStarted)
+  return execution.events.some(event => event.type === 'user/message'
+    && event.data.source.kind === 'goal'
+    && event.data.source.goalId === goal.id
+    && event.data.source.revision === goal.revision
+    && event.data.source.round === goal.roundsStarted)
 }
 
 /**

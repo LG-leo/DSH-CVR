@@ -5,8 +5,9 @@ import { readFile, mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
-import { brandString } from '@deepseek-ai/dsh-brand'
-import type { AttachmentId, ImageVariantId as ImageVariantIdType } from '@deepseek-ai/dsh-attachment/types'
+import { ImageVariantId } from '@deepseek-ai/dsh-attachment'
+import type { AttachmentId, ImageVariantId as ImageVariantIdType } from '@deepseek-ai/dsh-attachment'
+import { DeepSeekFileId, DeepSeekFileScope } from './file-id.ts'
 import type { DeepSeekFileId as DeepSeekFileIdType, DeepSeekFileScope as DeepSeekFileScopeType } from './file-id.ts'
 
 /** One durable remote upload mapping. Unix times are milliseconds. */
@@ -36,18 +37,18 @@ export interface UploadIndexCommit {
 }
 
 /**
- * Derive a non-secret stable index namespace without persisting or logging authentication headers.
+ * Derive a non-secret stable index namespace without persisting or logging the API key.
  * @param baseURL - normalized provider endpoint namespace.
- * @param credentials - serialized authentication headers used only as hash input.
+ * @param apiKey - resolved credential used only as hash input.
  * @returns branded SHA-256 namespace digest.
  */
-export function deepSeekFileScope(baseURL: string, credentials: string): DeepSeekFileScopeType {
+export function deepSeekFileScope(baseURL: string, apiKey: string): DeepSeekFileScopeType {
   const digest = createHash('sha256')
     .update(baseURL.replace(/\/+$/u, ''))
     .update('\0')
-    .update(credentials)
+    .update(apiKey)
     .digest('hex')
-  return brandString<DeepSeekFileScopeType>(digest)
+  return DeepSeekFileScope(digest)
 }
 
 function absent(error: unknown): boolean {
@@ -69,10 +70,10 @@ function parseRecord(value: unknown): DeepSeekUploadRecord {
     throw new InvalidUploadIndexError('llm-deepseek: upload index contains an invalid record')
   }
   return {
-    scope: brandString<DeepSeekFileScopeType>(record.scope),
+    scope: DeepSeekFileScope(record.scope),
     attachmentId: record.attachmentId as AttachmentId,
-    variantId: brandString<ImageVariantIdType>(record.variantId),
-    fileId: brandString<DeepSeekFileIdType>(record.fileId),
+    variantId: ImageVariantId(record.variantId),
+    fileId: DeepSeekFileId(record.fileId),
     bytes: record.bytes as number,
     createdAt: record.createdAt as number,
     expiresAt: record.expiresAt as number,
@@ -119,9 +120,9 @@ export class DeepSeekUploadIndex {
     this.path = path
   }
 
-  private async load(signal?: AbortSignal): Promise<StoredIndex> {
+  private async load(): Promise<StoredIndex> {
     try {
-      return parseIndex(await readFile(this.path, { encoding: 'utf8', signal }))
+      return parseIndex(await readFile(this.path, 'utf8'))
     } catch (error: unknown) {
       if (absent(error) || error instanceof InvalidUploadIndexError) {
         return { formatVersion: 3, records: [] }
@@ -143,7 +144,6 @@ export class DeepSeekUploadIndex {
    * @param variantId - complete request-image transformation identity.
    * @param now - current Unix time in milliseconds.
    * @param refreshMarginMs - remaining lifetime below which a mapping is not reused.
-   * @param signal - cancellation of the index read.
    * @returns the mapping when it has enough lifetime remaining.
    */
   async get(
@@ -151,9 +151,8 @@ export class DeepSeekUploadIndex {
     variantId: ImageVariantIdType,
     now: number,
     refreshMarginMs: number,
-    signal?: AbortSignal,
   ): Promise<DeepSeekUploadRecord | undefined> {
-    const record = (await this.load(signal)).records.find(candidate => (
+    const record = (await this.load()).records.find(candidate => (
       candidate.scope === scope && candidate.variantId === variantId
     ))
     return record !== undefined && reusable(record, now, refreshMarginMs) ? record : undefined
@@ -191,20 +190,21 @@ export class DeepSeekUploadIndex {
   }
 
   /**
-   * Remove exact mappings in one locked rewrite without deleting concurrently installed successors.
+   * Remove one exact mapping without deleting a concurrently installed successor.
    * @param scope - endpoint/API-key namespace.
-   * @param generations - exact remote generations being invalidated; pairs absent from the index are ignored.
+   * @param variantId - complete request-image transformation identity.
+   * @param fileId - exact remote generation being invalidated.
    */
   async remove(
     scope: DeepSeekFileScopeType,
-    generations: readonly Pick<DeepSeekUploadRecord, 'variantId' | 'fileId'>[],
+    variantId: ImageVariantIdType,
+    fileId: DeepSeekFileIdType,
   ): Promise<void> {
-    const invalidated = new Set(generations.map(generation => `${generation.variantId}\0${generation.fileId}`))
     await mkdir(dirname(this.path), { recursive: true, mode: 0o700 })
     await withFileLock(this.path, async () => {
       const index = await this.load()
       const records = index.records.filter(record => !(
-        record.scope === scope && invalidated.has(`${record.variantId}\0${record.fileId}`)
+        record.scope === scope && record.variantId === variantId && record.fileId === fileId
       ))
       if (records.length !== index.records.length) await this.save({ formatVersion: 3, records })
     })

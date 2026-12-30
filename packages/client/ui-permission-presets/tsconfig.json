@@ -9,31 +9,19 @@
   ],
   "references": [
     {
-      "path": "../locale/tsconfig.client.json"
-    },
-    {
-      "path": "../connection/tsconfig.client.json"
+      "path": "../locale"
     },
     {
       "path": "../../../vendor/cordis"
     },
     {
-      "path": "../store"
+      "path": "../runtime"
     },
     {
       "path": "../ui-commands"
     },
     {
-      "path": "../ui-conversation/tsconfig.client.json"
-    },
-    {
       "path": "../ui-primitives"
-    },
-    {
-      "path": "../ui-renderer"
-    },
-    {
-      "path": "../ui-session"
     },
     {
       "path": "../ui-input-trigger"
@@ -45,13 +33,13 @@
       "path": "../../interaction/permission-presets"
     },
     {
+      "path": "../../runtime-diagnostics/invariants"
+    },
+    {
       "path": "../../api/remotes/tsconfig.client.json"
     },
     {
-      "path": "../../api/session-controller/tsconfig.client.json"
-    },
-    {
-      "path": "../ui-settings/tsconfig.client.json"
+      "path": "../ui-settings"
     }
   ]
 }

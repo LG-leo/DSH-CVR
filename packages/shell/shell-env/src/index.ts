@@ -8,18 +8,13 @@
  * @module @deepseek-ai/dsh-shell-env
  */
 
-import { dirname } from 'node:path'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { DSH_ENV_PREFIX } from '@deepseek-ai/dsh-shell'
 import type { DshEnvironment, DshEnvironmentKey } from '@deepseek-ai/dsh-shell'
 import { DSH_HOME_ENV, resolveDshHome } from '@deepseek-ai/dsh-home-paths'
-import { ShellEnvError } from './error.ts'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
-// Declares `Context.profileContext`, the launcher-provided profile the built-ins read.
-import type {} from '@deepseek-ai/dsh-app-boot'
-
-export { ShellEnvError, type ShellEnvErrorCode } from './error.ts'
+import type {} from '@deepseek-ai/dsh-session-persistence'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -75,18 +70,11 @@ export interface BashEnvVariableInfo extends BashEnvVariable {
 
 const DSH_SHELL_KEY = `${DSH_ENV_PREFIX}SHELL` as const
 const DSH_SESSION_ID_KEY = `${DSH_ENV_PREFIX}SESSION_ID` as const
-const DSH_PROFILE_KEY = `${DSH_ENV_PREFIX}PROFILE` as const
-const DSH_PROFILE_DIR_KEY = `${DSH_ENV_PREFIX}PROFILE_DIR` as const
-const DSH_INSTALL_DIR_KEY = `${DSH_ENV_PREFIX}INSTALL_DIR` as const
-const DSH_NODE_EXECUTABLE_KEY = `${DSH_ENV_PREFIX}NODE_EXECUTABLE` as const
+const DSH_SESSION_JSONL_KEY = `${DSH_ENV_PREFIX}SESSION_JSONL` as const
 const RESERVED_BASH_ENV_KEYS = new Set<DshEnvironmentKey>([
   DSH_HOME_ENV,
   DSH_SHELL_KEY,
   DSH_SESSION_ID_KEY,
-  DSH_PROFILE_KEY,
-  DSH_PROFILE_DIR_KEY,
-  DSH_INSTALL_DIR_KEY,
-  DSH_NODE_EXECUTABLE_KEY,
 ])
 const BASH_ENV_KEY_SUFFIX = /^[A-Z][A-Z0-9_]*$/
 
@@ -166,18 +154,8 @@ export class ShellEnvRegistry extends Service {
       [DSH_HOME_ENV]: this.dshHome,
       [DSH_SHELL_KEY]: '1',
     }
-    // A single-executable application runs its embedded entry instead of a script argument. The
-    // browser worker image answers no `node:sea`, so the module is looked up at run time.
-    const sea = process.getBuiltinModule('node:sea') as typeof import('node:sea') | undefined
-    if (sea === undefined || !sea.isSea()) values[DSH_NODE_EXECUTABLE_KEY] = process.execPath
     if (execution.agent !== undefined) {
       values[DSH_SESSION_ID_KEY] = execution.agent.session.header.id
-    }
-    const profile = this.ctx.get('profileContext')
-    if (profile !== undefined) {
-      values[DSH_PROFILE_KEY] = profile.name
-      values[DSH_PROFILE_DIR_KEY] = profile.dir
-      values[DSH_INSTALL_DIR_KEY] = dirname(profile.installAnchor)
     }
 
     for (const contributor of [...this.contributors.values()].sort((left, right) => left.name.localeCompare(right.name))) {
@@ -185,13 +163,10 @@ export class ShellEnvRegistry extends Service {
       for (const [rawKey, value] of Object.entries(resolved)) {
         const key = rawKey as DshEnvironmentKey
         if (!Object.hasOwn(contributor.variables, key)) {
-          throw new ShellEnvError(`bash env contributor "${contributor.name}" returned undeclared key "${key}"`, 'SHELL_ENV_CONTRIBUTION_INVALID')
+          throw new Error(`bash env contributor "${contributor.name}" returned undeclared key "${key}"`)
         }
         if (typeof value !== 'string') {
-          throw new ShellEnvError(
-            `bash env contributor "${contributor.name}" returned a non-string value for "${key}"`,
-            'SHELL_ENV_CONTRIBUTION_INVALID',
-          )
+          throw new Error(`bash env contributor "${contributor.name}" returned a non-string value for "${key}"`)
         }
         values[key] = value
       }
@@ -218,10 +193,25 @@ export class ShellEnvRegistry extends Service {
 }
 
 /**
- * Load the shell-env plugin: register the `ctx.shellEnv` registry service.
+ * Load the shell-env plugin: register the `ctx.shellEnv` service and the
+ * shell-agnostic persistence contributor (`DSH_SESSION_JSONL`).
  * @param ctx - Cordis context that owns the service and registrations.
  * @param config - home-directory configuration for the built-in variables.
  */
 export function apply(ctx: Context, config: Config = {}): void {
-  new ShellEnvRegistry(ctx, config)
+  const registry = new ShellEnvRegistry(ctx, config)
+  registry.register({
+    name: 'session-persistence',
+    variables: {
+      [DSH_SESSION_JSONL_KEY]: {
+        description: 'Absolute target path of the current session JSONL when the active persistence backend provides one.',
+      },
+    },
+    resolve(execution) {
+      const agent = execution.agent
+      if (agent === undefined) return {}
+      const location = ctx.get('sessionPersistence')?.locate(agent.session.header)
+      return location?.kind === 'jsonl' ? { [DSH_SESSION_JSONL_KEY]: location.path } : {}
+    },
+  })
 }

@@ -18,13 +18,10 @@
       "path": "../subprocess"
     },
     {
-      "path": "../win32-process"
-    },
-    {
       "path": "../../util/timeout"
     },
     {
-      "path": "../../util/lazy-require"
+      "path": "../../runtime-diagnostics/invariants"
     }
   ]
 }

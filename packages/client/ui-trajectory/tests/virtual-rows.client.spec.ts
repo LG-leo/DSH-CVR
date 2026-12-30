@@ -10,7 +10,7 @@ import {
 function record(
   index: number,
   cell: Partial<TrajectoryCellProps> = {},
-  collapsedSummaryKind?: VirtualizableTrajectoryRecord['collapsedSummaryKind'],
+  collapsedSummaryKind?: 'turn' | 'assistant',
 ): VirtualizableTrajectoryRecord {
   return {
     cell: {
@@ -54,8 +54,8 @@ describe('trajectory virtual rows', () => {
     })
   })
 
-  it.each(['turn', 'assistant', 'tool'] as const)('uses the rendered %s summary height', (kind) => {
-    const summary = record(1, { sourceSeq: 10 }, kind)
+  it('uses the rendered collapsed-summary height', () => {
+    const summary = record(1, { sourceSeq: 10 }, 'turn')
 
     expect(groupTrajectoryVirtualRows([summary])[0]?.height).toBe(20)
   })
@@ -78,9 +78,9 @@ describe('trajectory virtual rows', () => {
       .toBe(groupTrajectoryVirtualRows([content])[0]?.key)
   })
 
-  it.each(['turn', 'assistant', 'tool'] as const)('distinguishes a %s summary from its source record', (kind) => {
+  it('distinguishes a folded summary from its source record', () => {
     const source = record(1, { sourceSeq: 10 })
-    const summary = record(1, { sourceSeq: 10 }, kind)
+    const summary = record(1, { sourceSeq: 10 }, 'assistant')
 
     expect(trajectoryVirtualRecordKey(summary)).not.toBe(trajectoryVirtualRecordKey(source))
   })

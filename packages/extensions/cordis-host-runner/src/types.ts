@@ -4,8 +4,7 @@
  */
 
 import type { Branded } from '@deepseek-ai/dsh-brand'
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { JsonValue } from '@deepseek-ai/dsh-util-values'
+import type { JsonValue, SessionId } from '@deepseek-ai/dsh-session/types'
 
 /** Stable identity of one dynamic plugin instance. */
 export type CordisDynamicPluginId = Branded<'CordisDynamicPluginId'>
@@ -47,7 +46,7 @@ export interface CordisInspectProviderManifest {
   methods: readonly CordisInspectMethodManifest[]
 }
 
-/** Provider directory row returned by `cordis_inspect`. */
+/** Provider directory row returned by `cordis_inspect_list`. */
 export interface CordisInspectProviderView extends CordisInspectProviderManifest {
   /** Runtime plane that executes these methods. */
   platform: CordisInspectPlatform
@@ -84,10 +83,7 @@ export interface CordisInspectQueryResolved {
 
 /** Whether a Client answer claimed the still-pending query. */
 export interface CordisInspectResolveAck {
-  /**
-   * True only for a valid success that settles the query;
-   * false for retained failures and unknown, timed out, cancelled, or late answers.
-   */
+  /** False for unknown, cancelled, stale, or late answers. */
   accepted: boolean
 }
 

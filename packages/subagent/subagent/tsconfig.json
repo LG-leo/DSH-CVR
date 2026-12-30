@@ -15,12 +15,6 @@
       "path": "../../../vendor/cordis"
     },
     {
-      "path": "../../../vendor/schemastery"
-    },
-    {
-      "path": "../../attachment/attachment"
-    },
-    {
       "path": "../../core/agent"
     },
     {
@@ -33,16 +27,10 @@
       "path": "../../core/scope"
     },
     {
-      "path": "../../core/session-data"
-    },
-    {
-      "path": "../../core/system-prompt"
-    },
-    {
       "path": "../../interaction/user-approval"
     },
     {
-      "path": "../../preset/agent-preset-registry"
+      "path": "../../preset/agent-presets"
     },
     {
       "path": "../../sandbox/sandbox"
@@ -57,28 +45,13 @@
       "path": "../../session/session-projection"
     },
     {
-      "path": "../../session-query/session-query"
+      "path": "../../session/session-projection-cache"
     },
     {
-      "path": "../../workspace/workspace"
+      "path": "../../jobs/jobs"
     },
     {
-      "path": "../../typert/protocol"
-    },
-    {
-      "path": "../../util/time"
-    },
-    {
-      "path": "../../interaction/permission-presets"
-    },
-    {
-      "path": "../../util/chunked-list"
-    },
-    {
-      "path": "../../session/working-directory"
-    },
-    {
-      "path": "../../experimental/exec-host-policy"
+      "path": "../../runtime-diagnostics/invariants"
     }
   ]
 }

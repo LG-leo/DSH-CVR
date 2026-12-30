@@ -12,25 +12,16 @@
       "path": "../../../vendor/cordis"
     },
     {
-      "path": "../locale/tsconfig.client.json"
+      "path": "../locale"
     },
     {
       "path": "../../api/remotes/tsconfig.client.json"
     },
     {
-      "path": "../../api/session-controller/tsconfig.client.json"
+      "path": "../runtime"
     },
     {
-      "path": "../ui-chat/tsconfig.client.json"
-    },
-    {
-      "path": "../ui-conversation/tsconfig.client.json"
-    },
-    {
-      "path": "../ui-renderer"
-    },
-    {
-      "path": "../ui-session"
+      "path": "../ui-conversation"
     },
     {
       "path": "../ui-primitives"
@@ -45,7 +36,7 @@
       "path": "../../goal/goal"
     },
     {
-      "path": "../../typert/protocol"
+      "path": "../../runtime-diagnostics/invariants"
     }
   ]
 }

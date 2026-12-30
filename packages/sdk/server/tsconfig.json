@@ -9,9 +9,6 @@
   ],
   "references": [
     {
-      "path": "../../fs/fs"
-    },
-    {
       "path": "../../../vendor/cordis"
     },
     {
@@ -21,19 +18,13 @@
       "path": "../../llm/llm"
     },
     {
-      "path": "../../llm/llm-deepseek-api-key"
+      "path": "../../llm/llm-deepseek"
     },
     {
       "path": "../../core/agent"
     },
     {
-      "path": "../../attachment/attachment"
-    },
-    {
       "path": "../../core/session"
-    },
-    {
-      "path": "../../core/session-store"
     },
     {
       "path": "../protocol"
@@ -42,40 +33,7 @@
       "path": "../../subagent/subagent"
     },
     {
-      "path": "../../session/working-directory"
-    },
-    {
-      "path": "../../schedule/schedule"
-    },
-    {
-      "path": "../../interaction/user-questions"
-    },
-    {
-      "path": "../../interaction/user-approval"
-    },
-    {
-      "path": "../../interaction/commands"
-    },
-    {
-      "path": "../../goal/goal"
-    },
-    {
-      "path": "../../interaction/permission-presets"
-    },
-    {
-      "path": "../../account/deepseek-auth"
-    },
-    {
-      "path": "../../util/time"
-    },
-    {
-      "path": "../../mcp/mcp-manager"
-    },
-    {
-      "path": "../../preset/agent-preset-registry"
-    },
-    {
-      "path": "../../util/timeout"
+      "path": "../../runtime-diagnostics/invariants"
     }
   ]
 }

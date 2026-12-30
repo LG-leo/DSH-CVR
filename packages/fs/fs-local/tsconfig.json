@@ -7,9 +7,6 @@
   "include": ["src"],
   "references": [
     {
-      "path": "../fs-patch"
-    },
-    {
       "path": "../../../vendor/cosmokit"
     },
     {
@@ -25,7 +22,7 @@
       "path": "../fs"
     },
     {
-      "path": "../../util/file-operations"
+      "path": "../../runtime-diagnostics/invariants"
     }
   ]
 }

@@ -1,8 +1,10 @@
 /** `cordis_run` card and the host seat for Package-owned interactive UI. */
 
 import { useEffect } from 'react'
-import { IconCodeOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { InjectFace, PropsLocale, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
+import {
+  IconCodeOutline16, IconInspectOutline12, StateDot,
+} from '@deepseek-ai/dsh-client-ui-primitives'
+import type { InjectFace, PropsLocale, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import { cordisRunCard } from './card-model.ts'
 import { cordisToolViewKey } from './run-card-index.ts'
@@ -10,8 +12,6 @@ import type { CordisRunCardFace } from './slots.ts'
 import { cordisVisibleStatus, type CordisVisibleStatus } from './status.ts'
 import type { CordisKey } from './locales.ts'
 import css from './CordisRunRow.module.css'
-import { CordisCallHeader } from './CordisCallHeader.tsx'
-import { CordisPreparingRow } from './CordisPreparingRow.tsx'
 
 /** Full Run-card props including its declared Package business-view child slot. */
 export type CordisRunRowProps = ToolCallViewProps
@@ -32,17 +32,10 @@ const READING_LABELS = {
 } as const satisfies Record<RunReading, CordisKey>
 
 /** Render one activation result and, when eligible, its Package-owned view. */
-export function CordisRunRow(props: CordisRunRowProps) {
-  if (props.phase === 'preparing') return <CordisPreparingRow {...props}
-    icon={<IconCodeOutlineRegular size={14} />} title={props.t('row.runTitle')}
-    className={css.card} rowClassName={css.row} titleClassName={css.title} />
-  return <StartedCordisRunRow {...props} />
-}
-
-function StartedCordisRunRow({
+export function CordisRunRow({
   callId, block, inspect, renderSlot, useInventory, useLoaded, useRunCards, useActiveRuns,
   onObserveRunCard, t,
-}: Exclude<CordisRunRowProps, { phase: 'preparing' }>) {
+}: CordisRunRowProps) {
   const card = cordisRunCard(block)
   const inventory = useInventory(snapshot => snapshot)
   const loaded = useLoaded(snapshot => snapshot)
@@ -88,6 +81,7 @@ function StartedCordisRunRow({
   const summary = card.errorSummary
     ?? (card.pluginId === null ? callId : `${card.pluginId}${card.packageId === null ? '' : ` · ${card.packageId}`}`)
   const showBusiness = reading === 'running' && key !== null
+
   return (
     <div
       className={css.card}
@@ -98,15 +92,24 @@ function StartedCordisRunRow({
       data-cordis-run-id={card.pluginRunId ?? undefined}
       data-cordis-status={reading}
     >
-      <CordisCallHeader
-        icon={<IconCodeOutlineRegular size={14} />}
-        title={t(card.mode === 'update' ? 'row.updateTitle' : 'row.runTitle')}
-        summary={summary}
-        failed={card.errorSummary !== null}
-        status={status}
-        inspect={inspect}
-        inspectLabel={t('action.inspect')}
-      />
+      <div className={css.row}>
+        <span className={css.icon}>
+          {card.state === 'error'
+            ? <StateDot state="error" />
+            : card.state === 'stopped'
+              ? <StateDot state="warning" />
+              : <IconCodeOutline16 size={14} />}
+        </span>
+        <span className={css.title}>{t(card.mode === 'update' ? 'row.updateTitle' : 'row.runTitle')}</span>
+        <span className={css.separator} aria-hidden />
+        <span className={card.errorSummary === null ? css.summary : css.error}>{summary}</span>
+        <span className={css.status}>{status}</span>
+        {inspect !== undefined && (
+          <button type="button" className={css.inspect} aria-label="Inspect" onClick={inspect}>
+            <IconInspectOutline12 />
+          </button>
+        )}
+      </div>
       {reading === 'removed' && <div className={css.message}>{t('run.removed')}</div>}
       {reading === 'superseded' && <div className={css.message}>{t('run.superseded')}</div>}
       {reading === 'failed' && attempt?.error !== undefined && (

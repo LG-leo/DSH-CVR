@@ -1,54 +1,54 @@
 /**
- * Routes live and replayed records through the same redaction waterfall. Contain synchronous backend
- * failures because a thrown Cordis listener would skip later subscribers.
- * @see [What gets captured](../README.md#what-gets-captured)
+ * Capture coordinator for the telemetry capability. Live capture subscribes to
+ * the session firehose plus the one live-bus relay (`agent/error`). Both
+ * capture paths apply the fixed chunk projection, build logical records, and
+ * run each through the
+ * `session-telemetry/record` waterfall (deployment-mounted redaction rules;
+ * pass-through when none), then hands the result to the backend. Live capture
+ * follows the session firehose; on-demand capture replays the canonical log
+ * only when requested. Every synchronous handler is self-contained so a
+ * failing backend can never starve other subscribers (cordis `emit` is
+ * stop-on-throw) or touch the agent loop. Composed by a backend in its
+ * constructor.
+ *
  * @module @deepseek-ai/dsh-session-telemetry/coordinator
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import {
-  SessionSeq,
-  SessionLogOffset,
-  type Session,
-  type SessionEvent,
-  type SessionSeq as SessionSeqType,
-  type SessionSeqCursor,
-} from '@deepseek-ai/dsh-session'
+import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type { SessionTelemetrySink, SessionTelemetryRecord, SessionTelemetrySeverity } from './index.ts'
 
 /** Whether capture follows live events or reads the canonical log only when requested. */
 export type SessionTelemetryCapture = 'live' | 'on-demand'
 
-/** Backend-selected capture mode and history policy. */
-export interface SessionTelemetryCaptureOptions {
-  /** Follow live events, or wait for explicit capture; defaults to live. */
-  capture?: SessionTelemetryCapture
-  /** Include inherited fork history and stored history from earlier lifecycles; defaults to false. */
-  includeHistory?: boolean
-}
-
-/** One record ready for backend handoff. */
-interface PendingRecord {
+/** One projected record ready for backend handoff. */
+interface ProjectedRecord {
   readonly record: SessionTelemetryRecord
   /** Ledger cursor advanced only after the backend accepts this record. */
-  readonly seq?: SessionSeqType
+  readonly seq?: number
 }
 
 /**
- * Track handoff by Session across hot reloads. A handoff does not guarantee delivery.
- * @see [The handoff cursor](../README.md#the-handoff-cursor)
+ * The handoff cursor: per session, the highest `seq` handed to a backend.
+ * Deliberately MODULE-scope ambient state — a narrow, documented exception
+ * to the registrations-are-effects discipline: cordis has no HMR
+ * state-handover API, and keying by the `Session` object (which belongs to
+ * the session store and outlives any telemetry fiber) is the only in-process
+ * lifetime that lets a re-adopting fiber resume instead of re-handing
+ * history. Entries die with their sessions; a missing entry safely means
+ * "re-hand everything". Advanced only at emit time — the cursor marks
+ * handed-off, not delivered.
  */
-const handoffCursor = new WeakMap<Session, SessionSeqCursor>()
+const handoffCursor = new WeakMap<Session, number>()
 
 /**
  * Install the telemetry capture side onto a context for one backend.
  *
- * Live capture registers its own `session/created` / `session/event` /
- * `session/disposed` listener set plus the `agent/error` relay, all through
- * `ctx.effect()`/`ctx.on()` on the composing fiber, and sweeps already-live
- * sessions (a hot reload does not replay `session/created`). A `session/disposed` captures the session's `shutdown`
+ * Live capture registers the persistence-coordinator listener set plus the
+ * `agent/error` relay, all through `ctx.effect()`/`ctx.on()` on the composing
+ * fiber, and sweeps already-live sessions (a hot reload does not replay
+ * `session/created`). A `session/disposed` captures the session's `shutdown`
  * operational record at its own termination edge and retires it from the
  * adopted set. On-demand capture registers none of those continuous listeners;
  * {@link captureSession} reads the canonical log explicitly and never creates
@@ -64,19 +64,19 @@ export class SessionTelemetryCoordinator {
    * `session/disposed` marks and retires entries.
    */
   private readonly adopted = new Set<Session>()
-  private readonly routes = new WeakMap<Session, { model: string; effort?: string }>()
-  private readonly presets = new WeakMap<Session, string>()
+  /** Per session, the `turn:step` keys whose first chunk already shipped; rebuilt from the log on re-adoption. */
+  private readonly chunkSeen = new WeakMap<Session, Set<string>>()
   /**
    * @param ctx - the composing backend's context; listeners bind to its fiber.
    * @param backend - the backend receiving records; owned elsewhere, never disposed here beyond `shutdown()` forwarding.
-   * @param options - capture mode and history policy.
+   * @param capture - follow live events, or wait for explicit canonical-log capture.
    */
   constructor(
     private readonly ctx: Context,
     private readonly backend: SessionTelemetrySink,
-    private readonly options: SessionTelemetryCaptureOptions = {},
+    capture: SessionTelemetryCapture = 'live',
   ) {
-    if ((options.capture ?? 'live') === 'live') {
+    if (capture === 'live') {
       ctx.on('session/created', (session) => {
         this.adopt(session)
       })
@@ -126,7 +126,7 @@ export class SessionTelemetryCoordinator {
   }
 
   /**
-   * Copy, redact, and hand over the canonical session-log suffix after the handoff
+   * Project and hand over the canonical session-log suffix after the handoff
    * cursor, optionally stopping at an inclusive sequence boundary. Redaction
    * runs during this call, so an on-demand caller retains no copied records
    * before requesting capture and uses the policy mounted at that time.
@@ -135,26 +135,32 @@ export class SessionTelemetryCoordinator {
    * @param session - session whose current canonical-log prefix may be handed over.
    * @param throughSeq - optional last sequence included in this capture.
    */
-  captureSession(session: Session, throughSeq?: SessionSeqType): void {
-    const start = session.firstLifecycleSeq
-    const cursor = handoffCursor.get(session)
-      ?? (this.options.includeHistory === true || start === 0 ? -1 : SessionSeq(start - 1))
+  captureSession(session: Session, throughSeq?: number): void {
+    const cursor = handoffCursor.get(session) ?? session.firstLiveSeq - 1
     // Containment is PER EVENT: one rejected record is withheld fail-closed
     // while the rest of the historical replay proceeds.
-    // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
-    for (const event of session.snapshotEvents(SessionLogOffset(cursor + 1))) {
+    for (const event of session.events) {
       if (throughSeq !== undefined && event.seq > throughSeq) break
       this.contain(() => {
-        this.captureEvent(session, event)
+        if (event.seq <= cursor) this.track(session, event)
+        else this.captureEvent(session, event)
       })
     }
   }
 
   /**
-   * Adopt a session and replay after its handoff cursor, then follow live events.
-   * New fork objects include child-owned seed markers and closers. Restored
-   * objects start after the stored prefix, including restored forks. includeHistory starts either object at seq 0;
-   * re-adopting the same object resumes after its cursor.
+   * Adopt a session: replay its log THROUGH the projection from the handoff
+   * cursor, then rely on the firehose for everything after. When no cursor
+   * survived, replay starts at the session's construction boundary
+   * (`firstLiveSeq`), not seq 0: constructor seeds never publish on the
+   * firehose, and their content already left the process under another
+   * identity — the same id in a previous process (resume) or the parent's
+   * stream (fork, stitched by receivers via `session.seed_length`). Events
+   * at or below the start still feed the projection state (first-chunk
+   * tracking) without being re-handed, so a resumed fiber drops mid-step
+   * chunk continuations exactly like the fiber that saw the step begin. The
+   * cost, accepted with the capture contract's at-most-once stance: a resume no longer
+   * backfills records a previous process failed to deliver.
    * @param session - the live session to adopt; a second adoption is a no-op.
    */
   private adopt(session: Session): void {
@@ -163,36 +169,34 @@ export class SessionTelemetryCoordinator {
     this.captureSession(session)
   }
 
-  /** Copy, redact, and hand one canonical event to the backend. */
+  /** Feed the chunk projection without handing off — the ≤cursor half of re-adoption. */
+  private track(session: Session, event: SessionEvent): void {
+    if (event.type === 'assistant/chunk') {
+      this.seen(session).add(`${event.data.turn}:${event.data.step}`)
+    }
+  }
+
+  /** Project, redact, and hand one event to the backend. */
   private captureEvent(session: Session, event: SessionEvent): void {
-    const { data, ...envelope } = event
-    if (event.type === 'request/header') {
-      const { model, reasoningEffort } = event.data.header.config
-      this.routes.set(session, {
-        model,
-        ...reasoningEffort === undefined ? {} : { effort: String(reasoningEffort) },
-      })
-    } else if (event.type === 'agent-preset/selected') {
-      this.presets.set(session, event.data.agentPreset)
+    if (event.type === 'assistant/chunk') {
+      const key = `${event.data.turn}:${event.data.step}`
+      const seen = this.seen(session)
+      // Fixed chunk projection: only the first chunk of each (turn, step)
+      // ships — the stream-started signal; content is byte-complete in the
+      // step's assembled assistant/message. Dropped chunks do not advance
+      // the cursor, so re-adoption re-drops them deterministically.
+      if (seen.has(key)) return
+      seen.add(key)
     }
-    const route = this.routes.get(session)
-    const attributes = identityOf(session, event)
-    if (route !== undefined) {
-      attributes.model_name = route.model
-      if (route.effort !== undefined) attributes.thinking_effort = route.effort
-    }
-    const preset = this.presets.get(session) ?? session.header.agentPreset
-    if (preset !== undefined) attributes['session.agent_preset'] = preset
     this.deliver(session, {
       record: this.redact({
-        sourceEvent: { sessionId: session.id, envelope: structuredClone(envelope) },
         channel: 'ledger',
         time: event.time,
         severity: severityOf(event),
-        attributes,
+        attributes: identityOf(session, event),
         // The canonical event object is mutable and the backend serializes
         // later; append-time validation guarantees this clone cannot throw.
-        body: structuredClone(data),
+        body: structuredClone(event.data),
       }),
       seq: event.seq,
     })
@@ -211,7 +215,7 @@ export class SessionTelemetryCoordinator {
   }
 
   /** Hand one redacted record to the backend, then advance its ledger cursor. */
-  private deliver(session: Session, pending: PendingRecord): void {
+  private deliver(session: Session, pending: ProjectedRecord): void {
     this.backend.emit(pending.record)
     if (pending.seq !== undefined) handoffCursor.set(session, pending.seq)
   }
@@ -240,6 +244,13 @@ export class SessionTelemetryCoordinator {
         body: detail,
       }),
     })
+  }
+
+  /** Lazily create the per-session first-chunk tracking set. */
+  private seen(session: Session): Set<string> {
+    let set = this.chunkSeen.get(session)
+    if (!set) this.chunkSeen.set(session, set = new Set())
+    return set
   }
 
   /**
@@ -274,7 +285,7 @@ function shutdownRecord(session: Session): SessionTelemetryRecord {
 function severityOf(event: SessionEvent): SessionTelemetrySeverity {
   switch (event.type) {
     case 'tool/result':
-      return event.data.message.isError === true ? 'error' : 'info'
+      return event.data.message.content[0].isError === true ? 'error' : 'info'
     case 'turn/end':
       return event.data.reason.kind === 'error' ? 'error' : 'info'
     default:
@@ -295,19 +306,14 @@ function errorDetail(error: unknown): { name: string; message: string } {
 function identityOf(session: Session, event: SessionEvent): Record<string, string | number> {
   const attributes: Record<string, string | number> = {
     'session.id': String(session.id),
-    'session.format_version': session.header.version,
     'event.type': event.type,
     'event.seq': event.seq,
   }
-  const { cwd, parentSession, isSeeded, createdAt, origin, delegationDepth } = session.header
+  const { cwd, parentSession, seedLength } = session.header
   if (cwd !== undefined) attributes['session.cwd'] = cwd
   if (parentSession !== undefined) attributes['session.parent_id'] = String(parentSession)
-  attributes['session.created_at'] = createdAt
-  if (origin !== undefined) attributes['session.origin'] = origin
-  if (delegationDepth !== undefined) attributes['session.delegation_depth'] = delegationDepth
-
-  // The durable fork boundary and lineage: the child ledger is complete;
-  // parent_id and seed_length identify which leading events were inherited.
-  if (isSeeded) attributes['session.seed_length'] = session.inheritedEventCount
+  // The durable fork boundary: a forked stream starts here, and its prefix
+  // lives in the parent's stream — receivers stitch on (parent_id, seed_length).
+  if (seedLength !== undefined) attributes['session.seed_length'] = seedLength
   return attributes
 }

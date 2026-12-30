@@ -1,22 +1,12 @@
-import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { type SessionId } from '@deepseek-ai/dsh-session'
-import type { Session as SessionInterface } from '@deepseek-ai/dsh-session'
-import type { Session } from '@deepseek-ai/dsh-session-store'
-import AgentRegistry, { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
-import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import AgentRegistry, { agentEvents, Inbox, type Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { ShellExecutor } from '@deepseek-ai/dsh-shell'
-import type { ShellExecRequest, ShellExecSpec, ShellExecution, ShellRunResult } from '@deepseek-ai/dsh-shell'
+import type { ShellExecRequest, ShellExecSpec, ShellProcess, ShellRunResult } from '@deepseek-ai/dsh-shell'
 import * as tmuxContext from '@deepseek-ai/dsh-tmux-context'
 import type { Config } from '@deepseek-ai/dsh-tmux-context'
-import { MemorySessionDataService, createUnpublishedSession, unsupportedModel, mountAgentLoopTestDependencies, unsupportedInbox } from '@deepseek-ai/dsh-agent-loop-testkit'
-import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
-import { brandString } from '@deepseek-ai/dsh-brand'
-
-/** Empty offset readers for fakes that never produce output. */
-const silentReader = { readFrom: (fromByte: number) => ({ text: '', nextOffset: fromByte, lossy: false }) }
 
 const SIGNAL = new AbortController().signal
 
@@ -69,25 +59,18 @@ class FakeBash extends ShellExecutor {
       command: request.command,
       workdir: request.workdir ?? '/work',
       timeoutMs: request.timeoutMs ?? 60_000,
-      onExpiry: request.onExpiry ?? 'kill',
       stdoutMaxBytes: request.stdoutMaxBytes ?? 64_000,
       signal: request.signal,
       sandboxPolicy: request.sandboxPolicy,
     }
   }
-  override async execute(spec: ShellExecSpec): Promise<ShellExecution> {
-    if (spec.onExpiry === 'none') throw new Error('tmux-context must never start a background job')
+  override async run(spec: ShellExecSpec): Promise<ShellRunResult> {
     this.commands.push(spec.command)
-    return {
-      status: 'completed',
-      exitCode: 0,
-      signal: null,
-      done: Promise.resolve(),
-      readOutput: () => ({ delta: '', lossy: false }),
-      observed: { stdout: silentReader, stderr: silentReader },
-      kill: () => false,
-      result: () => this.runError ? Promise.reject(this.runError) : Promise.resolve(this.result),
-    }
+    if (this.runError) throw this.runError
+    return this.result
+  }
+  override start(): ShellProcess {
+    throw new Error('tmux-context must never start a background job')
   }
 }
 
@@ -98,8 +81,6 @@ async function mount(
   withBash = false,
 ): Promise<{ ctx: Context; bash: FakeBash | undefined }> {
   const ctx = new Context()
-  await ctx.plugin(MemorySessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(AgentRegistry)
   let bash: FakeBash | undefined
   if (withBash) {
@@ -111,24 +92,21 @@ async function mount(
 }
 
 function sessionAgent(session: Session, id = 'agent'): Agent {
-  const agent: Agent = {
-    id: brandString<SessionId>(id),
+  return {
+    id: SessionId(id),
     options: {},
     session,
-    model: unsupportedModel(),
-    inbox: unsupportedInbox(),
+    inbox: new Inbox(session, { inserted: () => {}, discarded: () => {}, claimed: () => {} }),
     status: 'running',
     ctx: new Context(),
     send: () => {},
     followup: () => {},
-    wake: () => {},
     steer: () => {},
     inject: () => { throw new Error('tmux-context must append directly to the open step') },
     cancel() {},
     runMaintenance: task => task(new AbortController().signal),
     whenIdle: () => Promise.resolve(),
   }
-  return agent
 }
 
 function openMessageTurn(session: Session, turn: number): void {
@@ -139,11 +117,12 @@ function openMessageTurn(session: Session, turn: number): void {
   }), { surfaceOp: 'append' })
 }
 
-function contextTexts(session: SessionInterface): string[] {
+function contextTexts(session: Session): string[] {
   const texts: string[] = []
-  for (const event of session.snapshotEvents()) {
+  for (const event of session.events) {
     if (event.type === 'user/message'
-      && event.data.source.kind === 'tmux-context') {
+      && event.data.source.kind === 'plugin'
+      && event.data.source.plugin === 'tmux-context') {
       texts.push(event.data.content.find(block => block.type === 'text')?.text ?? '')
     }
   }
@@ -159,7 +138,7 @@ async function fire(
 ): Promise<void> {
   const decision = await agentEvents(ctx, agent).waterfall(
     'agent/pre-step',
-    { modelSelection: { provider: 'mock', model: 'mock' }, messages: [], turn, step, signal },
+    { messages: [], turn, step, signal },
     () => Promise.resolve({ kind: 'enter' as const, messages: [] }),
   )
   if (decision.kind === 'enter') {
@@ -175,64 +154,9 @@ afterEach(() => {
 })
 
 describe('tmux-context injection', () => {
-  it.each(['ready', 'cancelled', 'disposed', 'failed'] as const)('handles a %s registration before querying the first turn location', async (outcome) => {
-    const ctx = new Context()
-    const entered = Promise.withResolvers<undefined>()
-    const release = Promise.withResolvers<undefined>()
-    onTestFinished(async () => {
-      release.resolve(undefined)
-      await ctx.fiber.dispose()
-    })
-    await mountAgentLoopTestDependencies(ctx)
-    await ctx.plugin(AgentLoop, {})
-    await ctx.plugin(FakeBash)
-    const bash = ctx.shell as FakeBash
-    const adapter = new MockAdapter([textResponse('ready')])
-    ctx.llm.registerAdapter(['mock'], adapter)
-    const agent = await ctx.agentLoop.create(brandString<SessionId>('initial-tmux'), { provider: 'mock', model: 'mock' })
-    const register = ctx.sessionProjections.register.bind(ctx.sessionProjections)
-    vi.spyOn(ctx.sessionProjections, 'register').mockImplementation(async (definition) => {
-      const handle = await register(definition)
-      if (definition.key === 'tmuxContext') {
-        entered.resolve(undefined)
-        await release.promise
-      }
-      return handle
-    })
-    const fiber = ctx.plugin(tmuxContext, {})
-    await entered.promise
-    const preparing = Promise.withResolvers<undefined>()
-    ctx.on('agent/pre-step', (_payload, next) => {
-      preparing.resolve(undefined)
-      return next()
-    }, { prepend: true })
-    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'where is this terminal?' }], source: { kind: 'user' } }))
-    await preparing.promise
-    if (outcome === 'cancelled') agent.cancel({ kind: 'user' })
-    const disposal = outcome === 'disposed' ? fiber.dispose() : undefined
-    if (outcome === 'failed') {
-      const rejected = expect(Promise.resolve(fiber)).rejects.toThrow('tmux registration failed')
-      release.reject(new Error('tmux registration failed'))
-      await rejected
-    } else {
-      release.resolve(undefined)
-      await (disposal ?? fiber)
-    }
-    await agent.whenIdle()
-
-    expect(bash.commands).toHaveLength(outcome === 'ready' ? 1 : 0)
-    expect(contextTexts(agent.session)).toHaveLength(outcome === 'ready' ? 1 : 0)
-    expect(adapter.requests).toHaveLength(outcome === 'ready' ? 1 : 0)
-    if (outcome === 'ready') {
-      expect(adapter.requests[0]?.messages.flatMap(message => message.content)).toContainEqual({
-        type: 'text', text: contextTexts(agent.session)[0],
-      })
-    }
-  })
-
   it('injects the tmux location on the first step of a turn', async () => {
     const { ctx } = await mount({}, true)
-    const session = await createUnpublishedSession(ctx, { id: brandString<SessionId>('first') })
+    const session = Session.create(SessionId('first'))
     openMessageTurn(session, 1)
 
     await fire(ctx, sessionAgent(session), 1, 1)
@@ -243,12 +167,13 @@ describe('tmux-context injection', () => {
       + 'window active=1, pane active=0, '
       + 'layout d517,270x71,0,0{135x71,0,0,87,134x71,136,0[134x35,136,0,90,134x35,136,36,93]}',
     ])
-    const event = session.snapshotEvents().at(-1)
+    const event = session.events.at(-1)
     if (event?.type !== 'user/message') throw new Error('missing tmux context')
     // `snapshot` form: one named contribution carrying exactly the reading the
     // model saw, so a consumer attributes it without re-splitting prose.
     expect(event.data.source).toMatchObject({
-      kind: 'tmux-context',
+      kind: 'plugin',
+      plugin: 'tmux-context',
       form: 'snapshot',
       sections: [{ name: 'tmux-context' }],
     })
@@ -257,7 +182,7 @@ describe('tmux-context injection', () => {
 
   it('queries the pane this process runs in and matches its controlling tty', async () => {
     const { ctx, bash } = await mount({}, true)
-    const session = await createUnpublishedSession(ctx, { id: brandString<SessionId>('command') })
+    const session = Session.create(SessionId('command'))
     openMessageTurn(session, 1)
 
     await fire(ctx, sessionAgent(session), 1, 1)
@@ -275,7 +200,7 @@ describe('tmux-context injection', () => {
 
   it('does not run on later steps of a turn', async () => {
     const { ctx, bash } = await mount({}, true)
-    const session = await createUnpublishedSession(ctx, { id: brandString<SessionId>('later-step') })
+    const session = Session.create(SessionId('later-step'))
     openMessageTurn(session, 1)
 
     await fire(ctx, sessionAgent(session), 1, 2)
@@ -286,7 +211,7 @@ describe('tmux-context injection', () => {
 
   it('re-injects a new turn only when tmux state changed', async () => {
     const { ctx, bash } = await mount({}, true)
-    const session = await createUnpublishedSession(ctx, { id: brandString<SessionId>('change') })
+    const session = Session.create(SessionId('change'))
     const agent = sessionAgent(session)
 
     openMessageTurn(session, 1)
@@ -314,7 +239,7 @@ describe('tmux-context injection', () => {
     vi.useFakeTimers()
     vi.setSystemTime(1_000)
     const { ctx, bash } = await mount({ refreshIntervalMs: 10_000 }, true)
-    const session = await createUnpublishedSession(ctx, { id: brandString<SessionId>('interval') })
+    const session = Session.create(SessionId('interval'))
     const agent = sessionAgent(session)
 
     openMessageTurn(session, 1)
@@ -341,12 +266,12 @@ describe('tmux-context injection', () => {
 describe('tmux-context prior-reading resilience', () => {
   it('treats a prior non-text plugin reading as absent and injects afresh', async () => {
     const { ctx, bash } = await mount({}, true)
-    const session = await createUnpublishedSession(ctx, { id: brandString<SessionId>('prior-non-text') })
+    const session = Session.create(SessionId('prior-non-text'))
     const agent = sessionAgent(session)
     openMessageTurn(session, 1)
     session.append('user/message', createUserMessage({
       content: [{ type: 'reasoning', text: 'not a location' }],
-      source: { kind: 'tmux-context' },
+      source: { kind: 'plugin', plugin: 'tmux-context' },
     }), { surfaceOp: 'append' })
 
     await fire(ctx, agent, 1, 1)
@@ -357,12 +282,12 @@ describe('tmux-context prior-reading resilience', () => {
 
   it('treats a prior single-line plugin reading (no newline) as empty state', async () => {
     const { ctx, bash } = await mount({}, true)
-    const session = await createUnpublishedSession(ctx, { id: brandString<SessionId>('prior-single-line') })
+    const session = Session.create(SessionId('prior-single-line'))
     const agent = sessionAgent(session)
     openMessageTurn(session, 1)
     session.append('user/message', createUserMessage({
       content: [{ type: 'text', text: 'single line, no newline' }],
-      source: { kind: 'tmux-context' },
+      source: { kind: 'plugin', plugin: 'tmux-context' },
     }), { surfaceOp: 'append' })
 
     await fire(ctx, agent, 1, 1)
@@ -376,7 +301,7 @@ describe('tmux-context prior-reading resilience', () => {
 describe('tmux-context no-op paths', () => {
   it('is a no-op when no bash executor is mounted', async () => {
     const { ctx } = await mount()
-    const session = await createUnpublishedSession(ctx, { id: brandString<SessionId>('no-bash') })
+    const session = Session.create(SessionId('no-bash'))
     openMessageTurn(session, 1)
 
     await fire(ctx, sessionAgent(session), 1, 1)
@@ -387,7 +312,7 @@ describe('tmux-context no-op paths', () => {
   it('is a no-op when the tmux query exits nonzero (outside tmux, or an inherited env whose tty does not match the pane)', async () => {
     const { ctx, bash } = await mount({}, true)
     bash.result = runResult('', { exitCode: 1 })
-    const session = await createUnpublishedSession(ctx, { id: brandString<SessionId>('outside-tmux') })
+    const session = Session.create(SessionId('outside-tmux'))
     openMessageTurn(session, 1)
 
     await fire(ctx, sessionAgent(session), 1, 1)
@@ -398,7 +323,7 @@ describe('tmux-context no-op paths', () => {
   it('is a no-op when the reading has the wrong field count', async () => {
     const { ctx, bash } = await mount({}, true)
     bash.result = runResult('0\\t1\\tnode\n')
-    const session = await createUnpublishedSession(ctx, { id: brandString<SessionId>('malformed') })
+    const session = Session.create(SessionId('malformed'))
     openMessageTurn(session, 1)
 
     await fire(ctx, sessionAgent(session), 1, 1)
@@ -409,7 +334,7 @@ describe('tmux-context no-op paths', () => {
   it('is a no-op when the pane id is empty', async () => {
     const { ctx, bash } = await mount({}, true)
     bash.result = runResult(`${tmuxLine({ paneId: '' })}\n`)
-    const session = await createUnpublishedSession(ctx, { id: brandString<SessionId>('empty-pane') })
+    const session = Session.create(SessionId('empty-pane'))
     openMessageTurn(session, 1)
 
     await fire(ctx, sessionAgent(session), 1, 1)
@@ -421,7 +346,7 @@ describe('tmux-context no-op paths', () => {
     const { ctx, bash } = await mount({}, true)
     bash.runError = new Error('bash executor unavailable')
     const warn = vi.spyOn(ctx.logger, 'warn')
-    const session = await createUnpublishedSession(ctx, { id: brandString<SessionId>('run-rejected') })
+    const session = Session.create(SessionId('run-rejected'))
     openMessageTurn(session, 1)
 
     await fire(ctx, sessionAgent(session), 1, 1)
@@ -434,7 +359,7 @@ describe('tmux-context no-op paths', () => {
     const { ctx, bash } = await mount({}, true)
     bash.resolveError = new Error('command denied by policy')
     const warn = vi.spyOn(ctx.logger, 'warn')
-    const session = await createUnpublishedSession(ctx, { id: brandString<SessionId>('resolve-rejected') })
+    const session = Session.create(SessionId('resolve-rejected'))
     openMessageTurn(session, 1)
 
     await fire(ctx, sessionAgent(session), 1, 1)
@@ -448,7 +373,7 @@ describe('tmux-context no-op paths', () => {
     // Non-Error throw: the executor seam is typed, but a bad impl can reject with anything.
     bash.runError = 'spawn refused' as unknown as Error
     const warn = vi.spyOn(ctx.logger, 'warn')
-    const session = await createUnpublishedSession(ctx, { id: brandString<SessionId>('non-error-rejection') })
+    const session = Session.create(SessionId('non-error-rejection'))
     openMessageTurn(session, 1)
 
     await fire(ctx, sessionAgent(session), 1, 1)
@@ -459,7 +384,7 @@ describe('tmux-context no-op paths', () => {
 
   it('skips an already-aborted prompt submission', async () => {
     const { ctx } = await mount({}, true)
-    const session = await createUnpublishedSession(ctx, { id: brandString<SessionId>('ordering') })
+    const session = Session.create(SessionId('ordering'))
     const agent = sessionAgent(session)
     openMessageTurn(session, 1)
 

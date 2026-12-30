@@ -24,9 +24,6 @@
       "path": "../../attachment/attachment"
     },
     {
-      "path": "../../fs/fs"
-    },
-    {
       "path": "../../util/atomic-write"
     },
     {
@@ -36,25 +33,22 @@
       "path": "../../util/home-paths"
     },
     {
-      "path": "../deepseek-llm-api-extensions"
+      "path": "../../credentials/credentials"
     },
     {
       "path": "../../util/launch-environment"
+    },
+    {
+      "path": "../../settings/settings"
+    },
+    {
+      "path": "../../runtime-diagnostics/invariants"
     },
     {
       "path": "../../util/timeout"
     },
     {
       "path": "../../identity/anonymous-user-id"
-    },
-    {
-      "path": "../../util/http-proxy"
-    },
-    {
-      "path": "../../../vendor/loader"
-    },
-    {
-      "path": "../../settings/settings"
     }
   ]
 }

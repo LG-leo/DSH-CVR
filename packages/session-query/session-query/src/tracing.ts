@@ -1,14 +1,7 @@
 /** One-shot session-lineage and event-relationship tracing helpers. */
 
-import { currentSessionMessageProjections } from '@deepseek-ai/dsh-session-format-catalog/message-projections'
-import { isSurfaceEvent, snapshotSessionEvent } from '@deepseek-ai/dsh-session'
-import type {
-  SessionEvent,
-  SessionId,
-  SessionSeq,
-  SurfaceEvent,
-} from '@deepseek-ai/dsh-session'
-import { foldSurface } from '@deepseek-ai/dsh-session-store'
+import { foldSurface, isSurfaceEvent, snapshotSessionEvent } from '@deepseek-ai/dsh-session'
+import type { SessionEvent, SessionId, SurfaceEvent, SurfaceEventType } from '@deepseek-ai/dsh-session'
 import { SessionQueryError } from './config.ts'
 import type {
   SessionEventRecord,
@@ -20,9 +13,9 @@ import type {
 
 interface EventLogAnalysis {
   records: SessionEventRecord[]
-  replacedBy: Map<SessionSeq, SessionSeq>
-  replacedEventSeqs: Map<SessionSeq, SessionSeq[]>
-  currentSeqs: SessionSeq[]
+  replacedBy: Map<number, number>
+  replacedEventSeqs: Map<number, number[]>
+  currentSeqs: number[]
 }
 
 /**
@@ -72,7 +65,7 @@ export function currentSurfaceEvents(
 export function traceEvent(
   sessionId: SessionId,
   events: readonly SessionEvent[],
-  seq: SessionSeq,
+  seq: number,
 ): SessionEventTrace {
   const target = events[seq]
   if (target === undefined || target.seq !== seq) {
@@ -84,14 +77,14 @@ export function traceEvent(
 
   const analysis = analyzeEventLog(sessionId, events)
 
-  const replacementChain: SessionSeq[] = []
+  const replacementChain: number[] = []
   let replacement = analysis.replacedBy.get(seq)
   while (replacement !== undefined) {
     replacementChain.push(replacement)
     replacement = analysis.replacedBy.get(replacement)
   }
 
-  const derivedEventSeqs: SessionSeq[] = []
+  const derivedEventSeqs: number[] = []
   for (const event of events) {
     if (event.seq <= seq) continue
     if (eventSources(event).includes(seq)) derivedEventSeqs.push(event.seq)
@@ -185,7 +178,7 @@ function analyzeEventLog(
 ): EventLogAnalysis {
   let folded: ReturnType<typeof foldSurface>
   try {
-    folded = foldSurface(events, currentSessionMessageProjections)
+    folded = foldSurface(events)
   } catch (error: unknown) {
     throw new SessionQueryError(
       /* v8 ignore next -- foldSurface throws Error instances */
@@ -195,8 +188,8 @@ function analyzeEventLog(
     )
   }
   const current = new Set(folded.nodes)
-  const replacedBy = new Map<SessionSeq, SessionSeq>()
-  const replacedEventSeqs = new Map<SessionSeq, SessionSeq[]>()
+  const replacedBy = new Map<number, number>()
+  const replacedEventSeqs = new Map<number, number[]>()
   for (const replacement of folded.replacements) {
     const removed = replacement.shadowedSeqs
     replacedEventSeqs.set(replacement.seq, removed)
@@ -220,8 +213,8 @@ function analyzeEventLog(
   }
 }
 
-function eventSources(event: SessionEvent): readonly SessionSeq[] {
-  return event.sourceEventSeqs ?? []
+function eventSources(event: SessionEvent): readonly number[] {
+  return (event as SessionEvent<SurfaceEventType>).sourceEventSeqs ?? []
 }
 
 function buildDescendants(

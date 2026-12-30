@@ -4,21 +4,15 @@ import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { AssistantOutputFold, finalAssistantOutput } from '../src/assistant-output.ts'
 
 function message(content: ContentBlock[]): SessionEvent {
-  return { type: 'assistant/message', data: { stream: [], message: { content } } } as unknown as SessionEvent
+  return { type: 'assistant/message', data: { message: { content } } } as SessionEvent
 }
 
 function textDelta(text: string): SessionEvent {
-  return {
-    type: 'assistant/attempt',
-    data: { stream: [{ type: 'text-chunks', time0: 0, index: 0, dt: [], texts: [text] }] },
-  } as unknown as SessionEvent
+  return { type: 'assistant/chunk', data: { chunk: { type: 'text-delta', text } } } as SessionEvent
 }
 
 function reasoningDelta(text: string): SessionEvent {
-  return {
-    type: 'assistant/attempt',
-    data: { stream: [{ type: 'reasoning-chunks', time0: 0, index: 0, dt: [], texts: [text] }] },
-  } as unknown as SessionEvent
+  return { type: 'assistant/chunk', data: { chunk: { type: 'reasoning-delta', text } } } as SessionEvent
 }
 
 function toolResult(text: string): SessionEvent {
@@ -26,13 +20,15 @@ function toolResult(text: string): SessionEvent {
     type: 'tool/result',
     data: {
       message: {
-        role: 'tool',
-        toolCallId: 'call-1',
-        content: [{ type: 'text', text }],
-        isError: false,
+        content: [{
+          type: 'tool-result',
+          toolCallId: 'call-1',
+          content: [{ type: 'text', text }],
+          isError: false,
+        }],
       },
     },
-  } as unknown as SessionEvent
+  } as SessionEvent
 }
 
 describe('finalAssistantOutput', () => {
@@ -88,14 +84,6 @@ describe('AssistantOutputFold', () => {
     fold.pushText('')
     fold.pushText('answer')
     expect(fold.collect()).toEqual([{ type: 'text', text: 'partial answer' }])
-  })
-
-  it('keeps the selected message when text is pushed after it', () => {
-    const fold = new AssistantOutputFold()
-    fold.pushText('partial')
-    fold.push(message([{ type: 'text', text: 'complete answer' }]))
-    fold.pushText(' late text')
-    expect(fold.collect()).toEqual([{ type: 'text', text: 'complete answer' }])
   })
 
   it('collects undefined until any output is folded', () => {

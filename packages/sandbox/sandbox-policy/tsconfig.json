@@ -27,19 +27,10 @@
       "path": "../../core/session"
     },
     {
-      "path": "../../core/session-store"
-    },
-    {
       "path": "../../core/system-prompt"
     },
     {
-      "path": "../../session/session-projection"
-    },
-    {
-      "path": "../../session/working-directory"
-    },
-    {
-      "path": "../../experimental/exec-host-policy"
+      "path": "../../runtime-diagnostics/invariants"
     }
   ]
 }

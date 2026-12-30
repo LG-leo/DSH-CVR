@@ -1,35 +1,21 @@
 /** Turn-aware trajectory event ledger with a local record inspector. */
 
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
-import { assertNever, type JsonValue } from '@deepseek-ai/dsh-util-values'
-import type { WatchToolResult } from './watch-tool-result.ts'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import {
-  CodeBlock,
-  FileTypeIcon,
-  fileExtension,
-  fileSizeText,
-  IconCheckOutlineRegular,
-  IconChevronRightOutlineRegular,
-  IconCodeOutlineRegular,
-  IconWrapLinesOutlineRegular,
-  IconCopyOutlineRegular,
-  IconSettingsOutlineRegular,
-  IconSparkleRegular,
-  IconUserOutlineRegular,
+  IconChevronRightOutline14,
+  IconSettingsOutline16,
+  IconSparkle16,
+  IconUserOutline16,
   JsonTree,
   MarkdownText,
-  StateDot,
   Tooltip,
-  writeClipboard,
-} from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { JsonTreeLabels, JsonTreeProps, MarkdownLabels } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
+} from '@deepseek-ai/dsh-client-ui-primitives'
 import { structuredPatch } from 'diff'
 import type {
-  AssistantRequestConfig, ConversationPromptSnapshot, EffectiveSystemSection, MessageImageLoader, SystemMessageSections,
-} from '@deepseek-ai/dsh-client-ui-conversation/client'
+  AssistantRequestConfig, ConversationPromptSnapshot,
+} from '@deepseek-ai/dsh-client-runtime/client'
 import type {
   AssistantMetricDetail, TrajectoryCellKind, TrajectoryCellProps, TrajectorySourceBlock,
 } from './trajectory-record.ts'
@@ -40,9 +26,6 @@ import {
 import type { TrajectoryVirtualRow } from './trajectory-virtual-rows.ts'
 import type { TrajectoryTurnModel } from './layout.ts'
 import { trajectoryPreviewText } from './trajectory-preview.ts'
-import type { TrajectoryKey, TrajectoryTranslate } from './locales.ts'
-import { COMPACTION_INTERRUPTED_ERROR } from './copy-codes.ts'
-import { codeProgram, isProgramTool, type CodeProgram } from './code-program.ts'
 import css from './TrajectoryTable.module.css'
 
 const BOTTOM_FOLLOW_THRESHOLD_PX = 2
@@ -52,14 +35,14 @@ const VIRTUALIZATION_THRESHOLD = 100
 const VIRTUAL_OVERSCAN_ROWS = 12
 const VIRTUAL_INITIAL_VIEWPORT_HEIGHT_PX = 600
 
-const KIND_LABEL_KEY: Record<TrajectoryCellKind, TrajectoryKey> = {
-  system: 'kind.system',
-  user: 'kind.user',
-  context: 'kind.context',
-  compacted: 'kind.compacted',
-  message: 'kind.assistant',
-  tool: 'kind.tool',
-  subtool: 'kind.subtool',
+const KIND_LABEL: Record<TrajectoryCellKind, string> = {
+  system: 'SYSTEM',
+  user: 'USER',
+  context: 'CONTEXT',
+  compacted: 'COMPACTED',
+  message: 'ASSISTANT',
+  tool: 'TOOL',
+  subtool: 'SUBTOOL',
 }
 
 function ToolWrenchIcon(): ReactNode {
@@ -124,11 +107,11 @@ function CompactedIcon(): ReactNode {
 }
 
 const KIND_ICON: Record<TrajectoryCellKind, ReactNode> = {
-  system: <IconSettingsOutlineRegular size={13} />,
-  user: <IconUserOutlineRegular size={13} />,
+  system: <IconSettingsOutline16 size={13} />,
+  user: <IconUserOutline16 size={13} />,
   context: <InformationIcon />,
   compacted: <CompactedIcon />,
-  message: <IconSparkleRegular size={13} />,
+  message: <IconSparkle16 size={13} />,
   tool: <ToolWrenchIcon />,
   subtool: <ToolWrenchIcon />,
 }
@@ -142,13 +125,7 @@ interface TableRecord {
   cell: TrajectoryCellProps
   turnEnd: boolean
   collapsedSummary?: string
-  collapsedSummaryKind?: 'turn' | 'assistant' | 'tool'
-}
-
-const COLLAPSED_SUMMARY_LABEL_KEY: Record<NonNullable<TableRecord['collapsedSummaryKind']>, TrajectoryKey> = {
-  turn: 'request.collapsedTurn',
-  assistant: 'request.collapsedAssistant',
-  tool: 'request.collapsedTool',
+  collapsedSummaryKind?: 'turn' | 'assistant'
 }
 
 interface VirtualRowStructure {
@@ -188,12 +165,12 @@ type DetailTab =
   | 'options'
   | 'usage'
   | 'timing'
-  | 'update'
+  | 'diff'
 type RecordState = 'complete' | 'running' | 'error'
 
 interface DetailTabItem {
   id: DetailTab
-  labelKey: TrajectoryKey
+  label: string
 }
 
 interface ParentRecords {
@@ -202,13 +179,14 @@ interface ParentRecords {
 }
 
 interface ToolCallTextParts {
-  program: boolean
   name: string
   args?: string
 }
 
 interface SelectedRequest {
-  identity: string
+  turn: number | null
+  group: string
+  seq?: number
 }
 
 interface DetailsResizeDrag {
@@ -228,37 +206,20 @@ const TOOL_REQUEST_MIN_WIDTH = 180
 const TOOL_REQUEST_MAX_WIDTH = 480
 const DEFAULT_TOOL_REQUEST_SHARE = 0.36
 const DEFAULT_TOOL_REQUEST_OFFSET = 56
-const SYSTEM_UPDATE_TAB: DetailTabItem = { id: 'update', labelKey: 'tab.update' }
-const SYSTEM_PROMPT_TAB: DetailTabItem = { id: 'system-prompt', labelKey: 'tab.systemPrompt' }
-const SYSTEM_TOOLS_TAB: DetailTabItem = { id: 'tools', labelKey: 'tab.tools' }
-const REQUEST_TABS: readonly DetailTabItem[] = [
-  { id: 'overview', labelKey: 'tab.summary' },
-  { id: 'options', labelKey: 'tab.options' },
-  { id: 'usage', labelKey: 'tab.usage' },
-  { id: 'timing', labelKey: 'tab.timing' },
+const SYSTEM_PROMPT_TABS: readonly DetailTabItem[] = [
+  { id: 'system-prompt', label: 'System Prompt' },
+  { id: 'tools', label: 'Tools' },
 ]
-
-function jsonTreeLabels(t: TrajectoryTranslate): JsonTreeLabels {
-  return {
-    copyValue: t('copy.value'),
-    copyJson: t('copy.json'),
-    copyPath: t('copy.path'),
-    copyPrettyJson: t('copy.prettyJson'),
-    copyCompactJson: t('copy.compactJson'),
-    copied: t('copied'),
-    copyFailed: t('copy.failed'),
-    collapseNode: t('collapse'),
-    expandNode: t('expand'),
-    copyButtonTitle: action => t('copy.optionsHint', { action }),
-  }
-}
-
-function markdownLabels(t: TrajectoryTranslate): MarkdownLabels {
-  return {
-    code: { copyLabel: t('copy'), copiedLabel: t('copied') },
-    footnotes: t('markdown.footnotes'),
-  }
-}
+const SYSTEM_UPDATE_TABS: readonly DetailTabItem[] = [
+  { id: 'diff', label: 'Diff' },
+  ...SYSTEM_PROMPT_TABS,
+]
+const REQUEST_TABS: readonly DetailTabItem[] = [
+  { id: 'overview', label: 'Summary' },
+  { id: 'options', label: 'Options' },
+  { id: 'usage', label: 'Usage' },
+  { id: 'timing', label: 'Timing' },
+]
 
 type TrajectorySplitStyle = CSSProperties & {
   '--trajectory-tool-request-width': string
@@ -296,15 +257,13 @@ function defaultToolRequestWidth(splitWidth: number): number {
   )
 }
 
-function formatDurationMs(milliseconds: number, t: TrajectoryTranslate): string {
-  if (milliseconds < 1_000) return t('unit.milliseconds', { value: Math.round(milliseconds) })
-  return t('unit.seconds', {
-    value: (milliseconds / 1_000).toFixed(milliseconds < 10_000 ? 2 : 1),
-  })
+function formatDurationMs(milliseconds: number): string {
+  if (milliseconds < 1_000) return `${Math.round(milliseconds)} ms`
+  return `${(milliseconds / 1_000).toFixed(milliseconds < 10_000 ? 2 : 1)} s`
 }
 
-function formatStartedAt(timestamp: number | null, t: TrajectoryTranslate): string {
-  if (timestamp === null || !Number.isFinite(timestamp)) return t('timing.notAvailable')
+function formatStartedAt(timestamp: number | null): string {
+  if (timestamp === null || !Number.isFinite(timestamp)) return 'Not available'
   const date = new Date(timestamp)
   const two = (value: number) => String(value).padStart(2, '0')
   const three = (value: number) => String(value).padStart(3, '0')
@@ -322,85 +281,70 @@ function clickSelectsText(target: Node): boolean {
     && selection.getRangeAt(0).intersectsNode(target)
 }
 
-function StartedAtValue({ timestamp, t }: { timestamp: number | null; t: TrajectoryTranslate }) {
+function StartedAtValue({ timestamp }: { timestamp: number | null }) {
   const [showUnix, setShowUnix] = useState(false)
-  if (timestamp === null || !Number.isFinite(timestamp)) return <dd>{t('timing.notAvailable')}</dd>
+  if (timestamp === null || !Number.isFinite(timestamp)) return <dd>Not available</dd>
   return (
     <dd>
       <button
         type="button"
         className={css.timestampToggle}
-        title={showUnix ? t('timing.showLocalTime') : t('timing.showUnixTimestamp')}
+        title={showUnix ? 'Show local time' : 'Show Unix timestamp'}
         onClick={(event) => {
           if (clickSelectsText(event.currentTarget)) return
           setShowUnix(current => !current)
         }}
       >
-        {showUnix ? (timestamp / 1_000).toFixed(3) : formatStartedAt(timestamp, t)}
+        {showUnix ? (timestamp / 1_000).toFixed(3) : formatStartedAt(timestamp)}
       </button>
     </dd>
   )
 }
 
-function totalTime(metrics: AssistantMetricDetail, t: TrajectoryTranslate): string {
-  if (!metrics.timingRecorded) return t('timing.notRecorded')
-  if (metrics.stepStartTime === null) return t('timing.stepStartUnavailable')
-  if (metrics.completedTime === null) return t('status.pending')
-  return formatDurationMs(Math.max(0, metrics.completedTime - metrics.stepStartTime), t)
+function totalTime(metrics: AssistantMetricDetail): string {
+  if (!metrics.timingRecorded) return 'Not recorded'
+  if (metrics.stepStartTime === null) return 'Step start unavailable'
+  if (metrics.completedTime === null) return 'Pending'
+  return formatDurationMs(Math.max(0, metrics.completedTime - metrics.stepStartTime))
 }
 
-function ttft(metrics: AssistantMetricDetail, t: TrajectoryTranslate): string {
-  if (!metrics.timingRecorded) return t('timing.notRecorded')
-  if (metrics.stepStartTime === null) return t('timing.stepStartUnavailable')
-  if (metrics.firstTokenTime === null) return t('timing.firstTokenUnavailable')
-  return formatDurationMs(Math.max(0, metrics.firstTokenTime - metrics.stepStartTime), t)
+function ttft(metrics: AssistantMetricDetail): string {
+  if (!metrics.timingRecorded) return 'Not recorded'
+  if (metrics.stepStartTime === null) return 'Step start unavailable'
+  if (metrics.firstTokenTime === null) return 'First token unavailable'
+  return formatDurationMs(Math.max(0, metrics.firstTokenTime - metrics.stepStartTime))
 }
 
-function generationTime(metrics: AssistantMetricDetail, t: TrajectoryTranslate): string {
-  if (!metrics.timingRecorded || metrics.firstTokenTime === null) return t('timing.firstTokenUnavailable')
-  if (metrics.completedTime === null) return t('status.pending')
-  return formatDurationMs(Math.max(0, metrics.completedTime - metrics.firstTokenTime), t)
+function generationTime(metrics: AssistantMetricDetail): string {
+  if (!metrics.timingRecorded || metrics.firstTokenTime === null) return 'First token unavailable'
+  if (metrics.completedTime === null) return 'Pending'
+  return formatDurationMs(Math.max(0, metrics.completedTime - metrics.firstTokenTime))
 }
 
-function throughput(metrics: AssistantMetricDetail, t: TrajectoryTranslate): string {
-  if (!metrics.usageProvided) return t('timing.usageUnavailable')
-  if (metrics.outputTokens === null) return t('timing.outputTokensUnavailable')
-  if (!metrics.timingRecorded || metrics.firstTokenTime === null) return t('timing.firstTokenUnavailable')
-  if (metrics.completedTime === null) return t('status.pending')
+function throughput(metrics: AssistantMetricDetail): string {
+  if (!metrics.usageProvided) return 'Usage unavailable'
+  if (metrics.outputTokens === null) return 'Output tokens unavailable'
+  if (!metrics.timingRecorded || metrics.firstTokenTime === null) return 'First token unavailable'
+  if (metrics.completedTime === null) return 'Pending'
   const generationSeconds = (metrics.completedTime - metrics.firstTokenTime) / 1_000
-  if (generationSeconds <= 0) return t('timing.durationTooShort')
-  return t('unit.tokensPerSecond', {
-    value: (metrics.outputTokens / generationSeconds).toFixed(1),
-  })
+  if (generationSeconds <= 0) return 'Duration too short'
+  return `${(metrics.outputTokens / generationSeconds).toFixed(1)} tok/s`
 }
 
-function AssistantTimingPanel({
-  metrics,
-  t,
-}: { metrics: AssistantMetricDetail; t: TrajectoryTranslate }) {
+function AssistantTimingPanel({ metrics }: { metrics: AssistantMetricDetail }) {
   return (
     <dl className={css.overview}>
-      <div><dt>{t('timing.started')}</dt><StartedAtValue timestamp={metrics.stepStartTime} t={t} /></div>
-      <div><dt>{t('timing.totalDuration')}</dt><dd>{totalTime(metrics, t)}</dd></div>
-      <div><dt>{t('timing.ttft')}</dt><dd>{ttft(metrics, t)}</dd></div>
-      <div><dt>{t('timing.generation')}</dt><dd>{generationTime(metrics, t)}</dd></div>
-      <div><dt>{t('timing.throughput')}</dt><dd>{throughput(metrics, t)}</dd></div>
+      <div><dt>Started</dt><StartedAtValue timestamp={metrics.stepStartTime} /></div>
+      <div><dt>Total duration</dt><dd>{totalTime(metrics)}</dd></div>
+      <div><dt>TTFT</dt><dd>{ttft(metrics)}</dd></div>
+      <div><dt>Generation</dt><dd>{generationTime(metrics)}</dd></div>
+      <div><dt>Throughput</dt><dd>{throughput(metrics)}</dd></div>
     </dl>
   )
 }
 
 /** Props for the trajectory ledger. */
 export interface TrajectoryTableProps {
-  /** Observe the selected result while the Result tab is open. */
-  watchToolResult?: WatchToolResult | undefined
-  /** Wrapping control shared by all JSON inspectors. */
-  stringWrapping?: JsonTreeProps['stringWrapping']
-  /** Trajectory locale seat. */
-  t: TrajectoryTranslate
-  /** Slot-backed durable image renderer shared with the Chat gallery. */
-  renderSlot: PropsRenderSlots<'conversation.trajectory.images'>['renderSlot']
-  /** Session-bound loader for durable message image attachments. */
-  loadImage: MessageImageLoader
   /** Session-global request numbers for the request groups visible in this context. */
   requestNumbers?: readonly TrajectoryRequestNumber[]
   /** Grouped records in display order. */
@@ -439,27 +383,22 @@ export interface TrajectoryTableProps {
   collapsedAssistants: ReadonlySet<string>
   /** Toggle tool calls under one assistant record. */
   onToggleAssistant: (id: string) => void
-  /** Stable tool record ids whose nested calls are folded. */
-  collapsedTools: ReadonlySet<string>
-  /** Toggle nested calls under one tool record. */
-  onToggleTool: (id: string) => void
   /** One-shot cross-view inspect: open and scroll to this call's record. */
   inspectCallId?: string | null
-  /** One-shot cross-view inspect: open this model request's record. */
-  inspectRequest?: { readonly turn: number; readonly step: number } | null
   /** Acknowledge a consumed (or unresolvable) inspect request. */
   onInspectApplied?: (() => void) | undefined
 }
 
 /** Request-inspector fields shared by ordinary generation and compaction. */
 interface TrajectoryRequestNumberBase {
+  /** Request anchor event sequence; absent for the currently streaming ordinary request. */
+  seq?: number
   group: string
   number: number
   status?: 'complete' | 'running' | 'error'
   startedAt?: number
   completedAt?: number | null
   error?: string
-  errorCode?: string
   retry?: number
   maxRetries?: number
   retryDelayMs?: number
@@ -475,15 +414,11 @@ interface TrajectoryRequestNumberBase {
 export type TrajectoryRequestNumber = TrajectoryRequestNumberBase & (
   | {
     purpose?: 'assistant'
-    /** Request anchor event sequence; absent for the currently streaming request. */
-    seq?: number
     turn: number
     step: number
   }
   | {
     purpose: 'compaction'
-    /** Request anchor event sequence and stable compaction identity. */
-    seq: number
     turn: number | null
     step: 0
   }
@@ -550,49 +485,57 @@ function filterRecords(
   return filtered
 }
 
+function requestStep(group: string): number | undefined {
+  if (!group.startsWith('Step ')) return undefined
+  const value = Number(group.slice('Step '.length))
+  return Number.isInteger(value) && value > 0 ? value : undefined
+}
+
 function requestKey(turn: number | null, group: string): string {
   return `${turn}\u0000${group}`
 }
 
-function requestIdentity(request: TrajectoryRequestNumber): string {
-  return request.purpose === 'compaction'
-    ? `compaction\u0000${request.seq}`
-    : `assistant\u0000${request.turn}\u0000${request.step}`
-}
-
-function indexRequestBoundaries(
-  records: readonly TableRecord[],
-  requestGroups: ReadonlySet<string>,
-): ReadonlyMap<string, number> {
+function indexRequestBoundaries(records: readonly TableRecord[]): ReadonlyMap<string, number> {
   const boundaries = new Map<string, number>()
   for (const record of records) {
     const key = requestKey(record.turn, record.group)
-    if (!requestGroups.has(key)) continue
     if (boundaries.has(key)) continue
-    if (record.cell.kind === 'user' || record.cell.kind === 'context' || record.cell.kind === 'system') continue
+    if (requestStep(record.group) === undefined) {
+      if (record.groupStart) boundaries.set(key, record.cell.index)
+      continue
+    }
+    if (record.cell.kind === 'user' || record.cell.kind === 'context') continue
     boundaries.set(key, record.cell.index)
   }
   return boundaries
 }
 
-function sectionLabel(turn: number | null, t: TrajectoryTranslate): string {
-  return turn === null ? t('section.betweenTurns') : t('turn.label', { turn })
+function sectionLabel(turn: number | null): string {
+  return turn === null ? 'Between turns' : `Turn ${turn}`
 }
 
 function indexRequestNumbers(
+  records: readonly TableRecord[],
   sessionNumbers: readonly TrajectoryRequestNumber[] | undefined,
+  boundaries: ReadonlyMap<string, number>,
 ): ReadonlyMap<string, number> {
   const numbers = new Map<string, number>()
   for (const request of sessionNumbers ?? []) {
     numbers.set(requestKey(request.turn, request.group), request.number)
   }
+  let next = Math.max(0, ...numbers.values()) + 1
+  const boundaryRecords = records
+    .filter(record => boundaries.get(requestKey(record.turn, record.group)) === record.cell.index
+      && requestStep(record.group) !== undefined)
+    .sort((left, right) => left.cell.index - right.cell.index)
+  for (const record of boundaryRecords) {
+    const key = requestKey(record.turn, record.group)
+    if (!numbers.has(key)) numbers.set(key, next++)
+  }
   return numbers
 }
 
-function indexRequestBoundaryRuns(
-  records: readonly TableRecord[],
-  requestGroups: ReadonlySet<string>,
-): ReadonlyMap<number, number> {
+function indexRequestBoundaryRuns(records: readonly TableRecord[]): ReadonlyMap<number, number> {
   const indexes = new Map<number, number>()
   let runLength = 0
   for (const record of records) {
@@ -600,11 +543,7 @@ function indexRequestBoundaryRuns(
       indexes.set(record.cell.index, runLength++)
       continue
     }
-    if (
-      runLength > 0
-      && record.groupStart
-      && requestGroups.has(requestKey(record.turn, record.group))
-    ) {
+    if (runLength > 0 && record.groupStart && requestStep(record.group) !== undefined) {
       indexes.set(record.cell.index, runLength)
     }
     runLength = 0
@@ -612,32 +551,24 @@ function indexRequestBoundaryRuns(
   return indexes
 }
 
-function summarizeTurn(
-  records: readonly TableRecord[],
-  requestGroups: ReadonlySet<string>,
-  t: TrajectoryTranslate,
-): string {
+function summarizeTurn(records: readonly TableRecord[]): string {
   const steps = new Set(
     records
-      .map(record => requestKey(record.turn, record.group))
-      .filter(key => requestGroups.has(key)),
+      .map(record => record.group)
+      .filter(group => group.startsWith('Step ')),
   ).size
   const toolCalls = records.filter(record =>
     record.cell.kind === 'tool' || record.cell.kind === 'subtool',
   ).length
   return [
-    t(steps === 1 ? 'summary.steps.one' : 'summary.steps.other', { count: steps }),
-    t(toolCalls === 1 ? 'summary.toolCalls.one' : 'summary.toolCalls.other', {
-      count: toolCalls,
-    }),
+    `${steps} ${steps === 1 ? 'step' : 'steps'}`,
+    `${toolCalls} tool ${toolCalls === 1 ? 'call' : 'calls'}`,
   ].join(' · ')
 }
 
 function collapseTurnRecords(
   records: readonly TableRecord[],
   collapsedTurns: ReadonlySet<number>,
-  requestGroups: ReadonlySet<string>,
-  t: TrajectoryTranslate,
 ): TableRecord[] {
   const recordsByTurn = new Map<number, TableRecord[]>()
   for (const record of records) {
@@ -661,7 +592,7 @@ function collapseTurnRecords(
         groupStart: false,
         turnStart: false,
         turnEnd: true,
-        collapsedSummary: summarizeTurn(contentRecords.slice(1), requestGroups, t),
+        collapsedSummary: summarizeTurn(contentRecords.slice(1)),
         collapsedSummaryKind: 'turn',
       },
     ]
@@ -684,24 +615,19 @@ function assistantToolCalls(
   return calls
 }
 
-function summarizeCalls(
-  records: readonly TableRecord[],
-  t: TrajectoryTranslate,
-): string {
+function summarizeAssistantTools(records: readonly TableRecord[]): string {
   const names = [...new Set(records.map((record) => {
     const separator = record.cell.text.indexOf(' · ')
     return separator === -1 ? record.cell.text : record.cell.text.slice(0, separator)
   }).filter(name => name !== ''))]
   const count = records.length
-  const summary = t(count === 1 ? 'summary.toolCalls.one' : 'summary.toolCalls.other', { count })
+  const summary = `${count} tool ${count === 1 ? 'call' : 'calls'}`
   return names.length > 0 ? `${summary} · ${names.join(', ')}` : summary
 }
 
-function collapseCallRecords(
+function collapseAssistantRecords(
   records: readonly TableRecord[],
-  collapsedIds: ReadonlySet<string>,
-  kind: 'assistant' | 'tool',
-  t: TrajectoryTranslate,
+  collapsedAssistants: ReadonlySet<string>,
 ): TableRecord[] {
   const out: TableRecord[] = []
   for (let i = 0; i < records.length; i++) {
@@ -709,9 +635,8 @@ function collapseCallRecords(
     if (record === undefined) continue
     out.push(record)
     if (
-      record.collapsedSummary !== undefined
-      || record.cell.kind !== (kind === 'assistant' ? 'message' : 'tool')
-      || !collapsedIds.has(trajectoryRecordId(record.cell))
+      record.cell.kind !== 'message'
+      || !collapsedAssistants.has(trajectoryRecordId(record.cell))
     ) continue
     const calls: TableRecord[] = []
     for (let j = i + 1; j < records.length; j++) {
@@ -720,7 +645,6 @@ function collapseCallRecords(
         candidate === undefined
         || candidate.collapsedSummary !== undefined
         || (candidate.cell.kind !== 'tool' && candidate.cell.kind !== 'subtool')
-        || (kind === 'tool' && candidate.cell.kind !== 'subtool')
       ) break
       calls.push(candidate)
     }
@@ -732,8 +656,8 @@ function collapseCallRecords(
       groupStart: false,
       turnStart: false,
       turnEnd: last?.turnEnd ?? false,
-      collapsedSummary: summarizeCalls(calls, t),
-      collapsedSummaryKind: kind,
+      collapsedSummary: summarizeAssistantTools(calls),
+      collapsedSummaryKind: 'assistant',
     })
     i += calls.length
   }
@@ -743,7 +667,6 @@ function collapseCallRecords(
 function stateOf(record: TableRecord): RecordState {
   if (record.cell.isError) return 'error'
   if (record.cell.kind === 'compacted' && record.cell.timeSeconds === null) return 'running'
-  if (record.cell.assistantMetrics?.completedTime === null) return 'running'
   if (
     (record.cell.kind === 'tool' || record.cell.kind === 'subtool')
     && record.cell.outputDetail === undefined
@@ -751,41 +674,32 @@ function stateOf(record: TableRecord): RecordState {
   return 'complete'
 }
 
-function statusLabel(state: RecordState, t: TrajectoryTranslate): string {
-  if (state === 'error') return t('status.failed')
-  if (state === 'running') return t('status.pending')
-  return t('status.completed')
+function statusLabel(state: RecordState): string {
+  if (state === 'error') return 'Failed'
+  if (state === 'running') return 'Pending'
+  return 'Completed'
 }
 
-function requestErrorMessage(
-  request: Pick<TrajectoryRequestNumber, 'error' | 'errorCode'>,
-  t: TrajectoryTranslate,
-): string | undefined {
-  if (request.errorCode === 'AUTH') return t('details.failure.auth')
-  if (request.error === COMPACTION_INTERRUPTED_ERROR) return t('layout.compactionInterrupted')
-  return request.error
-}
-
-function TokenRows({ cell, t }: { cell: TrajectoryCellProps; t: TrajectoryTranslate }) {
+function TokenRows({ cell }: { cell: TrajectoryCellProps }) {
   const content = cell.output !== undefined && cell.think !== undefined
     ? Math.max(0, cell.output - cell.think)
     : undefined
   return (
     <>
       <div>
-        <dt>{t('usage.tokens')}</dt>
-        <dd>{cell.output === undefined ? '—' : t('unit.tokens', { value: cell.output })}</dd>
+        <dt>Tokens</dt>
+        <dd>{cell.output === undefined ? '—' : `${cell.output} tok`}</dd>
       </div>
       {cell.think !== undefined && (
         <div className={css.requestTokenDetail}>
-          <dt>{t('usage.reasoning')}</dt>
-          <dd>{t('unit.tokens', { value: cell.think })}</dd>
+          <dt>Reasoning</dt>
+          <dd>{cell.think} tok</dd>
         </div>
       )}
       {content !== undefined && (
         <div className={css.requestTokenDetail}>
-          <dt>{t('usage.content')}</dt>
-          <dd>{t('unit.tokens', { value: content })}</dd>
+          <dt>Content</dt>
+          <dd>{content} tok</dd>
         </div>
       )}
     </>
@@ -801,8 +715,8 @@ function inputTotal(usage: TrajectoryUsage): number | undefined {
   return (usage.input ?? 0) + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0)
 }
 
-function UsageRows({ usage, t }: { usage: TrajectoryUsage | undefined; t: TrajectoryTranslate }) {
-  if (usage === undefined) return <p className={css.noPayload}>{t('usage.notReported')}</p>
+function UsageRows({ usage }: { usage: TrajectoryUsage | undefined }) {
+  if (usage === undefined) return <p className={css.noPayload}>Usage not reported</p>
   const totalInput = inputTotal(usage)
   const otherOutput = usage.output !== undefined && usage.reasoning !== undefined
     ? usage.output - usage.reasoning
@@ -810,39 +724,39 @@ function UsageRows({ usage, t }: { usage: TrajectoryUsage | undefined; t: Trajec
   return (
     <dl className={css.overview}>
       {totalInput !== undefined && (
-        <div><dt>{t('usage.input')}</dt><dd>{t('unit.tokens', { value: totalInput })}</dd></div>
+        <div><dt>Input</dt><dd>{totalInput} tok</dd></div>
       )}
       {usage.cacheRead !== undefined && (
         <div className={css.requestTokenDetail}>
-          <dt>{t('usage.cached')}</dt>
-          <dd>{t('unit.tokens', { value: usage.cacheRead })}</dd>
+          <dt>Cached</dt>
+          <dd>{usage.cacheRead} tok</dd>
         </div>
       )}
       {usage.cacheWrite !== undefined && (
         <div className={css.requestTokenDetail}>
-          <dt>{t('usage.cacheCreated')}</dt>
-          <dd>{t('unit.tokens', { value: usage.cacheWrite })}</dd>
+          <dt>Cache created</dt>
+          <dd>{usage.cacheWrite} tok</dd>
         </div>
       )}
       {usage.input !== undefined && (
         <div className={css.requestTokenDetail}>
-          <dt>{t('usage.other')}</dt>
-          <dd>{t('unit.tokens', { value: usage.input })}</dd>
+          <dt>Other</dt>
+          <dd>{usage.input} tok</dd>
         </div>
       )}
       {usage.output !== undefined && (
-        <div><dt>{t('usage.output')}</dt><dd>{t('unit.tokens', { value: usage.output })}</dd></div>
+        <div><dt>Output</dt><dd>{usage.output} tok</dd></div>
       )}
       {usage.reasoning !== undefined && (
         <div className={css.requestTokenDetail}>
-          <dt>{t('usage.reasoning')}</dt>
-          <dd>{t('unit.tokens', { value: usage.reasoning })}</dd>
+          <dt>Reasoning</dt>
+          <dd>{usage.reasoning} tok</dd>
         </div>
       )}
       {otherOutput !== undefined && (
         <div className={css.requestTokenDetail}>
-          <dt>{t('usage.content')}</dt>
-          <dd>{t('unit.tokens', { value: otherOutput })}</dd>
+          <dt>Content</dt>
+          <dd>{otherOutput} tok</dd>
         </div>
       )}
     </dl>
@@ -852,21 +766,19 @@ function UsageRows({ usage, t }: { usage: TrajectoryUsage | undefined; t: Trajec
 function RequestUsagePanel({
   usage,
   cumulative,
-  t,
 }: {
   usage: TrajectoryUsage | undefined
   cumulative: TrajectoryUsage | undefined
-  t: TrajectoryTranslate
 }) {
   return (
     <div className={css.usagePanel}>
       <section className={css.usageGroup}>
-        <h4 className={css.usageHeading}>{t('usage.thisRequest')}</h4>
-        <UsageRows usage={usage} t={t} />
+        <h4 className={css.usageHeading}>This request</h4>
+        <UsageRows usage={usage} />
       </section>
       <section className={css.usageGroup}>
-        <h4 className={css.usageHeading}>{t('usage.sessionCumulative')}</h4>
-        <UsageRows usage={cumulative} t={t} />
+        <h4 className={css.usageHeading}>Session cumulative</h4>
+        <UsageRows usage={cumulative} />
       </section>
     </div>
   )
@@ -875,63 +787,55 @@ function RequestUsagePanel({
 function RequestOptions({
   options,
   preview = false,
-  stringWrapping,
-  t,
 }: {
   options: AssistantRequestConfig | undefined
   preview?: boolean
-  stringWrapping: JsonTreeProps['stringWrapping']
-  t: TrajectoryTranslate
 }) {
   if (options === undefined) {
-    return <p className={css.noPayload}>{t('options.notRecorded')}</p>
+    return <p className={css.noPayload}>Options not recorded</p>
   }
   return (
     <JsonTree
       data={options}
-      stringWrapping={stringWrapping}
-      collapsedStringLines={preview ? 3 : 12}
-      label={t('options.json')}
-      labels={jsonTreeLabels(t)}
+      label="Request options JSON"
       className={preview ? css.jsonPreview : css.jsonPayload}
     />
   )
 }
 
-function messageSourceLabel(source: unknown, t: TrajectoryTranslate): string {
+function messageSourceLabel(source: unknown): string {
   if (typeof source !== 'object' || source === null || Array.isArray(source)) {
-    return t('source.unknown')
+    return 'Unknown'
   }
   const properties = source as Record<string, unknown>
   const kind = properties.kind
-  if (kind === 'user') return t('source.user')
+  if (kind === 'user') return 'User'
+  if (kind === 'plugin') {
+    const plugin = properties.plugin
+    return typeof plugin === 'string' && plugin !== ''
+      ? `Plugin · ${plugin}`
+      : 'Plugin'
+  }
   if (kind === 'goal') {
     const round = properties.round
     return typeof round === 'number' && round > 0
-      ? t('source.goalRound', { round })
-      : t('source.goal')
+      ? `Goal · Round ${round}`
+      : 'Goal'
   }
-  if (typeof kind !== 'string' || kind === '') return t('source.unknown')
+  if (typeof kind !== 'string' || kind === '') return 'Unknown'
   return `${kind[0]?.toUpperCase() ?? ''}${kind.slice(1)}`
 }
 
-function MessageSource({ record, stringWrapping, t }: {
-  record: TableRecord
-  stringWrapping: JsonTreeProps['stringWrapping']
-  t: TrajectoryTranslate
-}) {
+function MessageSource({ record }: { record: TableRecord }) {
   const source = record.cell.messageSource
-  if (source === undefined) return <p className={css.noPayload}>{t('source.notRecorded')}</p>
+  if (source === undefined) return <p className={css.noPayload}>Source not recorded</p>
   const data = typeof source === 'object' && source !== null
     ? source
     : { value: source }
   return (
     <JsonTree
       data={data}
-      stringWrapping={stringWrapping}
-      collapsedStringLines={12}
-      label={t('source.messageJson')}
-      labels={jsonTreeLabels(t)}
+      label="Message source JSON"
       className={css.jsonPayload}
     />
   )
@@ -987,108 +891,39 @@ function markdownSource(record: TableRecord): string | undefined {
   return undefined
 }
 
-/** Stable identity of one tool definition, so a changed definition reads as a removal plus an addition. */
-function toolKey(tool: ConversationPromptSnapshot['tools'][number]): string {
-  return JSON.stringify(tool)
-}
-
-/** What a SYSTEM record changed, in the order the Update tab lists it. */
-interface PromptUpdate {
-  /** Per-source reading of the appended system message. */
-  message?: SystemMessageSections
-  /** Retained system text before and after, for a change without section metadata. */
-  systemText?: { before: string; after: string }
-  added: ConversationPromptSnapshot['tools']
-  removed: ConversationPromptSnapshot['tools']
-  /** The catalog changed only in order. */
-  toolOrderOnly: boolean
-}
-
-/**
- * Derive what a SYSTEM record changed. The initial prompt has nothing to compare against; a rebuilt prompt presents
- * only its tool changes, because the model read the rebuilt history rather than a system update.
- * @param cell - SYSTEM record.
- * @returns The record's changes, or undefined when it presents none.
- */
-function promptUpdate(cell: TrajectoryCellProps): PromptUpdate | undefined {
-  const before = cell.previousPromptDetail
-  const after = cell.promptDetail
-  const rebuilt = cell.promptRebuilt === true
-  const message = rebuilt ? undefined : cell.promptMessageDetail
-  const systemText = !rebuilt && message === undefined && before !== undefined && after !== undefined
-    && before.system !== after.system
-    ? { before: before.system, after: after.system }
-    : undefined
-  // Tools are compared only when both catalogs are known.
-  let added: ConversationPromptSnapshot['tools'] = []
-  let removed: ConversationPromptSnapshot['tools'] = []
-  let toolOrderOnly = false
-  if (before !== undefined && after !== undefined) {
-    const beforeTools = new Set(before.tools.map(toolKey))
-    const afterTools = new Set(after.tools.map(toolKey))
-    added = after.tools.filter(tool => !beforeTools.has(toolKey(tool)))
-    removed = before.tools.filter(tool => !afterTools.has(toolKey(tool)))
-    toolOrderOnly = added.length === 0 && removed.length === 0
-      && JSON.stringify(before.tools) !== JSON.stringify(after.tools)
-  }
-  if (message === undefined && systemText === undefined && added.length === 0 && removed.length === 0 && !toolOrderOnly) {
-    return undefined
-  }
-  return {
-    ...(message === undefined ? {} : { message }),
-    ...(systemText === undefined ? {} : { systemText }),
-    added,
-    removed,
-    toolOrderOnly,
-  }
-}
-
-/** Whether the model received this record's system prompt as updates; the initial and a rebuilt prompt were sent whole. */
-function deliveredIncrementally(cell: TrajectoryCellProps): boolean {
-  return cell.promptRebuilt !== true && (cell.previousPromptDetail !== undefined || cell.promptMessageDetail !== undefined)
-}
-
 function detailTabs(record: TableRecord): readonly DetailTabItem[] {
   if (record.cell.kind === 'system') {
-    return [
-      ...(promptUpdate(record.cell) === undefined ? [] : [SYSTEM_UPDATE_TAB]),
-      SYSTEM_PROMPT_TAB,
-      // A standalone prompt without a loaded request header has no known tool catalog.
-      ...(record.cell.promptDetail === undefined ? [] : [SYSTEM_TOOLS_TAB]),
-    ]
+    return record.cell.previousPromptDetail === undefined
+      ? SYSTEM_PROMPT_TABS
+      : SYSTEM_UPDATE_TABS
   }
   if (record.cell.kind === 'compacted') {
     return [
-      { id: 'overview', labelKey: 'tab.summary' },
-      { id: 'raw', labelKey: 'tab.rawOutput' },
+      { id: 'overview', label: 'Summary' },
+      { id: 'raw', label: 'Raw Output' },
     ]
   }
   if (isMarkdownRecord(record)) {
     return [
-      { id: 'overview', labelKey: 'tab.summary' },
-      { id: 'rendered', labelKey: 'tab.preview' },
-      { id: 'raw', labelKey: 'tab.raw' },
+      { id: 'overview', label: 'Summary' },
+      { id: 'rendered', label: 'Preview' },
+      { id: 'raw', label: 'Raw' },
       ...(record.cell.messageSource === undefined
         ? []
-        : [{ id: 'source', labelKey: 'tab.source' } as const]),
+        : [{ id: 'source', label: 'Source' } as const]),
     ]
   }
   return [
-    { id: 'overview', labelKey: 'tab.summary' },
-    ...(record.cell.inputDetail ? [{
-      id: 'input', labelKey: codeProgram(record.cell) === undefined ? 'tab.payload' : 'code.source',
-    } as const] : []),
-    ...(record.cell.outputDetail || codeProgram(record.cell) !== undefined
-      ? [{ id: 'output', labelKey: 'tab.result' } as const] : []),
-    { id: 'schema', labelKey: 'tab.schema' },
-    { id: 'timing', labelKey: 'tab.timing' },
+    { id: 'overview', label: 'Summary' },
+    ...(record.cell.inputDetail ? [{ id: 'input', label: 'Payload' } as const] : []),
+    ...(record.cell.outputDetail ? [{ id: 'output', label: 'Result' } as const] : []),
+    { id: 'schema', label: 'Schema' },
+    { id: 'timing', label: 'Timing' },
   ]
 }
 
-function recordDisplayText(cell: TrajectoryCellProps, t: TrajectoryTranslate): string {
-  if (isToolCallOnly(cell, t)) return ''
-  const program = codeProgram(cell)
-  if (program !== undefined) return `${cell.toolName} · ${program.description.replace(/\s+/g, ' ')}`
+function recordDisplayText(cell: TrajectoryCellProps): string {
+  if (isToolCallOnly(cell)) return ''
   if (cell.previewMarkdown !== undefined) {
     const preview = trajectoryPreviewText(cell.previewMarkdown)
     if (cell.text === '') return preview
@@ -1110,25 +945,23 @@ function recordResultText(cell: TrajectoryCellProps): string | undefined {
 }
 
 function toolCallTextParts(
-  cell: TrajectoryCellProps,
+  kind: TrajectoryCellKind,
   text: string,
 ): ToolCallTextParts | undefined {
-  if (cell.kind !== 'tool' && cell.kind !== 'subtool') return undefined
-  const program = isProgramTool(cell.toolName)
+  if (kind !== 'tool' && kind !== 'subtool') return undefined
   const separator = text.indexOf(' · ')
-  if (separator === -1) return { name: text, program }
+  if (separator === -1) return { name: text }
   return {
-    program,
     name: text.slice(0, separator),
     args: text.slice(separator + 3),
   }
 }
 
-function isToolCallOnly(cell: TrajectoryCellProps, t: TrajectoryTranslate): boolean {
+function isToolCallOnly(cell: TrajectoryCellProps): boolean {
   return cell.kind === 'message'
     && !cell.outputDetail
     && !cell.thinkingDetail
-    && cell.text === t('layout.toolCallOnly')
+    && cell.text === 'Tool call only'
 }
 
 interface RecordPresentationValue {
@@ -1142,27 +975,25 @@ interface RecordPresentationValue {
 function RecordPresentation({
   cell,
   children,
-  t,
 }: {
   cell: TrajectoryCellProps
   children: (value: RecordPresentationValue) => ReactNode
-  t: TrajectoryTranslate
 }) {
   const displayText = useMemo(
-    () => recordDisplayText(cell, t),
+    () => recordDisplayText(cell),
     [
-      cell.kind, cell.text, cell.toolName, cell.previewMarkdown,
-      cell.inputDetail, cell.outputDetail, cell.thinkingDetail, t,
+      cell.kind, cell.text, cell.previewMarkdown,
+      cell.inputDetail, cell.outputDetail, cell.thinkingDetail,
     ],
   )
   const resultText = useMemo(
     () => recordResultText(cell),
     [cell.result, cell.resultPreviewMarkdown],
   )
-  const toolCallOnly = isToolCallOnly(cell, t)
-  const toolCallText = toolCallTextParts(cell, displayText)
+  const toolCallOnly = isToolCallOnly(cell)
+  const toolCallText = toolCallTextParts(cell.kind, displayText)
   const listDisplayText = toolCallOnly
-    ? t('record.toolCallOnly')
+    ? '(tool call only)'
     : toolCallText === undefined
       ? displayText
       : [toolCallText.name, toolCallText.args].filter(Boolean).join(' ')
@@ -1179,22 +1010,18 @@ function RecordListText({
   displayText,
   toolCallOnly,
   toolCallText,
-  t,
-}: Pick<RecordPresentationValue, 'displayText' | 'toolCallOnly' | 'toolCallText'> & {
-  t: TrajectoryTranslate
-}) {
+}: Pick<RecordPresentationValue, 'displayText' | 'toolCallOnly' | 'toolCallText'>) {
   if (toolCallOnly) {
-    return <span className={css.toolCallOnly}>{t('record.toolCallOnly')}</span>
+    return <span className={css.toolCallOnly}>(tool call only)</span>
   }
   if (toolCallText === undefined) return displayText || '—'
   return (
     <>
       <span className={css.toolCallNameTypeface}>
-        {toolCallText.program && <IconCodeOutlineRegular className={css.programIcon} size={12} />}
         {toolCallText.name || '—'}
       </span>
       {toolCallText.args !== undefined && (
-        <span className={toolCallText.program ? css.programSummary : css.toolCallPayload}>
+        <span className={css.toolCallPayload}>
           {toolCallText.args}
         </span>
       )}
@@ -1206,20 +1033,15 @@ function MarkdownFragment({
   text,
   rendered,
   preview,
-  variant = 'body',
-  t,
 }: {
   text: string
   rendered: boolean
   preview: boolean
-  variant?: 'body' | 'compact'
-  t: TrajectoryTranslate
 }) {
-  const labels = useMemo(() => markdownLabels(t), [t])
   if (rendered) {
     return (
       <div className={preview ? css.markdownPreview : css.markdownPayload}>
-        <MarkdownText text={text} labels={labels} variant={variant} />
+        <MarkdownText text={text} />
       </div>
     )
   }
@@ -1233,123 +1055,85 @@ function MarkdownFragment({
 function SourceBlocks({
   blocks,
   onOpenCall,
-  t,
 }: {
   blocks: readonly TrajectorySourceBlock[]
   onOpenCall: (callId: string) => void
-  t: TrajectoryTranslate
 }) {
-  const attachments = new Map(recordAttachments(blocks, t).map(entry => [entry.index, entry]))
   return (
     <div className={css.sourceBlocks}>
-      {blocks.map((block, index) => {
-        const attachment = attachments.get(index)
-        return attachment !== undefined ? (
-          <details className={css.attachmentDisclosure} key={index}>
-            <summary>
-              <span className={css.sourceBlockLabel}>
-                {t('block.label', { index: index + 1, type: block.type })}
-              </span>
-              <span className={css.attachmentName} title={attachment.name}>
-                {attachment.name}
-              </span>
-            </summary>
-            <pre className={css.sourceBlockContent}>{block.content}</pre>
-          </details>
-        )
-          : (
-            <section className={css.sourceBlock} key={index}>
-              {block.callId !== undefined
-                ? (
-                  <button
-                    type="button"
-                    className={css.sourceBlockJumpTarget}
-                    aria-label={t('block.openSummary', { index: index + 1 })}
-                    title={t('block.openSummaryTitle')}
-                    onClick={() => {
-                      if (block.callId !== undefined) onOpenCall(block.callId)
-                    }}
-                  >
-                    <span className={css.sourceBlockLabel}>
-                      {t('block.label', { index: index + 1, type: block.type })}
-                    </span>
-                    <IconChevronRightOutlineRegular className={css.sourceBlockJumpIcon} size={12} />
-                  </button>
-                )
-                : (
-                  <div className={css.sourceBlockHeader}>
-                    <span className={css.sourceBlockLabel}>
-                      {t('block.label', { index: index + 1, type: block.type })}
-                    </span>
-                  </div>
-                )}
-              <pre className={css.sourceBlockContent}>{block.content}</pre>
-            </section>
-          )
-      })}
+      {blocks.map((block, index) => (
+        <section className={css.sourceBlock} key={index}>
+          {block.callId !== undefined
+            ? (
+              <button
+                type="button"
+                className={css.sourceBlockJumpTarget}
+                aria-label={`Open Block #${index + 1} tool call summary`}
+                title="Open tool call summary"
+                onClick={() => {
+                  if (block.callId !== undefined) onOpenCall(block.callId)
+                }}
+              >
+                <span className={css.sourceBlockLabel}>
+                  {`Block #${index + 1} ${block.type}`}
+                </span>
+                <IconChevronRightOutline14 className={css.sourceBlockJumpIcon} size={12} />
+              </button>
+            )
+            : (
+              <div className={css.sourceBlockHeader}>
+                <span className={css.sourceBlockLabel}>
+                  {`Block #${index + 1} ${block.type}`}
+                </span>
+              </div>
+            )}
+          {block.imageSrc !== undefined
+            ? <PanelImage block={block} />
+            : <pre className={css.sourceBlockContent}>{block.content}</pre>}
+        </section>
+      ))}
     </div>
   )
 }
 
-function recordAttachments(
-  blocks: readonly TrajectorySourceBlock[] | undefined,
-  t: TrajectoryTranslate,
-) {
-  let imageIndex = 0
-  return (blocks ?? []).flatMap((block, index) => {
-    const ref = block.attachment ?? block.file
-    if (ref === undefined) return []
-    if (block.attachment !== undefined) imageIndex += 1
-    return [{
-      block,
-      index,
-      name: ref.name ?? t('attachment.imageName', { index: imageIndex }),
-      metadata: [
-        block.attachment?.mediaType ?? fileExtension(ref.name ?? '').toUpperCase(),
-        fileSizeText(ref.bytes),
-        ...(block.attachment === undefined ? [] : [`${block.attachment.width} × ${block.attachment.height}`]),
-      ].filter(Boolean).join(' · '),
-    }]
-  })
+function PanelImage({
+  block,
+  preview = false,
+}: {
+  block: TrajectorySourceBlock
+  preview?: boolean
+}) {
+  if (block.imageSrc === undefined) return null
+  return (
+    <a
+      className={preview ? `${css.panelImageLink} ${css.panelImageLinkPreview}` : css.panelImageLink}
+      href={block.imageSrc}
+      target="_blank"
+      rel="noopener noreferrer"
+      title="Open image"
+    >
+      <img
+        className={css.panelImage}
+        src={block.imageSrc}
+        alt={block.imageAlt ?? ''}
+      />
+    </a>
+  )
 }
 
-function RecordAttachments({
+function MessageImages({
   blocks,
   preview,
-  renderSlot,
-  loadImage,
-  t,
 }: {
   blocks: readonly TrajectorySourceBlock[] | undefined
   preview: boolean
-  renderSlot: PropsRenderSlots<'conversation.trajectory.images'>['renderSlot']
-  loadImage: MessageImageLoader
-  t: TrajectoryTranslate
 }) {
-  const attachments = recordAttachments(blocks, t)
-  if (attachments.length === 0) return null
+  const images = blocks?.filter(block => block.imageSrc !== undefined) ?? []
+  if (images.length === 0) return null
   return (
-    <ul
-      className={preview ? `${css.attachments} ${css.attachmentsPreview}` : css.attachments}
-      aria-label={t('attachment.list')}
-    >
-      {attachments.map(({ block, index, name, metadata }) => (
-        <li className={css.attachmentRow} key={index}>
-          {block.attachment !== undefined
-            ? renderSlot('conversation.trajectory.images', {
-              images: [{ attachment: block.attachment, label: name }],
-              align: 'start',
-              thumbnail: true,
-              loadImage,
-            })
-            : <span className={css.attachmentIcon}><FileTypeIcon path={name} /></span>}
-          <div className={css.attachmentInfo}>
-            <span className={css.attachmentName} title={name}>{name}</span>
-            <span className={css.attachmentMetadata}>{metadata}</span>
-          </div>
-        </li>
-      ))}
-    </ul>
+    <div className={preview ? `${css.messageImages} ${css.messageImagesPreview}` : css.messageImages}>
+      {images.map((block, index) => <PanelImage block={block} preview={preview} key={index} />)}
+    </div>
   )
 }
 
@@ -1357,12 +1141,10 @@ function AssistantToolCalls({
   blocks,
   preview,
   onOpenCall,
-  t,
 }: {
   blocks: readonly TrajectorySourceBlock[] | undefined
   preview: boolean
   onOpenCall: (callId: string) => void
-  t: TrajectoryTranslate
 }) {
   const calls = blocks?.filter(block => block.type === 'tool-call') ?? []
   if (calls.length === 0) return null
@@ -1376,7 +1158,7 @@ function AssistantToolCalls({
           <button
             type="button"
             className={css.assistantToolCallButton}
-            title={t('block.openSummaryTitle')}
+            title="Open tool call summary"
             onClick={() => {
               if (call.callId !== undefined) onOpenCall(call.callId)
             }}
@@ -1399,7 +1181,7 @@ function AssistantToolCalls({
             </svg>
             <span className={css.assistantToolCallText}>
               <span className={css.assistantToolCallName}>
-                {call.toolName ?? t('details.toolCall')}
+                {call.toolName ?? 'tool-call'}
               </span>
               {call.content !== '' && (
                 <span className={css.assistantToolCallArgs}>{call.content}</span>
@@ -1433,39 +1215,14 @@ function ToolGlyph() {
   )
 }
 
-function ToolCatalog({
-  tools,
-  stringWrapping,
-  t,
-}: {
-  tools: ConversationPromptSnapshot['tools']
-  stringWrapping: JsonTreeProps['stringWrapping']
-  t: TrajectoryTranslate
-}) {
-  if (tools.length === 0) return <p className={css.noPayload}>{t('record.toolsMissing')}</p>
+function ToolCatalog({ tools }: { tools: ConversationPromptSnapshot['tools'] }) {
+  if (tools.length === 0) return <p className={css.noPayload}>No tools in this request</p>
   return (
     <div className={css.toolCatalog}>
-      <ToolCatalogItems tools={tools} stringWrapping={stringWrapping} t={t} />
-    </div>
-  )
-}
-
-/** One collapsible row per tool: name and description, expanding to its full description and parameters. */
-function ToolCatalogItems({
-  tools,
-  stringWrapping,
-  t,
-}: {
-  tools: ConversationPromptSnapshot['tools']
-  stringWrapping: JsonTreeProps['stringWrapping']
-  t: TrajectoryTranslate
-}) {
-  return (
-    <>
       {tools.map((tool, index) => (
         <details className={css.toolCatalogItem} key={`${tool.name}:${index}`}>
           <summary className={css.toolCatalogSummary}>
-            <IconChevronRightOutlineRegular className={css.toolCatalogChevron} size={12} />
+            <IconChevronRightOutline14 className={css.toolCatalogChevron} size={12} />
             <ToolGlyph />
             <span className={css.toolCatalogName}>{tool.name}</span>
             <span className={css.toolCatalogDescription}>{tool.description}</span>
@@ -1476,15 +1233,13 @@ function ToolCatalogItems({
             )}
             <JsonTree
               data={tool.parameters}
-              stringWrapping={stringWrapping}
-              label={t('record.namedParametersJson', { name: tool.name })}
-              labels={jsonTreeLabels(t)}
+              label={`${tool.name} parameters JSON`}
               className={css.toolCatalogTree}
             />
           </div>
         </details>
       ))}
-    </>
+    </div>
   )
 }
 
@@ -1510,152 +1265,57 @@ function promptDiffLines(before: string, after: string): readonly PromptDiffLine
   ])
 }
 
-/** Line diff of two texts, or nothing when they are equal. */
-function PromptDiff({ before, after }: { before: string; after: string }) {
+function PromptDiffSection({
+  title,
+  before,
+  after,
+}: {
+  title: string
+  before: string
+  after: string
+}) {
   const lines = promptDiffLines(before, after)
   if (lines.length === 0) return null
   return (
-    <pre className={css.promptDiff}>
-      {lines.map((line, index) => (
-        <span className={css[`promptDiffLine${line.kind}`]} key={index}>
-          {line.text || ' '}
-          {'\n'}
-        </span>
-      ))}
-    </pre>
-  )
-}
-
-/** One titled group of the Update view. */
-function PromptUpdateGroup({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className={css.promptGroup}>
-      <h3 className={css.promptGroupTitle}>{title}</h3>
-      {children}
-    </section>
-  )
-}
-
-/**
- * One source of a per-source prompt view. The name and state label are presentation only: they are
- * excluded from selection so a copied prompt contains just the text the model read.
- */
-function PromptSourceSection({
-  name,
-  label,
-  notices = [],
-  text,
-  t,
-}: {
-  name: string
-  label?: string | undefined
-  notices?: readonly string[]
-  text: string
-  t: TrajectoryTranslate
-}) {
-  return (
-    <section className={css.promptSource} data-prompt-source={name}>
-      <h4 className={css.promptSourceTitle}>
-        <code className={css.promptSourceName}>{name}</code>
-        {label !== undefined && <span className={css.promptSourceLabel}>{label}</span>}
-      </h4>
-      {notices.map((notice, index) => (
-        <p className={css.promptSourceNotice} key={index}>{notice}</p>
-      ))}
-      {text !== '' && (
-        <div className={`${css.markdownPayload} ${css.promptSourceText}`}>
-          <MarkdownText text={text} labels={markdownLabels(t)} />
-        </div>
-      )}
-    </section>
-  )
-}
-
-/**
- * What one SYSTEM record changed, independent of whether the model's route accepts in-history deltas:
- * the system message by source (or a text diff when it lacks section metadata), then added and removed tools.
- */
-function SystemPromptUpdate({
-  update,
-  stringWrapping,
-  t,
-}: {
-  update: PromptUpdate
-  stringWrapping: JsonTreeProps['stringWrapping']
-  t: TrajectoryTranslate
-}) {
-  const { message, systemText, added, removed, toolOrderOnly } = update
-  return (
-    <div className={css.promptView}>
-      {message !== undefined && (
-        <PromptUpdateGroup title={t('record.systemUpdates')}>
-          <div className={css.promptGroupBody}>
-            {message.reset && <p className={css.promptSourceCaption}>{t('record.systemUpdateReset')}</p>}
-            {message.notices.map((notice, index) => (
-              <p className={css.promptSourceNotice} key={index}>{notice}</p>
-            ))}
-            {message.changes.map(change => (
-              <PromptSourceSection
-                key={change.name}
-                name={change.name}
-                label={t(`record.systemSection.${change.change}`)}
-                notices={change.notices}
-                text={change.text}
-                t={t}
-              />
-            ))}
-          </div>
-        </PromptUpdateGroup>
-      )}
-      {systemText !== undefined && (
-        <PromptUpdateGroup title={t('record.systemUpdates')}>
-          <div className={css.promptGroupBody}>
-            <PromptDiff before={systemText.before} after={systemText.after} />
-          </div>
-        </PromptUpdateGroup>
-      )}
-      {added.length > 0 && (
-        <PromptUpdateGroup title={t('record.toolsAdded')}>
-          <div><ToolCatalogItems tools={added} stringWrapping={stringWrapping} t={t} /></div>
-        </PromptUpdateGroup>
-      )}
-      {removed.length > 0 && (
-        <PromptUpdateGroup title={t('record.toolsRemoved')}>
-          <div><ToolCatalogItems tools={removed} stringWrapping={stringWrapping} t={t} /></div>
-        </PromptUpdateGroup>
-      )}
-      {toolOrderOnly && (
-        <div className={css.promptGroupBody}>
-          <p className={css.promptSourceCaption}>{t('record.toolOrderChanged')}</p>
-        </div>
-      )}
-    </div>
-  )
-}
-
-/**
- * Instructions in force per source, combined as if the prompt were rebuilt at this point. After an update the note
- * explains that the model received them as incremental messages; the initial and a rebuilt prompt were sent as shown.
- */
-function EffectiveSystemPrompt({
-  sections,
-  updated,
-  t,
-}: {
-  sections: readonly EffectiveSystemSection[]
-  updated: boolean
-  t: TrajectoryTranslate
-}) {
-  return (
-    <div className={css.promptView}>
-      <div className={css.promptGroupBody}>
-        {updated && (
-          <p className={`${css.promptSourceCaption} ${css.promptSourceCaptionStatic}`}>{t('record.effectivePromptNote')}</p>
-        )}
-        {sections.filter(section => section.text !== '').map(section => (
-          <PromptSourceSection key={section.name} name={section.name} text={section.text} t={t} />
+    <section className={css.promptDiffSection}>
+      <h3 className={css.promptDiffTitle}>{title}</h3>
+      <pre className={css.promptDiff}>
+        {lines.map((line, index) => (
+          <span className={css[`promptDiffLine${line.kind}`]} key={index}>
+            {line.text || ' '}
+            {'\n'}
+          </span>
         ))}
-      </div>
+      </pre>
+    </section>
+  )
+}
+
+function SystemPromptDiff({
+  before,
+  after,
+}: {
+  before: ConversationPromptSnapshot
+  after: ConversationPromptSnapshot
+}) {
+  const toolsBefore = JSON.stringify(before.tools, null, 2)
+  const toolsAfter = JSON.stringify(after.tools, null, 2)
+  return (
+    <div className={css.promptDiffSections}>
+      {before.system !== after.system && (
+        <PromptDiffSection
+          title="System Prompt"
+          before={before.system}
+          after={after.system}
+        />
+      )}
+      {toolsBefore !== toolsAfter && (
+        <PromptDiffSection
+          title="Tools"
+          before={toolsBefore}
+          after={toolsAfter}
+        />
+      )}
     </div>
   )
 }
@@ -1663,18 +1323,11 @@ function EffectiveSystemPrompt({
 function ToolOutputBlocks({
   blocks,
   error,
-  errorDetail,
   preview,
-  renderSlot,
-  loadImage,
 }: {
   blocks: readonly TrajectorySourceBlock[]
   error: boolean
-  /** Failure name and code shown only when no recorded text block is non-empty. */
-  errorDetail?: string | undefined
   preview: boolean
-  renderSlot: PropsRenderSlots<'conversation.trajectory.images'>['renderSlot']
-  loadImage: MessageImageLoader
 }) {
   return (
     <div className={[
@@ -1683,16 +1336,9 @@ function ToolOutputBlocks({
       error ? css.errorPayload : undefined,
     ].filter((value): value is string => value !== undefined).join(' ')}
     >
-      {error && errorDetail !== undefined && errorDetail !== ''
-        && !blocks.some(block => block.type === 'text' && block.content !== '')
-        && <pre className={css.resultBlockText}>{errorDetail}</pre>}
       {blocks.map((block, index) => (
-        block.attachment !== undefined
-          ? (
-            <div className={css.messageImages} key={index}>
-              {renderSlot('conversation.trajectory.images', { images: [{ attachment: block.attachment }], align: 'start', loadImage })}
-            </div>
-          )
+        block.imageSrc !== undefined
+          ? <PanelImage block={block} preview={preview} key={index} />
           : block.content !== ''
             ? <pre className={css.resultBlockText} key={index}>{block.content}</pre>
             : null
@@ -1708,9 +1354,6 @@ function MarkdownRecordContent({
   thinkingExpanded,
   onThinkingExpandedChange,
   onOpenCall,
-  renderSlot,
-  loadImage,
-  t,
 }: {
   record: TableRecord
   rendered: boolean
@@ -1718,22 +1361,9 @@ function MarkdownRecordContent({
   thinkingExpanded: boolean
   onThinkingExpandedChange: (expanded: boolean) => void
   onOpenCall: (callId: string) => void
-  renderSlot: PropsRenderSlots<'conversation.trajectory.images'>['renderSlot']
-  loadImage: MessageImageLoader
-  t: TrajectoryTranslate
 }) {
-  if (record.cell.sourceBlocks?.length && record.cell.sourceBlocks.every(block =>
-    block.type === 'tool-addition' || block.type === 'tool-removal')) {
-    return <pre className={`${css.payload} ${css.toolUpdatePayload}`}>{record.cell.inputDetail}</pre>
-  }
   if (!rendered && record.cell.sourceBlocks && record.cell.sourceBlocks.length > 0) {
-    return (
-      <SourceBlocks
-        blocks={record.cell.sourceBlocks}
-        onOpenCall={onOpenCall}
-        t={t}
-      />
-    )
+    return <SourceBlocks blocks={record.cell.sourceBlocks} onOpenCall={onOpenCall} />
   }
   if (record.cell.thinkingDetail) {
     if (!rendered) {
@@ -1741,7 +1371,7 @@ function MarkdownRecordContent({
         record.cell.thinkingDetail,
         record.cell.outputDetail,
       ].filter((value): value is string => value !== undefined && value !== '').join('\n\n')
-      return <MarkdownFragment text={source} rendered={false} preview={preview} t={t} />
+      return <MarkdownFragment text={source} rendered={false} preview={preview} />
     }
     return (
       <div className={`${css.assistantContent} ${css.assistantContentRendered}`}>
@@ -1757,16 +1387,14 @@ function MarkdownRecordContent({
             aria-expanded={thinkingExpanded}
             onClick={() => { onThinkingExpandedChange(!thinkingExpanded) }}
           >
-            {t('record.thinking')}
-            <IconChevronRightOutlineRegular className={css.thinkingChevron} size={12} />
+            Thinking
+            <IconChevronRightOutline14 className={css.thinkingChevron} size={12} />
           </button>
           {thinkingExpanded && (
             <MarkdownFragment
               text={record.cell.thinkingDetail}
               rendered={rendered}
               preview={preview}
-              variant="compact"
-              t={t}
             />
           )}
         </div>
@@ -1776,7 +1404,6 @@ function MarkdownRecordContent({
               text={record.cell.outputDetail}
               rendered={rendered}
               preview={preview}
-              t={t}
             />
           </div>
         )}
@@ -1784,62 +1411,50 @@ function MarkdownRecordContent({
           blocks={record.cell.sourceBlocks}
           preview={preview}
           onOpenCall={onOpenCall}
-          t={t}
         />
-        <RecordAttachments
+        <MessageImages
           blocks={record.cell.sourceBlocks}
           preview={preview}
-          renderSlot={renderSlot}
-          loadImage={loadImage}
-          t={t}
         />
       </div>
     )
   }
   const source = markdownSource(record)
-  const hasAttachments = record.cell.sourceBlocks?.some(block => block.attachment !== undefined || block.file !== undefined) === true
+  const hasImages = record.cell.sourceBlocks?.some(block => block.imageSrc !== undefined) === true
   const hasToolCalls = record.cell.kind === 'message'
     && record.cell.sourceBlocks?.some(block => block.type === 'tool-call') === true
-  if (!source && !hasAttachments && !hasToolCalls) {
-    const emptyLabel = isToolCallOnly(record.cell, t)
-      ? t('record.toolCallOnly')
-      : record.cell.text || t('record.noContent')
+  if (!source && !hasImages && !hasToolCalls) {
+    const emptyLabel = isToolCallOnly(record.cell)
+      ? 'Tool call only'
+      : record.cell.text || 'No content'
     return <p className={css.noPayload}>{emptyLabel}</p>
   }
-  if (!rendered || (!hasAttachments && !hasToolCalls)) {
-    return <MarkdownFragment text={source ?? ''} rendered={rendered} preview={preview} t={t} />
+  if (!rendered || (!hasImages && !hasToolCalls)) {
+    return <MarkdownFragment text={source ?? ''} rendered={rendered} preview={preview} />
   }
   return (
     <div>
-      {source && <MarkdownFragment text={source} rendered preview={preview} t={t} />}
+      {source && <MarkdownFragment text={source} rendered preview={preview} />}
       {record.cell.kind === 'message' && (
         <AssistantToolCalls
           blocks={record.cell.sourceBlocks}
           preview={preview}
           onOpenCall={onOpenCall}
-          t={t}
         />
       )}
-      <RecordAttachments blocks={record.cell.sourceBlocks} preview={preview}
-        renderSlot={renderSlot} loadImage={loadImage} t={t} />
+      <MessageImages blocks={record.cell.sourceBlocks} preview={preview} />
     </div>
   )
 }
 
-function RecordTiming({
-  record,
-  preview = false,
-  t,
-}: { record: TableRecord; preview?: boolean; t: TrajectoryTranslate }) {
+function RecordTiming({ record }: { record: TableRecord }) {
   return record.cell.kind === 'message' && record.cell.assistantMetrics !== undefined
-    ? <AssistantTimingPanel metrics={record.cell.assistantMetrics} t={t} />
+    ? <AssistantTimingPanel metrics={record.cell.assistantMetrics} />
     : (
       <dl className={css.overview}>
-        <div><dt>{t('timing.started')}</dt><StartedAtValue timestamp={record.cell.startedAt ?? null} t={t} /></div>
-        <div><dt>{t('timing.duration')}</dt><dd>{formatElapsedSeconds(record.cell.timeSeconds, t)}</dd></div>
-        {!preview && (
-          <div><dt>{t('timing.source')}</dt><dd>{record.cell.timeSeconds === null ? t('timing.notAvailable') : t('timing.sessionTimestamps')}</dd></div>
-        )}
+        <div><dt>Started</dt><StartedAtValue timestamp={record.cell.startedAt ?? null} /></div>
+        <div><dt>Duration</dt><dd>{formatElapsedSeconds(record.cell.timeSeconds)}</dd></div>
+        <div><dt>Timing source</dt><dd>{record.cell.timeSeconds === null ? 'Not available' : 'Session timestamps'}</dd></div>
       </dl>
     )
 }
@@ -1848,40 +1463,34 @@ function RequestTiming({
   assistant,
   anchor,
   request,
-  preview = false,
-  t,
 }: {
   assistant: TableRecord | undefined
   anchor: TableRecord | undefined
   request: TrajectoryRequestNumber | undefined
-  preview?: boolean
-  t: TrajectoryTranslate
 }) {
-  if (assistant !== undefined) return <RecordTiming record={assistant} preview={preview} t={t} />
+  if (assistant !== undefined) return <RecordTiming record={assistant} />
   if (request?.startedAt !== undefined) {
     const duration = request.completedAt === null || request.completedAt === undefined
       ? null
       : Math.max(0, (request.completedAt - request.startedAt) / 1000)
     return (
       <dl className={css.overview}>
-        <div><dt>{t('timing.started')}</dt><StartedAtValue timestamp={request.startedAt} t={t} /></div>
-        <div><dt>{t('timing.duration')}</dt><dd>{formatElapsedSeconds(duration, t)}</dd></div>
-        {!preview && (
-          <div>
-            <dt>{t('timing.source')}</dt>
-            <dd>{duration === null ? t('timing.sessionTimestampsRunning') : t('timing.sessionTimestamps')}</dd>
-          </div>
-        )}
+        <div><dt>Started</dt><StartedAtValue timestamp={request.startedAt} /></div>
+        <div><dt>Duration</dt><dd>{formatElapsedSeconds(duration)}</dd></div>
+        <div>
+          <dt>Timing source</dt>
+          <dd>{duration === null ? 'Session timestamps (running)' : 'Session timestamps'}</dd>
+        </div>
       </dl>
     )
   }
   return (
     <dl className={css.overview}>
       <div>
-        <dt>{t('timing.started')}</dt>
-        <StartedAtValue timestamp={anchor?.cell.startedAt ?? null} t={t} />
+        <dt>Started</dt>
+        <StartedAtValue timestamp={anchor?.cell.startedAt ?? null} />
       </div>
-      <div><dt>{t('timing.duration')}</dt><dd>{formatElapsedSeconds(null, t)}</dd></div>
+      <div><dt>Duration</dt><dd>{formatElapsedSeconds(null)}</dd></div>
     </dl>
   )
 }
@@ -1890,29 +1499,21 @@ function RecordPayload({
   record,
   direction,
   preview = false,
-  renderSlot,
-  loadImage,
-  stringWrapping,
-  t,
 }: {
   record: TableRecord
   direction: 'input' | 'output'
   preview?: boolean
-  renderSlot: PropsRenderSlots<'conversation.trajectory.images'>['renderSlot']
-  loadImage: MessageImageLoader
-  stringWrapping: JsonTreeProps['stringWrapping']
-  t: TrajectoryTranslate
 }) {
   const value = direction === 'input' ? record.cell.inputDetail : record.cell.outputDetail
   const missing = direction === 'input'
-    ? t('record.noPayload')
-    : t('record.noResult')
+    ? 'No payload captured'
+    : 'No result captured'
   if (!value) return <p className={css.noPayload}>{missing}</p>
   const error = direction === 'output' && record.cell.isError === true
   const payloadClass = preview ? css.jsonPreview : css.jsonPayload
   const payloadClassName = error ? `${payloadClass} ${css.errorPayload}` : payloadClass
 
-  const json = error ? undefined : parseJsonContainer(value)
+  const json = parseJsonContainer(value)
   const singleTextResult = direction === 'output'
     && record.cell.outputBlocks?.length === 1
     && record.cell.outputBlocks[0]?.type === 'text'
@@ -1920,10 +1521,7 @@ function RecordPayload({
     return (
       <JsonTree
         data={json}
-        stringWrapping={stringWrapping}
-        collapsedStringLines={preview ? 3 : 12}
-        label={t('record.resultJson')}
-        labels={jsonTreeLabels(t)}
+        label="Result JSON"
         className={payloadClassName}
       />
     )
@@ -1932,16 +1530,13 @@ function RecordPayload({
   if (
     direction === 'output'
     && record.cell.outputBlocks?.some(block =>
-      block.attachment !== undefined || block.content !== '') === true
+      block.imageSrc !== undefined || block.content !== '') === true
   ) {
     return (
       <ToolOutputBlocks
         blocks={record.cell.outputBlocks}
         error={error}
-        errorDetail={error ? value : undefined}
         preview={preview}
-        renderSlot={renderSlot}
-        loadImage={loadImage}
       />
     )
   }
@@ -1959,7 +1554,7 @@ function RecordPayload({
         error ? css.errorPayload : undefined,
       ].filter((className): className is string => className !== undefined).join(' ')}
       >
-        <MarkdownText text={value} labels={markdownLabels(t)} />
+        <MarkdownText text={value} />
       </div>
     )
   }
@@ -1967,10 +1562,7 @@ function RecordPayload({
     return (
       <JsonTree
         data={json}
-        stringWrapping={stringWrapping}
-        collapsedStringLines={preview ? 3 : 12}
-        label={t(direction === 'input' ? 'record.payloadJson' : 'record.outputJson')}
-        labels={jsonTreeLabels(t)}
+        label={`${direction === 'input' ? 'Payload' : 'Result'} JSON`}
         className={payloadClassName}
       />
     )
@@ -1980,7 +1572,7 @@ function RecordPayload({
       css.payload,
       preview ? css.payloadPreview : undefined,
       error ? css.errorPayload : undefined,
-      value === t('record.noOutput') ? css.noOutputText : undefined,
+      value === 'No output' ? css.noOutputText : undefined,
     ].filter((value): value is string => value !== undefined).join(' ')}
     >
       {value}
@@ -1991,16 +1583,12 @@ function RecordPayload({
 function RecordSchema({
   record,
   preview = false,
-  stringWrapping,
-  t,
 }: {
   record: TableRecord
   preview?: boolean
-  stringWrapping: JsonTreeProps['stringWrapping']
-  t: TrajectoryTranslate
 }) {
   if (!record.cell.schemaDetail) {
-    return <p className={css.noPayload}>{t('record.schemaUnavailable')}</p>
+    return <p className={css.noPayload}>Schema unavailable</p>
   }
   const schema = parseToolSchema(record.cell.schemaDetail)
   if (schema !== undefined) {
@@ -2011,13 +1599,10 @@ function RecordSchema({
           <p className={css.schemaDescription}>{schema.description}</p>
         </header>
         <section className={css.schemaParameters}>
-          <h4 className={css.schemaParametersTitle}>{t('record.parameters')}</h4>
+          <h4 className={css.schemaParametersTitle}>Parameters</h4>
           <JsonTree
             data={schema.parameters}
-            stringWrapping={stringWrapping}
-            collapsedStringLines={preview ? 3 : 12}
-            label={t('record.namedParametersJson', { name: schema.name })}
-            labels={jsonTreeLabels(t)}
+            label={`${schema.name} parameters JSON`}
             className={css.schemaTree}
           />
         </section>
@@ -2068,166 +1653,15 @@ function parseJsonContainer(value: string): object | undefined {
   }
 }
 
-function InspectorCopyButton({ text, label, t }: {
-  text: string
-  label: string
-  t: TrajectoryTranslate
-}) {
-  const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle')
-  useEffect(() => {
-    if (state === 'idle') return
-    const timer = setTimeout(() => { setState('idle') }, 1_500)
-    return () => { clearTimeout(timer) }
-  }, [state])
-  const title = state === 'idle' ? label : t(state === 'copied' ? 'copied' : 'copy.failed')
-  return (
-    <button
-      type="button"
-      className={css.programAction}
-      data-state={state}
-      aria-label={title}
-      title={title}
-      onClick={() => { void writeClipboard(text).then((ok) => { setState(ok ? 'copied' : 'failed') }) }}
-    >
-      {state === 'copied' ? <IconCheckOutlineRegular size={12} /> : <IconCopyOutlineRegular size={12} />}
-    </button>
-  )
-}
-
-function ProgramInput({ program, initialWrapped, stringWrapping, onOpen, t }: {
-  program: CodeProgram
-  initialWrapped: boolean
-  stringWrapping: JsonTreeProps['stringWrapping']
-  onOpen?: () => void
-  t: TrajectoryTranslate
-}) {
-  const contentsId = useId()
-  const [wrapped, setWrapped] = useState(initialWrapped)
-  const [showJson, setShowJson] = useState(false)
-  const actions = (
-    <span className={css.programActions}>
-      {!showJson && program.language !== undefined && (
-        <span className={css.programLanguage}>{program.language}</span>
-      )}
-      {!showJson && (
-        <button
-          type="button"
-          className={css.programAction}
-          aria-label={t('record.wrapLines')}
-          title={t('record.wrapLines')}
-          aria-pressed={wrapped}
-          aria-controls={contentsId}
-          onClick={() => {
-            const next = !wrapped
-            setWrapped(next)
-            stringWrapping?.setDefault(next)
-          }}
-        >
-          <IconWrapLinesOutlineRegular size={12} />
-        </button>
-      )}
-      {onOpen === undefined && (
-        <button
-          type="button"
-          className={css.programAction}
-          aria-label={t('code.originalJson')}
-          title={t('code.originalJson')}
-          aria-pressed={showJson}
-          aria-controls={contentsId}
-          onClick={() => { setShowJson(value => !value) }}
-        >
-          <svg width="12" height="12" viewBox="0 0 16 16" fill="none"
-            stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M6 2H5a2 2 0 0 0-2 2v2a2 2 0 0 1-2 2 2 2 0 0 1 2 2v2a2 2 0 0 0 2 2h1" />
-            <path d="M10 2h1a2 2 0 0 1 2 2v2a2 2 0 0 0 2 2 2 2 0 0 0-2 2v2a2 2 0 0 1-2 2h-1" />
-          </svg>
-        </button>
-      )}
-      <InspectorCopyButton
-        text={showJson ? program.rawInput : program.source}
-        label={t(showJson ? 'copy.json' : 'code.copySource')}
-        t={t}
-      />
-    </span>
-  )
-  const body = (
-    <div id={contentsId} className={css.programContent} data-wrap={wrapped}>
-      {showJson
-        ? <JsonTree data={program.arguments} label={t('record.parametersJson')}
-          labels={jsonTreeLabels(t)} stringWrapping={stringWrapping} />
-        : <CodeBlock code={program.source} lang={program.language} lineNumbers showHeader={false}
-          className={css.programSource} copyLabel={t('code.copySource')} copiedLabel={t('copied')} />}
-    </div>
-  )
-  return onOpen === undefined
-    ? (
-      <section className={css.programPanel}>
-        <header className={css.overviewHeading}>
-          <span>{t('code.source')}</span>
-          {actions}
-        </header>
-        {body}
-      </section>
-    )
-    : <OverviewSection label={t('code.source')} onOpen={onOpen} actions={actions}>{body}</OverviewSection>
-}
-
-function ProgramOutput({ record, stringWrapping, onOpen, t }: {
-  record: TableRecord
-  stringWrapping: JsonTreeProps['stringWrapping']
-  onOpen?: () => void
-  t: TrajectoryTranslate
-}) {
-  const output = record.cell.outputDetail
-  const json = output === undefined || record.cell.isError === true ? undefined : parseJsonContainer(output)
-  const actions = output === undefined ? undefined : (
-    <span className={css.programActions}>
-      <InspectorCopyButton text={output} label={t('code.copyOutput')} t={t} />
-    </span>
-  )
-  const body = (
-    <div className={css.programContent}>
-      {output === undefined || output === ''
-        ? <p className={css.noPayload}>{t(stateOf(record) === 'running' ? 'code.running' : 'record.noOutput')}</p>
-        : json !== undefined
-          ? <JsonTree data={json} label={t('record.outputJson')} labels={jsonTreeLabels(t)}
-            stringWrapping={stringWrapping} collapsedStringLines={onOpen === undefined ? 12 : 3} />
-          : <pre className={`${css.programOutput} ${record.cell.isError === true ? css.programError : ''}`}>{output}</pre>}
-    </div>
-  )
-  return onOpen === undefined
-    ? body
-    : <OverviewSection label={t('code.output')} onOpen={onOpen} actions={actions}>{body}</OverviewSection>
-}
-
 function OverviewSection({
   label,
   onOpen,
-  actions,
   children,
 }: {
   label: string
   onOpen: () => void
-  actions?: ReactNode
   children: ReactNode
 }) {
-  const previewRef = useRef<HTMLDivElement>(null)
-  const [hasMore, setHasMore] = useState(false)
-  const measureOverflow = useCallback((preview: HTMLElement) => {
-    setHasMore(preview.scrollHeight - preview.clientHeight - preview.scrollTop > 1)
-  }, [])
-
-  useLayoutEffect(() => {
-    const preview = previewRef.current as HTMLDivElement
-    const measure = () => { measureOverflow(preview) }
-    measure()
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(measure)
-    observer.observe(preview)
-    for (const child of preview.children) observer.observe(child)
-    return () => { observer.disconnect() }
-  }, [children, measureOverflow])
-
   return (
     <section className={css.overviewSection}>
       <h3 className={css.overviewHeading}>
@@ -2237,81 +1671,16 @@ function OverviewSection({
           onClick={onOpen}
         >
           <span>{label}</span>
-          <IconChevronRightOutlineRegular className={css.overviewTitleIcon} size={12} />
+          <IconChevronRightOutline14 className={css.overviewTitleIcon} size={12} />
         </button>
-        {actions}
       </h3>
       <div
-        ref={previewRef}
         className={`${css.overviewPreview} ${css.summaryScrollRegion}`}
         data-summary-scroll-region=""
-        data-scroll-more={hasMore || undefined}
-        onScroll={(event) => { measureOverflow(event.currentTarget) }}
       >
         {children}
       </div>
     </section>
-  )
-}
-
-/**
- * One record's overview sections: the rendered preview of a markdown record, and otherwise its payload,
- * result, and schema.
- * @param props - the record, the wrapping and image seats, its thinking disclosure, and the tab openers.
- * @returns the sections the overview lists for that record.
- */
-function RecordOverview({
-  record, renderSlot, loadImage, stringWrapping, thinkingExpanded, onThinkingExpandedChange,
-  onOpenRendered, onOpenInput, onOpenOutput, onOpenSchema, onOpenCall, t,
-}: {
-  record: TableRecord
-  renderSlot: PropsRenderSlots<'conversation.trajectory.images'>['renderSlot']
-  loadImage: MessageImageLoader
-  stringWrapping: JsonTreeProps['stringWrapping']
-  thinkingExpanded: boolean
-  onThinkingExpandedChange: (expanded: boolean) => void
-  onOpenRendered: () => void
-  onOpenInput: () => void
-  onOpenOutput: () => void
-  onOpenSchema: () => void
-  onOpenCall: (callId: string) => void
-  t: TrajectoryTranslate
-}) {
-  if (isMarkdownRecord(record)) {
-    return (
-      <OverviewSection label={t('tab.preview')} onOpen={onOpenRendered}>
-        <MarkdownRecordContent
-          record={record}
-          renderSlot={renderSlot}
-          loadImage={loadImage}
-          rendered
-          preview
-          thinkingExpanded={thinkingExpanded}
-          onThinkingExpandedChange={onThinkingExpandedChange}
-          onOpenCall={onOpenCall}
-          t={t}
-        />
-      </OverviewSection>
-    )
-  }
-  return (
-    <>
-      {record.cell.inputDetail && (
-        <OverviewSection label={t('tab.payload')} onOpen={onOpenInput}>
-          <RecordPayload record={record} direction="input" preview renderSlot={renderSlot} loadImage={loadImage}
-            stringWrapping={stringWrapping} t={t} />
-        </OverviewSection>
-      )}
-      {record.cell.outputDetail && (
-        <OverviewSection label={t('tab.result')} onOpen={onOpenOutput}>
-          <RecordPayload record={record} direction="output" preview renderSlot={renderSlot} loadImage={loadImage}
-            stringWrapping={stringWrapping} t={t} />
-        </OverviewSection>
-      )}
-      <OverviewSection label={t('tab.schema')} onOpen={onOpenSchema}>
-        <RecordSchema record={record} preview stringWrapping={stringWrapping} t={t} />
-      </OverviewSection>
-    </>
   )
 }
 
@@ -2322,11 +1691,6 @@ function RecordOverview({
  * @returns The ledger and an optional local record inspector.
  */
 export function TrajectoryTable({
-  watchToolResult,
-  t,
-  stringWrapping,
-  renderSlot,
-  loadImage,
   requestNumbers: sessionRequestNumbers,
   turns,
   streamingCells = [],
@@ -2346,23 +1710,18 @@ export function TrajectoryTable({
   onToggleTurn,
   collapsedAssistants,
   onToggleAssistant,
-  collapsedTools,
-  onToggleTool,
   inspectCallId = null,
-  inspectRequest = null,
   onInspectApplied,
 }: TrajectoryTableProps) {
   const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null)
   const [selectedRequest, setSelectedRequest] = useState<SelectedRequest | null>(null)
   const [activeTab, setActiveTab] = useState<DetailTab>('overview')
-  const [codeWrappingOnOpen, setCodeWrappingOnOpen] = useState(false)
-  const [thinkingDisclosure, setThinkingDisclosure] = useState<{ recordId: string; expanded: boolean }>()
+  const [thinkingExpanded, setThinkingExpanded] = useState(false)
   const [detailsWidth, setDetailsWidth] = useState<number | null>(null)
   const [toolRequestOffset, setToolRequestOffset] = useState<number | null>(null)
   const detailsResizeDrag = useRef<DetailsResizeDrag | null>(null)
   const appliedRecordSelection = useRef<TrajectoryTableProps['recordSelection']>(null)
   const appliedRecordFocus = useRef<TrajectoryTableProps['recordFocus']>(null)
-  const appliedRequestFocus = useRef<TrajectoryTableProps['inspectRequest']>(null)
   const tabHistory = useRef<Set<DetailTab>>(new Set(['overview']))
   const rootRef = useRef<HTMLDivElement>(null)
   const tablePaneRef = useRef<HTMLDivElement>(null)
@@ -2389,55 +1748,24 @@ export function TrajectoryTable({
   const selected = selectedTemplate === undefined
     ? undefined
     : currentRecord(selectedTemplate)
-  const resultSeq = activeTab === 'output' ? selected?.cell.resultSeq : undefined
-  const [liveResult, setLiveResult] = useState<{ seq: number; owner: WatchToolResult; value: JsonValue | undefined }>()
-  useEffect(() => {
-    setLiveResult(undefined)
-    if (resultSeq === undefined || watchToolResult === undefined) return
-    let active = true
-    const dispose = watchToolResult(resultSeq, (value) => {
-      if (active) setLiveResult({ seq: resultSeq, owner: watchToolResult, value })
-    })
-    return () => { active = false; dispose() }
-  }, [resultSeq, watchToolResult])
-  const resultValue = liveResult?.seq === resultSeq && liveResult?.owner === watchToolResult ? liveResult?.value : undefined
-  const selectedProgram = selected === undefined ? undefined : codeProgram(selected.cell)
-  const thinkingExpanded = thinkingDisclosure?.recordId === selectedRecordId
-    ? thinkingDisclosure.expanded
-    : selected?.cell.kind === 'message'
-      && Boolean(selected.cell.thinkingDetail?.trim())
-  const setThinkingExpanded = useCallback((expanded: boolean) => {
-    if (selectedRecordId !== null) {
-      setThinkingDisclosure({ recordId: selectedRecordId, expanded })
-    }
-  }, [selectedRecordId])
   const selectedIndex = selected?.cell.index ?? null
   useEffect(() => {
     onSelectedIndexChange?.(selectedIndex)
   }, [onSelectedIndexChange, selectedIndex])
-  const requestGroups = useMemo(() => new Set(
-    (sessionRequestNumbers ?? []).map(request => requestKey(request.turn, request.group)),
-  ), [sessionRequestNumbers])
-  const requestBoundaries = useMemo(
-    () => indexRequestBoundaries(allRecords, requestGroups),
-    [allRecords, requestGroups],
-  )
+  const requestBoundaries = useMemo(() => indexRequestBoundaries(allRecords), [allRecords])
   const requestNumbers = useMemo(
-    () => indexRequestNumbers(sessionRequestNumbers),
-    [sessionRequestNumbers],
+    () => indexRequestNumbers(allRecords, sessionRequestNumbers, requestBoundaries),
+    [allRecords, requestBoundaries, sessionRequestNumbers],
   )
   const records = useMemo(() => {
     if (searchMatchIndexes !== null) return filterRecords(allRecords, searchMatchIndexes)
     const turnRecords = collapsedTurns.size === 0
       ? allRecords
-      : collapseTurnRecords(allRecords, collapsedTurns, requestGroups, t)
-    const assistantRecords = collapsedAssistants.size === 0
+      : collapseTurnRecords(allRecords, collapsedTurns)
+    return collapsedAssistants.size === 0
       ? turnRecords
-      : collapseCallRecords(turnRecords, collapsedAssistants, 'assistant', t)
-    return collapsedTools.size === 0
-      ? assistantRecords
-      : collapseCallRecords(assistantRecords, collapsedTools, 'tool', t)
-  }, [allRecords, collapsedAssistants, collapsedTools, collapsedTurns, requestGroups, searchMatchIndexes, t])
+      : collapseAssistantRecords(turnRecords, collapsedAssistants)
+  }, [allRecords, collapsedAssistants, collapsedTurns, searchMatchIndexes])
   const projectedVirtualRows = useMemo(
     () => groupTrajectoryVirtualRows(records),
     [records],
@@ -2466,7 +1794,6 @@ export function TrajectoryTable({
     overscan: VIRTUAL_OVERSCAN_ROWS,
     scrollMargin: virtualScrollMargin,
     scrollEndThreshold: BOTTOM_FOLLOW_THRESHOLD_PX,
-    followOnAppend: 'auto',
   })
   const virtualIndexByRecordId = useMemo(() => {
     const indexes = new Map<string, number>()
@@ -2509,39 +1836,39 @@ export function TrajectoryTable({
         record.cell.requestOnly === true && position === records.length - 1,
     }))
   const requestBoundaryRuns = useMemo(
-    () => indexRequestBoundaryRuns(records, requestGroups),
-    [records, requestGroups],
+    () => indexRequestBoundaryRuns(records),
+    [records],
   )
   const selectedPrompt = selected?.cell.kind === 'system'
     ? selected.cell.promptDetail
     : undefined
-  const selectedSystemPrompt = selectedPrompt?.system ?? selected?.cell.systemPromptDetail
-  const selectedPromptUpdate = selected?.cell.kind === 'system'
-    ? promptUpdate(selected.cell)
+  const selectedPreviousPrompt = selected?.cell.kind === 'system'
+    ? selected.cell.previousPromptDetail
     : undefined
-  const selectedSections = selectedPrompt?.sections
-    ?? (selected?.cell.kind === 'system' ? selected.cell.systemSectionsDetail : undefined)
-  const promptSelected = selectedSystemPrompt !== undefined
+  const promptSelected = selectedPrompt !== undefined
   const selectedState = selected === undefined ? undefined : stateOf(selected)
-  const selectedRequestInfo = selectedRequest === null
-    ? undefined
-    : sessionRequestNumbers?.find(request =>
-      requestIdentity(request) === selectedRequest.identity)
-  const selectedRequestRecordTemplates = useMemo(() => selectedRequestInfo === undefined
+  const selectedRequestRecordTemplates = useMemo(() => selectedRequest === null
     ? []
     : allRecords.filter(record =>
-      record.turn === selectedRequestInfo.turn
-        && record.group === selectedRequestInfo.group,
-    ), [allRecords, selectedRequestInfo])
+      record.turn === selectedRequest.turn
+        && record.group === selectedRequest.group,
+    ), [allRecords, selectedRequest])
   const selectedRequestRecords = selectedRequestRecordTemplates.map(currentRecord)
   const selectedRequestAssistant = selectedRequestRecords.find(
-    record => record.cell.kind === 'message' && record.cell.requestOnly !== true,
+    record => record.cell.kind === 'message',
   )
   const selectedRequestAnchor = selectedRequestAssistant ?? selectedRequestRecords[0]
-  const selectedRequestNumber = selectedRequestInfo?.number
-  const selectedRequestState: RecordState | undefined = selectedRequestInfo === undefined
+  const selectedRequestNumber = selectedRequest === null
     ? undefined
-    : selectedRequestInfo.status
+    : requestNumbers.get(requestKey(selectedRequest.turn, selectedRequest.group))
+  const selectedRequestInfo = selectedRequest === null
+    ? undefined
+    : sessionRequestNumbers?.find(request => selectedRequest.seq === undefined
+      ? request.turn === selectedRequest.turn && request.group === selectedRequest.group
+      : request.seq === selectedRequest.seq)
+  const selectedRequestState: RecordState | undefined = selectedRequest === null
+    ? undefined
+    : selectedRequestInfo?.status
       ?? (selectedRequestAssistant?.cell.assistantMetrics?.completedTime === null
         ? 'running'
         : selectedRequestAssistant === undefined
@@ -2584,11 +1911,11 @@ export function TrajectoryTable({
   const selectedRequestCumulativeUsage =
     selectedRequestInfo?.cumulativeUsage ?? selectedRequestUsage
   const selectedRequestOptions = selectedRequestInfo?.requestConfig
-  const activeTurn = selectedRequestInfo === undefined ? selected?.turn : selectedRequestInfo.turn
-  const activeSection = selectedRequestInfo === undefined
+  const activeTurn = selectedRequest === null ? selected?.turn : selectedRequest.turn
+  const activeSection = selectedRequest === null
     ? selected?.section
     : selectedRequestRecords[0]?.section
-  const selectedTabs = selectedRequestInfo !== undefined
+  const selectedTabs = selectedRequest !== null
     ? REQUEST_TABS.filter(tab => tab.id !== 'options' || selectedRequestOptions !== undefined)
     : selected === undefined ? [] : detailTabs(selected)
   const selectedParents: ParentRecords = selected === undefined
@@ -2603,9 +1930,15 @@ export function TrajectoryTable({
     ? undefined
     : sessionRequestNumbers?.find(request => request.number === selectedAssistantRequest)
   const selectedAssistantRequestTarget: SelectedRequest | undefined =
-    selectedAssistantRequestInfo === undefined
-      ? undefined
-      : { identity: requestIdentity(selectedAssistantRequestInfo) }
+    selected !== undefined && selectedAssistantRequest !== undefined
+      ? {
+        turn: selected.turn,
+        group: selected.group,
+        ...(selectedAssistantRequestInfo?.seq === undefined
+          ? {}
+          : { seq: selectedAssistantRequestInfo.seq }),
+      }
+      : undefined
   const hasSelectedHierarchy = selectedAssistantRequestTarget !== undefined
     || selectedParents.message !== undefined
     || selectedParents.tool !== undefined
@@ -2615,20 +1948,11 @@ export function TrajectoryTable({
       '--trajectory-tool-request-width': `calc(58cqw - ${toolRequestOffset}px)`,
     }
 
-  const activateTab = useCallback((tab: DetailTab) => {
-    setCodeWrappingOnOpen(stringWrapping?.getDefault() ?? false)
+  const activateTab = (tab: DetailTab) => {
     tabHistory.current.delete(tab)
     tabHistory.current.add(tab)
     setActiveTab(tab)
-  }, [stringWrapping])
-
-  const openOptionsTab = useCallback(() => { activateTab('options') }, [activateTab])
-  const openUsageTab = useCallback(() => { activateTab('usage') }, [activateTab])
-  const openTimingTab = useCallback(() => { activateTab('timing') }, [activateTab])
-  const openInputTab = useCallback(() => { activateTab('input') }, [activateTab])
-  const openOutputTab = useCallback(() => { activateTab('output') }, [activateTab])
-  const openRenderedTab = useCallback(() => { activateTab('rendered') }, [activateTab])
-  const openSchemaTab = useCallback(() => { activateTab('schema') }, [activateTab])
+  }
 
   const clearInspectorSelection = () => {
     setSelectedRecordId(null)
@@ -2641,7 +1965,6 @@ export function TrajectoryTable({
   }
 
   const selectRecord = useCallback((index: number) => {
-    setCodeWrappingOnOpen(stringWrapping?.getDefault() ?? false)
     const record = allRecords.find(candidate => candidate.cell.index === index)
     onRecordSelect?.(index)
     setSelectedRequest(null)
@@ -2651,7 +1974,7 @@ export function TrajectoryTable({
     const available = new Set(tabs.map(tab => tab.id))
     const recent = [...tabHistory.current].reverse().find(tab => available.has(tab))
     setActiveTab(recent ?? tabs[0]?.id ?? 'overview')
-  }, [allRecords, onRecordSelect, stringWrapping])
+  }, [allRecords, onRecordSelect])
   useEffect(() => {
     if (
       recordSelection === null
@@ -2673,29 +1996,18 @@ export function TrajectoryTable({
       : trajectoryRecordId(record.cell)
   }, [allRecords, recordFocus])
 
-  const selectRequest = useCallback((
+  const selectRequest = (
     request: SelectedRequest,
     tab: 'overview' | 'timing' = 'overview',
   ) => {
     setSelectedRecordId(null)
     setSelectedRequest(request)
     activateTab(tab)
-  }, [activateTab])
+  }
 
-  const openRecordSummary = useCallback((target: TableRecord) => {
+  const openRecordSummary = (target: TableRecord) => {
     const targetAt = allRecords.findIndex(record => record.cell.index === target.cell.index)
     if (target.turn !== null && collapsedTurns.has(target.turn)) onToggleTurn(target.turn)
-    if (target.cell.kind === 'subtool') {
-      for (let i = targetAt - 1; i >= 0; i--) {
-        const candidate = allRecords[i]
-        if (candidate === undefined || candidate.cell.kind === 'subtool') continue
-        if (candidate.cell.kind === 'tool') {
-          const toolId = trajectoryRecordId(candidate.cell)
-          if (collapsedTools.has(toolId)) onToggleTool(toolId)
-        }
-        break
-      }
-    }
     if (target.cell.kind === 'tool' || target.cell.kind === 'subtool') {
       for (let i = targetAt - 1; i >= 0; i--) {
         const candidate = allRecords[i]
@@ -2709,51 +2021,12 @@ export function TrajectoryTable({
     setSelectedRequest(null)
     setSelectedRecordId(trajectoryRecordId(target.cell))
     activateTab('overview')
-  }, [activateTab, allRecords, collapsedAssistants, collapsedTools, collapsedTurns, onToggleAssistant, onToggleTool, onToggleTurn])
-
-  const openCallSummary = useCallback((callId: string) => {
-    const target = allRecords.find(record => record.cell.callId === callId)
-    if (target !== undefined) openRecordSummary(target)
-  }, [allRecords, openRecordSummary])
-
-  const openRequestTiming = useCallback(() => {
-    if (selectedAssistantRequestInfo !== undefined) {
-      selectRequest({ identity: requestIdentity(selectedAssistantRequestInfo) }, 'timing')
-    }
-  }, [selectRequest, selectedAssistantRequestInfo])
-
-  const expandSummary = (record: TableRecord, kind: NonNullable<TableRecord['collapsedSummaryKind']>) => {
-    switch (kind) {
-      case 'turn':
-        if (record.turn !== null) onToggleTurn(record.turn)
-        return
-      case 'tool':
-        onToggleTool(trajectoryRecordId(record.cell))
-        return
-      case 'assistant':
-        onToggleAssistant(trajectoryRecordId(record.cell))
-        return
-      default:
-        assertNever(kind)
-    }
   }
 
-  // Cross-view request handoff: select the requested model request and
-  // scroll to its first record. A request whose record has not rendered yet
-  // stays pending; `allRecords` in the deps retries as the history window grows.
-  useEffect(() => {
-    if (inspectRequest === null || appliedRequestFocus.current === inspectRequest) return
-    const request = sessionRequestNumbers?.find(candidate =>
-      candidate.purpose !== 'compaction' && candidate.turn === inspectRequest.turn && candidate.step === inspectRequest.step)
-    const firstIndex = request === undefined ? undefined : requestBoundaries.get(requestKey(request.turn, request.group))
-    const first = allRecords.find(record => record.cell.index === firstIndex)
-    if (request === undefined || first === undefined) return
-    appliedRequestFocus.current = inspectRequest
-    if (request.turn !== null && collapsedTurns.has(request.turn)) onToggleTurn(request.turn)
-    selectRequest({ identity: requestIdentity(request) })
-    pendingScrollRecordId.current = trajectoryRecordId(first.cell)
-    onInspectApplied?.()
-  }, [inspectRequest, sessionRequestNumbers, requestBoundaries, allRecords, collapsedTurns, onToggleTurn, onInspectApplied])
+  const openCallSummary = (callId: string) => {
+    const target = allRecords.find(record => record.cell.callId === callId)
+    if (target !== undefined) openRecordSummary(target)
+  }
 
   // Cross-view inspect handoff: resolve the requested call to its record,
   // open its summary, and remember the row to scroll once the un-collapsed
@@ -2905,7 +2178,8 @@ export function TrajectoryTable({
       return
     }
     if (!followsTableTail.current) return
-    if (!virtualizationEnabled) pane.scrollTop = pane.scrollHeight
+    if (virtualizationEnabled) rowVirtualizer.scrollToEnd({ behavior: 'auto' })
+    else pane.scrollTop = pane.scrollHeight
   }, [
     historyLoading,
     historyStartSeq,
@@ -2938,8 +2212,8 @@ export function TrajectoryTable({
         {showInitialLoading && (
           <div className={css.historyLoading} role="status" aria-live="polite">
             <span className={css.historyLoadingBar}>
-              <StateDot state="ongoing" />
-              {t('history.loadingTrajectory')}
+              <span className={css.historyLoadingSpinner} aria-hidden="true" />
+              Loading trajectory…
             </span>
           </div>
         )}
@@ -2965,21 +2239,21 @@ export function TrajectoryTable({
                     className={css.historyLoadButton}
                     disabled={olderBusy || onLoadOlder === undefined}
                     aria-label={olderBusy
-                      ? t('history.loadingEarlierAria')
-                      : t('history.loadEarlier')}
+                      ? 'Loading earlier history…'
+                      : 'Load earlier history'}
                     onClick={() => {
                       const pane = tablePaneRef.current
                       if (pane !== null) requestOlder(pane, false)
                     }}
                   >
                     {olderBusy && (
-                      <StateDot state="ongoing" />
+                      <span className={css.historyLoadingSpinner} aria-hidden="true" />
                     )}
                     <span aria-hidden="true">
-                      {olderBusy ? t('history.loadingEarlier') : t('history.loadEarlier')}
+                      {olderBusy ? 'Loading earlier history…' : 'Load earlier history'}
                     </span>
                     <span className={css.visuallyHidden} role="status" aria-live="polite">
-                      {olderBusy ? t('history.loadingEarlier') : ''}
+                      {olderBusy ? 'Loading earlier history…' : ''}
                     </span>
                   </button>
                 </td>
@@ -2999,11 +2273,9 @@ export function TrajectoryTable({
               <RecordPresentation
                 key={trajectoryVirtualRecordKey(record)}
                 cell={record.cell}
-                t={t}
               >
                 {({ displayText, listDisplayText, resultText, toolCallOnly, toolCallText }) => {
-                  const summaryKind = record.collapsedSummaryKind
-                  const isCollapsedSummary = summaryKind !== undefined
+                  const isCollapsedSummary = record.collapsedSummary !== undefined
                   const isRequestOnly = record.cell.requestOnly === true
                   const isInitialSystem = record.cell.kind === 'system'
                 && record.cell.index === allRecords[0]?.cell.index
@@ -3024,33 +2296,22 @@ export function TrajectoryTable({
                   }
                   const requestLabel = request === undefined
                     ? undefined
-                    : t(requestInfo?.purpose === 'compaction'
-                      ? 'request.labelCompaction'
-                      : 'request.label', { request })
-                  const requestSelected = requestInfo !== undefined
-                && selectedRequest?.identity === requestIdentity(requestInfo)
+                    : `Request #${request}${requestInfo?.purpose === 'compaction' ? ' · Compaction' : ''}`
+                  const requestSelected = request !== undefined
+                && selectedRequest?.turn === record.turn
+                && selectedRequest.group === record.group
                   const sectionActive = record.turn === null
                     ? activeSection === record.section
                     : activeTurn === record.turn
-                  const singleToolNotice = record.cell.kind === 'context'
-                    && record.cell.sourceBlocks?.length === 1
-                    && record.cell.sourceBlocks.every(block => block.type === 'tool-addition' || block.type === 'tool-removal')
                   return (
                     <tr
-                      tabIndex={isRequestOnly || singleToolNotice ? -1 : 0}
+                      tabIndex={isRequestOnly ? -1 : 0}
                       aria-rowindex={position + 1 + historyRowOffset}
                       aria-label={isCollapsedSummary
-                        ? t('request.collapsedSummary', {
-                          kind: t(COLLAPSED_SUMMARY_LABEL_KEY[summaryKind]),
-                          summary: record.collapsedSummary,
-                        })
+                        ? `Collapsed ${record.collapsedSummaryKind} summary, ${record.collapsedSummary}`
                         : isRequestOnly
-                          ? t('request.rowAriaCompaction', { request: request ?? '' })
-                          : t('request.rowAria', {
-                            request: request === undefined ? '' : t('request.rowPrefix', { request }),
-                            kind: t(KIND_LABEL_KEY[record.cell.kind]),
-                            content: listDisplayText || t('request.noContent'),
-                          })}
+                          ? `Request ${request ?? ''}, compaction`
+                          : `${request === undefined ? '' : `Request ${request}, `}${KIND_LABEL[record.cell.kind]}, ${listDisplayText || 'no content'}`}
                       aria-selected={!isCollapsedSummary && !isRequestOnly && selectedIndex === record.cell.index}
                       data-kind={record.cell.kind}
                       data-trajectory-row-key={trajectoryVirtualRecordKey(record)}
@@ -3070,13 +2331,17 @@ export function TrajectoryTable({
                       data-timeline-focus={isCollapsedSummary || timelineFocusIndexes === null
                         ? undefined
                         : timelineFocusIndexes.has(record.cell.index) ? 'inside' : 'outside'}
-                      onClick={isRequestOnly || singleToolNotice
+                      onClick={isRequestOnly
                         ? undefined
                         : isCollapsedSummary
-                          ? () => { expandSummary(record, summaryKind) }
+                          ? () => {
+                            if (record.collapsedSummaryKind === 'turn' && record.turn !== null) {
+                              onToggleTurn(record.turn)
+                            } else onToggleAssistant(trajectoryRecordId(record.cell))
+                          }
                           : () => { selectRecord(record.cell.index) }}
                       onDoubleClick={(event) => {
-                        if (isCollapsedSummary || isRequestOnly || singleToolNotice) return
+                        if (isCollapsedSummary || isRequestOnly) return
                         if (record.turn !== null && collapsedTurns.has(record.turn)) {
                           event.preventDefault()
                           onToggleTurn(record.turn)
@@ -3100,11 +2365,13 @@ export function TrajectoryTable({
                         onToggleTurn(record.turn)
                       }}
                       onKeyDown={(event) => {
-                        if (isRequestOnly || singleToolNotice) return
+                        if (isRequestOnly) return
                         if (event.key !== 'Enter' && event.key !== ' ') return
                         event.preventDefault()
                         if (isCollapsedSummary) {
-                          expandSummary(record, summaryKind)
+                          if (record.collapsedSummaryKind === 'turn' && record.turn !== null) {
+                            onToggleTurn(record.turn)
+                          } else onToggleAssistant(trajectoryRecordId(record.cell))
                           return
                         }
                         selectRecord(record.cell.index)
@@ -3125,9 +2392,11 @@ export function TrajectoryTable({
                             style={requestBoundaryStyle}
                             onClick={(event) => {
                               event.stopPropagation()
-                              if (requestInfo !== undefined) {
-                                selectRequest({ identity: requestIdentity(requestInfo) })
-                              }
+                              selectRequest({
+                                turn: record.turn,
+                                group: record.group,
+                                ...(requestInfo?.seq === undefined ? {} : { seq: requestInfo.seq }),
+                              })
                             }}
                             onDoubleClick={(event) => { event.stopPropagation() }}
                           />
@@ -3147,14 +2416,14 @@ export function TrajectoryTable({
                             className={sectionActive
                               ? `${css.turnLabel} ${css.turnLabelActive}`
                               : css.turnLabel}
-                            aria-label={sectionLabel(record.turn, t)}
+                            aria-label={sectionLabel(record.turn)}
                           >
                             {record.turn === null
-                              ? sectionLabel(record.turn, t)
+                              ? sectionLabel(record.turn)
                               : (
                                 <>
                                   <span className={css.turnLabelFull} aria-hidden="true">
-                                    {sectionLabel(record.turn, t)}
+                                    {sectionLabel(record.turn)}
                                   </span>
                                   <span className={css.turnLabelCompact} aria-hidden="true">
                                     #{record.turn}
@@ -3187,7 +2456,7 @@ export function TrajectoryTable({
                                 data-role-kind={record.cell.kind}
                               >
                                 <Tooltip
-                                  label={t(KIND_LABEL_KEY[record.cell.kind])}
+                                  label={KIND_LABEL[record.cell.kind]}
                                   side="right"
                                 >
                                   <span className={css.kindTagIcon} aria-hidden="true">
@@ -3195,7 +2464,7 @@ export function TrajectoryTable({
                                   </span>
                                 </Tooltip>
                                 <span className={css.kindTagLabel}>
-                                  {t(KIND_LABEL_KEY[record.cell.kind])}
+                                  {KIND_LABEL[record.cell.kind]}
                                 </span>
                               </span>
                             </span>
@@ -3224,13 +2493,12 @@ export function TrajectoryTable({
                                     displayText={displayText}
                                     toolCallOnly={toolCallOnly}
                                     toolCallText={toolCallText}
-                                    t={t}
                                   />
                                 </span>
                                 {resultText !== undefined && (
                                   <span className={record.cell.isError ? `${css.inlineResult} ${css.error}` : css.inlineResult}>
                                     <span className={css.arrow}>→</span>
-                                    <span className={resultText === t('record.noOutput')
+                                    <span className={resultText === 'No output'
                                       ? `${css.inlineResultText} ${css.noOutputText}`
                                       : css.inlineResultText}
                                     >
@@ -3259,22 +2527,22 @@ export function TrajectoryTable({
           </tbody>
         </table>
       </div>
-      {(selectedRequestInfo !== undefined
+      {(selectedRequest !== null
         || promptSelected
         || (selected !== undefined && selectedState !== undefined)) && (
         <aside
           className={css.details}
-          aria-label={t('details.event')}
+          aria-label="Event details"
           style={detailsWidth === null ? undefined : { width: detailsWidth }}
         >
           <div
             className={css.detailsResizeHandle}
             role="separator"
-            aria-label={t('details.resize')}
+            aria-label="Resize event details"
             aria-controls="trajectory-detail-panel"
             aria-orientation="vertical"
             tabIndex={0}
-            title={t('details.resizeTitle')}
+            title="Drag to resize. Double-click to reset."
             onDoubleClick={() => {
               setDetailsWidth(null)
               setToolRequestOffset(null)
@@ -3345,24 +2613,24 @@ export function TrajectoryTable({
           />
           <div className={css.detailsHeader}>
             <div className={css.detailsTitle}>
-              {selectedRequestInfo !== undefined
+              {selectedRequest !== null
                 ? (
                   <>
                     <span className={css.requestDetailsDot} aria-hidden="true" />
                     <span className={css.requestDetailsName}>
-                      {t('request.label', { request: selectedRequestNumber ?? '—' })}
+                      Request #{selectedRequestNumber ?? '—'}
                     </span>
                     <span className={css.detailsLocation}>
-                      {selectedRequestInfo.purpose === 'compaction'
-                        ? t('request.compaction', { section: sectionLabel(selectedRequestInfo.turn, t) })
-                        : sectionLabel(selectedRequestInfo.turn, t)}
+                      {selectedRequestInfo?.purpose === 'compaction'
+                        ? `Compaction · ${sectionLabel(selectedRequest.turn)}`
+                        : sectionLabel(selectedRequest.turn)}
                     </span>
                   </>
                 )
                 : promptSelected
                   ? (
                     <>
-                      <span className={`${css.kindTag} ${css.systemNeutral}`}>{t('kind.system')}</span>
+                      <span className={`${css.kindTag} ${css.systemNeutral}`}>SYSTEM</span>
                       <span className={css.detailsLocation}>{selected?.cell.text}</span>
                     </>
                   )
@@ -3382,12 +2650,12 @@ export function TrajectoryTable({
                                   : css[selected.cell.kind]
                       }`}
                       >
-                        {t(KIND_LABEL_KEY[selected.cell.kind])}
+                        {KIND_LABEL[selected.cell.kind]}
                       </span>
                       <span className={css.detailsLocation}>
                         {selected.cell.kind === 'compacted'
-                          ? sectionLabel(selected.turn, t)
-                          : `${sectionLabel(selected.turn, t)} · ${selected.group}`}
+                          ? sectionLabel(selected.turn)
+                          : `${sectionLabel(selected.turn)} · ${selected.group}`}
                       </span>
                     </>
                   )}
@@ -3395,13 +2663,13 @@ export function TrajectoryTable({
             <button
               type="button"
               className={css.close}
-              aria-label={t('details.close')}
+              aria-label="Close details"
               onClick={clearInspectorSelection}
             >
               <span aria-hidden="true">×</span>
             </button>
           </div>
-          <div className={css.detailTabs} role="tablist" aria-label={t('details.event')}>
+          <div className={css.detailTabs} role="tablist" aria-label="Event details">
             {selectedTabs.map(tab => (
               <button
                 key={tab.id}
@@ -3413,7 +2681,7 @@ export function TrajectoryTable({
                 className={activeTab === tab.id ? `${css.detailTab} ${css.detailTabActive}` : css.detailTab}
                 onClick={() => { activateTab(tab.id) }}
               >
-                {t(tab.labelKey)}
+                {tab.label}
               </button>
             ))}
           </div>
@@ -3421,13 +2689,11 @@ export function TrajectoryTable({
             id="trajectory-detail-panel"
             className={activeTab === 'overview'
               ? `${css.detailBody} ${css.detailBodySummary}`
-              : selectedProgram !== undefined && activeTab === 'input'
-                ? `${css.detailBody} ${css.detailBodyProgram}`
-                : css.detailBody}
+              : css.detailBody}
             role="tabpanel"
             aria-labelledby={`trajectory-detail-${activeTab}`}
           >
-            {selectedRequestInfo !== undefined
+            {selectedRequest !== null
               && selectedRequestState !== undefined
               && activeTab === 'overview' && (
               <>
@@ -3436,79 +2702,73 @@ export function TrajectoryTable({
                   data-summary-scroll-region=""
                 >
                   <div>
-                    <dt>{t('details.status')}</dt>
+                    <dt>Status</dt>
                     <dd className={selectedRequestState === 'error' ? css.error : undefined}>
-                      {statusLabel(selectedRequestState, t)}
+                      {statusLabel(selectedRequestState)}
                     </dd>
                   </div>
-                  {selectedRequestInfo.purpose === 'compaction' && (
+                  {selectedRequestInfo?.purpose === 'compaction' && (
                     <div>
-                      <dt>{t('details.purpose')}</dt>
-                      <dd>{t('request.compactionPurpose')}</dd>
+                      <dt>Purpose</dt>
+                      <dd>Compaction</dd>
                     </div>
                   )}
-                  {(selectedRequestInfo.provider
-                    ?? selectedRequestInfo.requestConfig?.provider) !== undefined && (
+                  {(selectedRequestInfo?.provider
+                    ?? selectedRequestInfo?.requestConfig?.provider) !== undefined && (
                     <div>
-                      <dt>{t('details.provider')}</dt>
+                      <dt>Provider</dt>
                       <dd>
-                        {selectedRequestInfo.provider
-                          ?? selectedRequestInfo.requestConfig?.provider}
+                        {selectedRequestInfo?.provider
+                          ?? selectedRequestInfo?.requestConfig?.provider}
                       </dd>
                     </div>
                   )}
-                  {(selectedRequestInfo.model
-                    ?? selectedRequestInfo.requestConfig?.model) !== undefined && (
+                  {(selectedRequestInfo?.model
+                    ?? selectedRequestInfo?.requestConfig?.model) !== undefined && (
                     <div>
-                      <dt>{t('details.model')}</dt>
+                      <dt>Model</dt>
                       <dd>
-                        {selectedRequestInfo.model
-                          ?? selectedRequestInfo.requestConfig?.model}
+                        {selectedRequestInfo?.model
+                          ?? selectedRequestInfo?.requestConfig?.model}
                       </dd>
                     </div>
                   )}
                   <div>
-                    <dt>{t('details.toolCalls')}</dt>
+                    <dt>Tool calls</dt>
                     <dd>{selectedRequestToolCalls}</dd>
                   </div>
                   {selectedRequestSubtoolCalls > 0 && (
                     <div>
-                      <dt>{t('details.subtoolCalls')}</dt>
+                      <dt>Subtool calls</dt>
                       <dd>{selectedRequestSubtoolCalls}</dd>
                     </div>
                   )}
-                  {selectedRequestInfo.error !== undefined && (
+                  {selectedRequestInfo?.error !== undefined && (
                     <div>
-                      <dt>{t(selectedRequestState !== 'error' && selectedRequestInfo.retry !== undefined
-                        ? 'details.lastAttemptError'
-                        : 'details.error')}</dt>
-                      <dd className={selectedRequestState === 'error' ? css.error : undefined}>
-                        {requestErrorMessage(selectedRequestInfo, t)}
-                      </dd>
+                      <dt>Error</dt>
+                      <dd className={css.error}>{selectedRequestInfo.error}</dd>
                     </div>
                   )}
-                  {selectedRequestInfo.retry !== undefined && (
+                  {selectedRequestInfo?.retry !== undefined && (
                     <div>
-                      <dt>{t('details.retry')}</dt>
+                      <dt>Retry</dt>
                       <dd>
+                        Scheduled {selectedRequestInfo.retry}
                         {selectedRequestInfo.maxRetries === undefined
-                          ? selectedRequestInfo.retry
-                          : t('request.retryProgress', {
-                            retry: selectedRequestInfo.retry,
-                            maximum: selectedRequestInfo.maxRetries,
-                          })}
+                          ? ''
+                          : ` of ${selectedRequestInfo.maxRetries}`}
                       </dd>
                     </div>
                   )}
-                  {selectedRequestInfo.retryDelayMs !== undefined && (
+                  {selectedRequestInfo?.retryDelayMs !== undefined && (
                     <div>
-                      <dt>{t('details.retryDelay')}</dt>
-                      <dd>{formatDurationMs(selectedRequestInfo.retryDelayMs, t)}</dd>
+                      <dt>Retry delay</dt>
+                      <dd>{formatDurationMs(selectedRequestInfo.retryDelayMs)}</dd>
                     </div>
                   )}
                   {selectedRequestResult !== undefined && (
                     <div>
-                      <dt>{t('details.result')}</dt>
+                      <dt>Result</dt>
                       <dd className={css.overviewParentLinks}>
                         <button
                           type="button"
@@ -3518,11 +2778,11 @@ export function TrajectoryTable({
                           }}
                         >
                           <span>
-                            {selectedRequestInfo.purpose === 'compaction'
-                              ? t('details.compacted')
-                              : t('details.assistantMessage')}
+                            {selectedRequestInfo?.purpose === 'compaction'
+                              ? 'Compacted'
+                              : 'Assistant Message'}
                           </span>
-                          <IconChevronRightOutlineRegular
+                          <IconChevronRightOutline14
                             className={css.overviewHierarchyJumpIconTight}
                             size={11}
                           />
@@ -3533,66 +2793,58 @@ export function TrajectoryTable({
                 </dl>
                 <div className={css.overviewSections}>
                   {selectedRequestOptions !== undefined && (
-                    <OverviewSection label={t('tab.options')} onOpen={openOptionsTab}>
-                      <RequestOptions options={selectedRequestOptions} preview stringWrapping={stringWrapping} t={t} />
+                    <OverviewSection label="Options" onOpen={() => { activateTab('options') }}>
+                      <RequestOptions options={selectedRequestOptions} preview />
                     </OverviewSection>
                   )}
-                  <OverviewSection label={t('tab.usage')} onOpen={openUsageTab}>
-                    <UsageRows usage={selectedRequestUsage} t={t} />
+                  <OverviewSection label="Usage" onOpen={() => { activateTab('usage') }}>
+                    <UsageRows usage={selectedRequestUsage} />
                   </OverviewSection>
-                  <OverviewSection label={t('tab.timing')} onOpen={openTimingTab}>
+                  <OverviewSection label="Timing" onOpen={() => { activateTab('timing') }}>
                     <RequestTiming
                       assistant={selectedRequestAssistant}
                       anchor={selectedRequestAnchor}
                       request={selectedRequestInfo}
-                      preview
-                      t={t}
                     />
                   </OverviewSection>
                 </div>
               </>
             )}
-            {selectedRequestInfo !== undefined && activeTab === 'options' && (
-              <RequestOptions options={selectedRequestOptions} stringWrapping={stringWrapping} t={t} />
+            {selectedRequest !== null && activeTab === 'options' && (
+              <RequestOptions options={selectedRequestOptions} />
             )}
-            {selectedRequestInfo !== undefined && activeTab === 'usage' && (
+            {selectedRequest !== null && activeTab === 'usage' && (
               <RequestUsagePanel
                 usage={selectedRequestUsage}
                 cumulative={selectedRequestCumulativeUsage}
-                t={t}
               />
             )}
-            {selectedRequestInfo !== undefined && activeTab === 'timing' && (
+            {selectedRequest !== null && activeTab === 'timing' && (
               <RequestTiming
                 assistant={selectedRequestAssistant}
                 anchor={selectedRequestAnchor}
                 request={selectedRequestInfo}
-                t={t}
               />
             )}
-            {selectedPromptUpdate !== undefined && activeTab === 'update' && (
-              <SystemPromptUpdate update={selectedPromptUpdate} stringWrapping={stringWrapping} t={t} />
+            {promptSelected
+              && selectedPreviousPrompt !== undefined
+              && activeTab === 'diff' && (
+              <SystemPromptDiff
+                before={selectedPreviousPrompt}
+                after={selectedPrompt}
+              />
             )}
             {promptSelected && activeTab === 'system-prompt' && (
-              // Per-source instructions decide emptiness when known: a text-less update can leave sources in force.
-              (selectedSections === undefined ? selectedSystemPrompt === '' : selectedSections.every(section => section.text === ''))
-                ? <p className={css.noPayload}>{t('record.systemPromptMissing')}</p>
-                : selectedSections === undefined
-                  ? (
-                    <div className={`${css.markdownPayload} ${css.systemPrompt}`}>
-                      <MarkdownText text={selectedSystemPrompt} labels={markdownLabels(t)} />
-                    </div>
-                  )
-                  : (
-                    <EffectiveSystemPrompt
-                      sections={selectedSections}
-                      updated={selected !== undefined && deliveredIncrementally(selected.cell)}
-                      t={t}
-                    />
-                  )
+              selectedPrompt.system === ''
+                ? <p className={css.noPayload}>No system prompt in this request</p>
+                : (
+                  <div className={`${css.markdownPayload} ${css.systemPrompt}`}>
+                    <MarkdownText text={selectedPrompt.system} />
+                  </div>
+                )
             )}
-            {selectedPrompt !== undefined && activeTab === 'tools' && (
-              <ToolCatalog tools={selectedPrompt.tools} stringWrapping={stringWrapping} t={t} />
+            {promptSelected && activeTab === 'tools' && (
+              <ToolCatalog tools={selectedPrompt.tools} />
             )}
             {!promptSelected
               && selected?.cell.kind === 'compacted'
@@ -3604,17 +2856,17 @@ export function TrajectoryTable({
                   data-summary-scroll-region=""
                 >
                   <div>
-                    <dt>{t('details.status')}</dt>
+                    <dt>Status</dt>
                     <dd className={selectedState === 'error' ? css.error : undefined}>
-                      {statusLabel(selectedState, t)}
+                      {statusLabel(selectedState)}
                     </dd>
                   </div>
                   <div>
-                    <dt>{t('timing.duration')}</dt>
-                    <dd>{formatElapsedSeconds(selected.cell.timeSeconds, t)}</dd>
+                    <dt>Duration</dt>
+                    <dd>{formatElapsedSeconds(selected.cell.timeSeconds)}</dd>
                   </div>
                   <div>
-                    <dt>{t('usage.tokens')}</dt>
+                    <dt>Tokens</dt>
                     <dd>—</dd>
                   </div>
                 </dl>
@@ -3625,13 +2877,10 @@ export function TrajectoryTable({
                   >
                     <MarkdownRecordContent
                       record={selected}
-                      renderSlot={renderSlot}
-                      loadImage={loadImage}
                       rendered
                       thinkingExpanded={thinkingExpanded}
                       onThinkingExpandedChange={setThinkingExpanded}
                       onOpenCall={openCallSummary}
-                      t={t}
                     />
                   </div>
                 )}
@@ -3643,24 +2892,21 @@ export function TrajectoryTable({
               && selectedState !== undefined
               && activeTab === 'overview' && (
               <>
-                {selectedProgram !== undefined && selectedProgram.description !== '' && (
-                  <p className={css.programDescription}>{selectedProgram.description}</p>
-                )}
                 <dl
                   className={`${css.overview} ${css.summaryScrollRegion}`}
                   data-summary-scroll-region=""
                 >
                   {selected.cell.messageSource !== undefined && (
                     <div>
-                      <dt>{t('details.source')}</dt>
+                      <dt>Source</dt>
                       <dd className={css.overviewParentLinks}>
                         <button
                           type="button"
                           className={css.overviewHierarchyNavLink}
                           onClick={() => { activateTab('source') }}
                         >
-                          <span>{messageSourceLabel(selected.cell.messageSource, t)}</span>
-                          <IconChevronRightOutlineRegular
+                          <span>{messageSourceLabel(selected.cell.messageSource)}</span>
+                          <IconChevronRightOutline14
                             className={css.overviewHierarchyJumpIconTight}
                             size={11}
                           />
@@ -3672,8 +2918,8 @@ export function TrajectoryTable({
                     <div>
                       <dt>
                         {selectedAssistantRequestTarget !== undefined
-                          ? t('details.source')
-                          : t('details.hierarchy')}
+                          ? 'Source'
+                          : 'Hierarchy'}
                       </dt>
                       <dd className={css.overviewParentLinks}>
                         {selectedAssistantRequestTarget !== undefined && (
@@ -3684,8 +2930,8 @@ export function TrajectoryTable({
                               selectRequest(selectedAssistantRequestTarget)
                             }}
                           >
-                            <span>{t('request.label', { request: selectedAssistantRequest ?? '—' })}</span>
-                            <IconChevronRightOutlineRegular
+                            <span>Request #{selectedAssistantRequest ?? '—'}</span>
+                            <IconChevronRightOutline14
                               className={css.overviewHierarchyJumpIconTight}
                               size={11}
                             />
@@ -3697,8 +2943,8 @@ export function TrajectoryTable({
                             className={css.overviewHierarchyNavLink}
                             onClick={() => { openRecordSummary(selectedParentMessage) }}
                           >
-                            <span>{t('details.assistantMessage')}</span>
-                            <IconChevronRightOutlineRegular
+                            <span>Assistant Message</span>
+                            <IconChevronRightOutline14
                               className={css.overviewHierarchyJumpIconTight}
                               size={11}
                             />
@@ -3710,8 +2956,8 @@ export function TrajectoryTable({
                             className={css.overviewHierarchyNavLink}
                             onClick={() => { openRecordSummary(selectedParentTool) }}
                           >
-                            <span>{t('details.toolCall')}</span>
-                            <IconChevronRightOutlineRegular
+                            <span>Tool Call</span>
+                            <IconChevronRightOutline14
                               className={css.overviewHierarchyJumpIconTight}
                               size={11}
                             />
@@ -3721,48 +2967,67 @@ export function TrajectoryTable({
                     </div>
                   )}
                   <div>
-                    <dt>{t('details.status')}</dt>
+                    <dt>Status</dt>
                     <dd className={selectedState === 'error' ? css.error : undefined}>
-                      {statusLabel(selectedState, t)}
+                      {statusLabel(selectedState)}
                     </dd>
                   </div>
                   {selected.cell.kind === 'message' && (
-                    <TokenRows cell={selected.cell} t={t} />
+                    <TokenRows cell={selected.cell} />
                   )}
                   {(selected.cell.kind === 'user' || selected.cell.kind === 'context') && (
                     <div>
-                      <dt>{t('timing.duration')}</dt>
-                      <dd>{formatElapsedSeconds(selected.cell.timeSeconds, t)}</dd>
+                      <dt>Duration</dt>
+                      <dd>{formatElapsedSeconds(selected.cell.timeSeconds)}</dd>
                     </div>
                   )}
                 </dl>
                 <div className={css.overviewSections}>
-                  {selectedProgram !== undefined
+                  {isMarkdownRecord(selected)
                     ? (
                       <>
-                        <ProgramInput key={`preview:${selectedRecordId}`} program={selectedProgram}
-                          initialWrapped={codeWrappingOnOpen}
-                          stringWrapping={stringWrapping} onOpen={openInputTab} t={t} />
-                        <ProgramOutput record={selected} stringWrapping={stringWrapping}
-                          onOpen={openOutputTab} t={t} />
+                        <OverviewSection label="Preview" onOpen={() => { activateTab('rendered') }}>
+                          <MarkdownRecordContent
+                            record={selected}
+                            rendered
+                            preview
+                            thinkingExpanded={thinkingExpanded}
+                            onThinkingExpandedChange={setThinkingExpanded}
+                            onOpenCall={openCallSummary}
+                          />
+                        </OverviewSection>
                       </>
                     )
-                    : <RecordOverview record={selected} renderSlot={renderSlot} loadImage={loadImage}
-                      stringWrapping={stringWrapping} thinkingExpanded={thinkingExpanded}
-                      onThinkingExpandedChange={setThinkingExpanded} onOpenRendered={openRenderedTab}
-                      onOpenInput={openInputTab} onOpenOutput={openOutputTab} onOpenSchema={openSchemaTab}
-                      onOpenCall={openCallSummary} t={t} />}
+                    : (
+                      <>
+                        {selected.cell.inputDetail && (
+                          <OverviewSection label="Payload" onOpen={() => { activateTab('input') }}>
+                            <RecordPayload record={selected} direction="input" preview />
+                          </OverviewSection>
+                        )}
+                        {selected.cell.outputDetail && (
+                          <OverviewSection label="Result" onOpen={() => { activateTab('output') }}>
+                            <RecordPayload record={selected} direction="output" preview />
+                          </OverviewSection>
+                        )}
+                        <OverviewSection label="Schema" onOpen={() => { activateTab('schema') }}>
+                          <RecordSchema record={selected} preview />
+                        </OverviewSection>
+                      </>
+                    )}
                   {selectedAssistantRequestTarget !== undefined && (
                     <OverviewSection
-                      label={t('timing.request')}
-                      onOpen={openRequestTiming}
+                      label="Request Timing"
+                      onOpen={() => {
+                        selectRequest(selectedAssistantRequestTarget, 'timing')
+                      }}
                     >
-                      <RecordTiming record={selected} preview t={t} />
+                      <RecordTiming record={selected} />
                     </OverviewSection>
                   )}
                   {(selected.cell.kind === 'tool' || selected.cell.kind === 'subtool') && (
-                    <OverviewSection label={t('tab.timing')} onOpen={openTimingTab}>
-                      <RecordTiming record={selected} preview t={t} />
+                    <OverviewSection label="Timing" onOpen={() => { activateTab('timing') }}>
+                      <RecordTiming record={selected} />
                     </OverviewSection>
                   )}
                 </div>
@@ -3771,68 +3036,35 @@ export function TrajectoryTable({
             {!promptSelected && selected !== undefined && activeTab === 'rendered' && (
               <MarkdownRecordContent
                 record={selected}
-                renderSlot={renderSlot}
-                loadImage={loadImage}
                 rendered
                 thinkingExpanded={thinkingExpanded}
                 onThinkingExpandedChange={setThinkingExpanded}
                 onOpenCall={openCallSummary}
-                t={t}
               />
             )}
             {!promptSelected && selected !== undefined && activeTab === 'raw' && (
               <MarkdownRecordContent
                 record={selected}
-                renderSlot={renderSlot}
-                loadImage={loadImage}
                 rendered={false}
                 thinkingExpanded={thinkingExpanded}
                 onThinkingExpandedChange={setThinkingExpanded}
                 onOpenCall={openCallSummary}
-                t={t}
               />
             )}
             {!promptSelected && selected !== undefined && activeTab === 'source' && (
-              <MessageSource record={selected} stringWrapping={stringWrapping} t={t} />
+              <MessageSource record={selected} />
             )}
             {!promptSelected && selected !== undefined && activeTab === 'input' && (
-              selectedProgram === undefined
-                ? <RecordPayload record={selected} direction="input" renderSlot={renderSlot} loadImage={loadImage} stringWrapping={stringWrapping} t={t} />
-                : <ProgramInput key={`input:${selectedRecordId}`} program={selectedProgram}
-                  initialWrapped={codeWrappingOnOpen}
-                  stringWrapping={stringWrapping} t={t} />
+              <RecordPayload record={selected} direction="input" />
             )}
             {!promptSelected && selected !== undefined && activeTab === 'output' && (
-              selected.cell.kind === 'tool' || selected.cell.kind === 'subtool'
-                ? <div className={css.resultSections}>
-                  <section className={css.resultSection} aria-label={t('record.rawResult')}>
-                    <header className={css.overviewHeading}>
-                      <h3 className={css.resultTitle}>{t('record.rawResult')}</h3>
-                    </header>
-                    {resultValue === undefined
-                      ? <p className={css.noPayload}>{t(stateOf(selected) === 'running' ? 'code.running' : 'record.rawResultUnavailable')}</p>
-                      : resultValue !== null && typeof resultValue === 'object'
-                        ? <JsonTree data={resultValue} label={t('record.resultJson')}
-                          labels={jsonTreeLabels(t)} stringWrapping={stringWrapping}
-                          collapsedStringLines={12} className={css.jsonPayload} />
-                        : <pre className={css.programOutput}>{JSON.stringify(resultValue)}</pre>}
-                  </section>
-                  <section className={css.resultSection} aria-label={t('record.renderedResult')}>
-                    <header className={css.overviewHeading}>
-                      <h3 className={css.resultTitle}>{t('record.renderedResult')}</h3>
-                    </header>
-                    {selectedProgram === undefined
-                      ? <RecordPayload record={selected} direction="output" renderSlot={renderSlot} loadImage={loadImage} stringWrapping={stringWrapping} t={t} />
-                      : <ProgramOutput record={selected} stringWrapping={stringWrapping} t={t} />}
-                  </section>
-                </div>
-                : <RecordPayload record={selected} direction="output" renderSlot={renderSlot} loadImage={loadImage} stringWrapping={stringWrapping} t={t} />
+              <RecordPayload record={selected} direction="output" />
             )}
             {!promptSelected && selected !== undefined && activeTab === 'schema' && (
-              <RecordSchema record={selected} stringWrapping={stringWrapping} t={t} />
+              <RecordSchema record={selected} />
             )}
             {!promptSelected && selected !== undefined && activeTab === 'timing' && (
-              <RecordTiming record={selected} t={t} />
+              <RecordTiming record={selected} />
             )}
           </div>
         </aside>

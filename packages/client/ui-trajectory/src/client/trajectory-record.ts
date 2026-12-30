@@ -1,11 +1,7 @@
 /** Shared trajectory record data and formatting contracts. */
 
 import type { HTMLAttributes } from 'react'
-import type { FileAttachmentRef, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
-import type {
-  ConversationPromptSnapshot, EffectiveSystemSection, SystemMessageSections,
-} from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { TrajectoryTranslate } from './locales.ts'
+import type { ConversationPromptSnapshot } from '@deepseek-ai/dsh-client-runtime/client'
 
 /** Closed set of trajectory record kinds. */
 export type TrajectoryCellKind =
@@ -31,9 +27,8 @@ export interface AssistantMetricDetail {
 export interface TrajectorySourceBlock {
   type: string
   content: string
-  attachment?: ImageAttachmentRef
-  /** Ordinary file metadata; never passed to the image loader. */
-  file?: FileAttachmentRef
+  imageSrc?: string
+  imageAlt?: string
   callId?: string
   toolName?: string
 }
@@ -62,20 +57,10 @@ export interface TrajectoryCellProps extends HTMLAttributes<HTMLDivElement> {
   inputDetail?: string
   /** Complete system-prompt/tool-catalog state introduced by a SYSTEM record. */
   promptDetail?: ConversationPromptSnapshot
-  /** Known prompt text without a loaded request config or tool catalog. */
-  systemPromptDetail?: string
-  /** Instructions in force per source for {@link systemPromptDetail}, when every retained message carries section metadata. */
-  systemSectionsDetail?: readonly EffectiveSystemSection[]
-  /** System-prompt/tool-catalog state a SYSTEM record changed; absent for the initial prompt. */
+  /** System-prompt/tool-catalog state replaced by a SYSTEM update. */
   previousPromptDetail?: ConversationPromptSnapshot
-  /** True when a positional replacement rebuilt the system prompt, so the model read it whole rather than as an update. */
-  promptRebuilt?: true
-  /** Per-source reading of the in-history system message a SYSTEM update record presents. */
-  promptMessageDetail?: SystemMessageSections
   /** Full assistant/tool result content for the details panel. */
   outputDetail?: string
-  /** Committed result event used to inspect a live-only value. */
-  resultSeq?: number
   /** Full assistant reasoning content for the details panel. */
   thinkingDetail?: string
   /** Original message blocks in source order for the details panel. */
@@ -92,9 +77,7 @@ export interface TrajectoryCellProps extends HTMLAttributes<HTMLDivElement> {
   resultPreviewMarkdown?: string
   /** Tool call id used to link message source blocks to tool records. */
   callId?: string
-  /** Recorded tool name; independent of the display summary. */
-  toolName?: string
-  /** Failed operation or interrupted assistant output. */
+  /** Tool-only result failure state. */
   isError?: boolean
   /** Own duration in seconds, or `null` when no duration is known. */
   timeSeconds: number | null
@@ -129,29 +112,19 @@ export function trajectoryRecordId(cell: TrajectoryCellProps): string {
 /**
  * Format a duration in milliseconds with thousands separators.
  * @param milliseconds - Duration in milliseconds, or `null` when absent.
- * @param t - Trajectory locale translator.
  * @returns `—` when unknown, otherwise an integer-millisecond label.
  */
-export function formatDurationMillis(
-  milliseconds: number | null,
-  t: TrajectoryTranslate,
-): string {
+export function formatDurationMillis(milliseconds: number | null): string {
   if (milliseconds === null || !Number.isFinite(milliseconds)) return '—'
   const integer = String(Math.round(milliseconds))
-  return t('unit.milliseconds', {
-    value: integer.replace(/\B(?=(\d{3})+(?!\d))/g, ','),
-  })
+  return `${integer.replace(/\B(?=(\d{3})+(?!\d))/g, ',')} ms`
 }
 
 /**
  * Format an elapsed duration given in seconds as a millisecond label.
  * @param seconds - Duration seconds, or `null` when absent.
- * @param t - Trajectory locale translator.
  * @returns `—` when unknown, otherwise an integer-millisecond label.
  */
-export function formatElapsedSeconds(
-  seconds: number | null,
-  t: TrajectoryTranslate,
-): string {
-  return formatDurationMillis(seconds === null ? null : seconds * 1000, t)
+export function formatElapsedSeconds(seconds: number | null): string {
+  return formatDurationMillis(seconds === null ? null : seconds * 1000)
 }

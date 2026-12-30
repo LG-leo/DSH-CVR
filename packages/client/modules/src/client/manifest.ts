@@ -1,26 +1,36 @@
 /**
- * Loads browser plugins for the Cordis Loader. Registration defers module execution until first import.
- * Synchronous require can only use registered factories, so dependencies and local chunks must register
- * first. Only immediately loaded rows can provide additional module IDs.
- * @see [Lazy-CJS model](../../README.md#lazy-cjs-model)
+ * Client module system: the browser peer of Node's internal ESM loader, built
+ * as a lazy CJS table. The vendored cordis Loader consumes this object
+ * through its `internal` contract (the only call site is `EntryTree.import` →
+ * `internal.import`), which keeps entry governance (fiber lifecycle, inject
+ * waiting, update/refresh) entirely on the vendored side while this package
+ * owns code arrival.
+ *
+ * Lazy CJS model: executing a plugin bundle only REGISTERS its
+ * factory (`window.__ModuleLoader__.load({id, factory})`); every module body
+ * side effect — including CSS injection — lives inside the factory closure
+ * and runs at materialization, not at script execution. Materialization
+ * (factory(require) → exports) happens on first import/require and is
+ * memoized in {@link ClientModuleLoader.loadCache}; a factory that requires
+ * another registered-but-unmaterialized module materializes it recursively,
+ * so load order needs no external sequencing.
+ *
+ * Resolution branch order (import): seed word → shell instance; memoized
+ * record → exports; graph row → register its dependency factories and own
+ * factory; registered factory → materialize; anything else → throw (loud —
+ * the runtime mirror of the build-time bundle purity gate).
+ * The synchronous `require` handed to factories walks the same order minus
+ * the load branch. Loading is async, so a requested dynamic package must have
+ * registered its factory before a consumer materializes.
+ *
+ * This file is the browser-safe contract face (zero node imports): the
+ * `__DSH_BOOT__` wire types, the boot-manifest parser, and the boundaries around
+ * {@link ClientModuleSystem}. The package root is the host-side service that
+ * composes the wire.
  */
 
 import type {} from '@deepseek-ai/cordis'
-import type { ClientModuleMetaFactory, DshClientModuleManifest } from '@deepseek-ai/dsh-package-manifest'
-import type { ScriptRealm, ScriptRealmRegistryHost } from '@deepseek-ai/dsh-client-script-realm/client'
-export type { ClientAsyncRequireOptions, ClientBundleRequire } from '@deepseek-ai/dsh-package-manifest'
-import type { ClientEntries } from './entries.ts'
 import type { ClientModuleSystem } from './system.ts'
-import type { BootManifest, ClientIsolationFlags } from '../protocol.ts'
-
-export {
-  NO_ISOLATION, exactPackageSpecifier, isClientIsolation, optionalStringArray, parseBootManifest, parseClientIsolation,
-  parseDshClient, readRelease, stripClientSuffix,
-} from '../protocol.ts'
-export type {
-  BootManifest, BootModuleRow, BootPluginRow, ClientIsolation, ClientIsolationFlags, WebBootBatch, WebBootBatchPhase,
-  WebBootEntry, WebBootGraph, WebBootRelease,
-} from '../protocol.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -29,19 +39,174 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-/** Registration face of one shared browser artifact manifest. */
-export type ClientBundleRegistration = DshClientModuleManifest
+/**
+ * One composed client entry pushed by the host (a graph row). Wire
+ * single source: the host node half (package root) produces this same shape.
+ * `immediately` marks stage-one prefetch; `inject` is informational graph
+ * metadata (the authoritative edges live in each package's `dsh.client`
+ * declaration and reach fibers through entry creation). `external` carries
+ * module-graph edges: unlike `inject`, they constrain code arrival because
+ * `require` is synchronous (see {@link WebBootGraph.entries}).
+ */
+export interface WebBootEntry {
+  /** Entry name == package name. */
+  id: string
+  /** Bundle endpoint, '/plugins/<id>/client.js?rev=<rev>'. */
+  url: string
+  /** Bundle content hash (cache-busting consistency anchor). */
+  rev: string
+  /** Package-name dependency edges, informational (preflight display / HMR diffing). */
+  inject?: string[]
+  /** Stage-one prefetch mark: load the script for factory registration during module-face boot. */
+  immediately?: boolean
+  /** Non-baseline module specifiers this row requests; omitted when it requests none. */
+  external?: string[]
+}
+
+/** The composed client entry graph the host injects as `window.__DSH_BOOT__`. */
+export interface WebBootGraph {
+  /** Consistency anchor over the whole graph (content + bundle hashes). */
+  rev: string
+  /**
+   * Composed entries in module-graph order — a dynamic package row precedes
+   * rows whose `external` requests that package. Cordis activation order is
+   * unrelated and remains owned by fiber service waiting.
+   */
+  entries: WebBootEntry[]
+}
+
+/** The npm-package view of one boot row: what the module table needs to fetch the bundle. */
+export interface BootModuleRow {
+  /** Entry name == package name (module-table key). */
+  id: string
+  /** Bundle endpoint, '/plugins/<id>/client.js?rev=<rev>'. */
+  url: string
+  /** Bundle content hash. */
+  rev: string
+  /** Module specifiers this row requests from the module table ([] when the wire omits them). */
+  external: string[]
+}
+
+/** The cordis-plugin view of one boot row: what entry composition needs (optional wire fields normalized). */
+export interface BootPluginRow {
+  /** Entry name == package name. */
+  id: string
+  /** Package-name dependency edges ([] when the wire omits them). */
+  inject: string[]
+  /** Stage-one prefetch tier (false when the wire omits it). */
+  immediately: boolean
+}
+
+/** The parsed boot manifest: one wire, two consumer views. */
+export interface BootManifest {
+  /** Consistency anchor over the whole graph. */
+  rev: string
+  /** Rows as the module table consumes them. */
+  modules: BootModuleRow[]
+  /** Rows as entry composition consumes them. */
+  plugins: BootPluginRow[]
+}
+
+/**
+ * Validate an optional string-array field read from a `dsh.client` declaration
+ * or from the boot wire.
+ * @param subject - diagnostic prefix naming the package or the wire row.
+ * @param field - field name as it appears in the diagnostic.
+ * @param value - the raw field value.
+ * @returns the validated array, or undefined when the field is absent.
+ * @throws {Error} when the value is present but is not an array of strings.
+ */
+export function optionalStringArray(subject: string, field: string, value: unknown): string[] | undefined {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value) || value.some(item => typeof item !== 'string')) {
+    throw new Error(`client-modules: ${subject} ${field} must be a string array`)
+  }
+  return value as string[]
+}
+
+/**
+ * Normalize a module specifier onto the graph row that owns it: a plugin bundle
+ * IS its package's client half, so `<id>/client` (the exports subpath external
+ * bundles emit) and the bare package name resolve to the same exports. Both the
+ * require path and graph composition normalize here, which is what lets each
+ * importing package request the subpath its own code imports.
+ * @param spec - module specifier as a bundle requires it or a declaration spells it.
+ * @returns the specifier with a trailing `/client` removed.
+ */
+export function stripClientSuffix(spec: string): string {
+  return spec.endsWith('/client') ? spec.slice(0, -'/client'.length) : spec
+}
+
+/**
+ * Parse `window.__DSH_BOOT__` into the two consumer views. Wire boundary:
+ * a missing or malformed graph throws (the shell shows the loud failure —
+ * a page without a valid manifest cannot boot anything).
+ * @param wire - the raw `window.__DSH_BOOT__` value.
+ * @returns the manifest with optional plugin-view fields normalized.
+ */
+export function parseBootManifest(wire: unknown): BootManifest {
+  if (typeof wire !== 'object' || wire === null) {
+    throw new Error('client-modules: window.__DSH_BOOT__ is missing or not an object')
+  }
+  const graph = wire as Record<string, unknown>
+  if (typeof graph.rev !== 'string') {
+    throw new Error('client-modules: boot manifest rev must be a string')
+  }
+  if (!Array.isArray(graph.entries)) {
+    throw new Error('client-modules: boot manifest entries must be an array')
+  }
+  const modules: BootModuleRow[] = []
+  const plugins: BootPluginRow[] = []
+  for (const value of graph.entries as unknown[]) {
+    if (typeof value !== 'object' || value === null) {
+      throw new Error('client-modules: boot manifest entry is not an object')
+    }
+    const row = value as Record<string, unknown>
+    const where = typeof row.id === 'string' ? `"${row.id}"` : JSON.stringify(row)
+    if (typeof row.id !== 'string' || typeof row.url !== 'string' || typeof row.rev !== 'string') {
+      throw new Error(`client-modules: boot manifest entry ${where} must carry string id/url/rev`)
+    }
+    const subject = `boot manifest entry ${where}`
+    const inject = optionalStringArray(subject, 'inject', row.inject)
+    const external = optionalStringArray(subject, 'external', row.external)
+    if (row.immediately !== undefined && typeof row.immediately !== 'boolean') {
+      throw new Error(`client-modules: boot manifest entry ${where} immediately must be a boolean`)
+    }
+    modules.push({
+      id: row.id,
+      url: row.url,
+      rev: row.rev,
+      external: external === undefined ? [] : [...external],
+    })
+    plugins.push({
+      id: row.id,
+      inject: inject === undefined ? [] : [...inject],
+      immediately: row.immediately === true,
+    })
+  }
+  return { rev: graph.rev, modules, plugins }
+}
+
+/** One client bundle's factory registration submitted through `window.__ModuleLoader__.load`. */
+export interface ClientBundleRegistration {
+  /** Plugin id (package name) — the registration key; must match the graph row being executed. */
+  id: string
+  /**
+   * Closure factory holding the whole bundle body: receives the synchronous
+   * require bound to the module table and returns the bundle's exports. Runs
+   * once, at materialization.
+   */
+  factory: (require: (spec: string) => unknown) => Record<string, unknown>
+}
 
 /** Inputs passed by the web entry when it creates the client module system. */
 export interface ClientModuleCreateOptions {
   /** Raw Host-injected boot graph; the modules bundle owns validation and projection. */
   boot: unknown
-  /** Initially delivered manifests; registration does not evaluate their JavaScript or metadata. */
-  staticModules: readonly DshClientModuleManifest[]
-  /** Execution hook for the module system’s Main Realm; defaults to the page script transport. */
+  /** Module-table seed: platform-singleton specifier → shell instance. */
+  staticModules: Record<string, unknown>
+  /** Bundle-load hook. Defaults to a same-origin classic `<script src>` element. */
   loadBundle?: (url: string) => Promise<void>
-  /** Package-asset reference hook behind {@link ClientBundleRequire.asset}. Defaults to returning the reference. */
-  resolveAsset?: (reference: string) => string
 }
 
 /** The modules bundle after its factory has been materialized by the HTML bootstrap facade. */
@@ -72,19 +237,15 @@ export interface DshWindow {
   __ModuleLoader__?: ClientModuleLoaderTarget
 }
 
-/** Per-module bookkeeping in {@link ClientModuleLoader.loadCache} (flat module-graph boundary). */
+/** Per-module bookkeeping in {@link ClientModuleLoader.loadCache} (module-graph boundary, flat today). */
 export interface ClientModuleRecord {
-  /** Module id: an entry name (the package name), a package-local chunk id, or a provided module id. */
+  /** Module id (entry name / package name). */
   id: string
-  /** Package identity shared by its entry, its package-local chunks, and the modules it provides. */
-  readonly ownerId: string
-  /** Isolation of the owning package when its factory was loaded. */
-  readonly isolation: ClientIsolationFlags
   /** Materialized exports (`module.exports` from a factory or bootstrap registration). */
   exports: unknown
-  /** Deferred metadata producer; JavaScript materialization does not evaluate it. */
-  meta?: ClientModuleMetaFactory
-  /** Observed `require()` edges (module-graph boundary; only table words can appear). */
+  /** Owned `<style data-plugin>` tag ids (`data-plugin-css` values) injected during materialization. */
+  styles: string[]
+  /** Observed `require()` edges (module-graph boundary; only table words can appear today). */
   edges: Set<string>
 }
 
@@ -93,38 +254,13 @@ export interface ClientModuleRecord {
  * consume. Mounted on `ctx.loader.internal` by the shell boot and provided
  * as `ctx.modules`.
  */
-export interface ClientModuleLoader extends ScriptRealmRegistryHost {
-  /**
-   * Observe changes to {@link activeRecords} and to their cross-package dependency edges.
-   * @param listener - Called after a record materializes, records are released, or a record requests another package.
-   * @returns The subscription disposer.
-   */
-  subscribeModules(listener: () => void): () => void
-  /**
-   * Records whose code can still be running: every {@link loadCache} record, plus the previous records of a
-   * package under live replacement until its old runtime has been torn down.
-   * @returns Previous records of replaced packages, then materialized records in registry order.
-   */
-  activeRecords(): Iterable<ClientModuleRecord>
-  /**
-   * Resolve an asset reference through the startup carrier.
-   * @param reference - Compiled package-asset reference.
-   * @returns The carrier's resolved URL.
-   */
-  resolveAsset(this: void, reference: string): string
-
+export interface ClientModuleLoader {
   /** Discriminant against Node's internal loader shapes ('v1'/'v2'). */
   version: 'client'
-  /** Latest parsed Host graph, updated by live entry reconciliation. */
+  /** Parsed Host boot graph shared with the web entry after module-system creation. */
   manifest: BootManifest
-  /** Page-owned entry reconciliation, shared by boot, graph updates and HMR. */
-  entries: ClientEntries
-  /** Materialized-module registry: entry, package-local chunk, or provided module id → record. */
+  /** Materialized-module registry: id → record. The governance-side read API for entry exports. */
   loadCache: Map<string, ClientModuleRecord>
-  /** Initial execution environment, fixed when the module system is constructed. */
-  readonly mainRealm: Pick<ScriptRealm, 'id' | 'execute' | 'dispose'>
-  /** Stop accepting scripts, dispose isolated Realms, and await pending carrier operations. */
-  dispose(): Promise<void>
   /**
    * Internal contract consumed by the vendored Loader's `tree.import`. Resolves
    * `specifier` through the branch order documented on the module, fetching
@@ -147,38 +283,24 @@ export interface ClientModuleLoader extends ScriptRealmRegistryHost {
    */
   prefetch(id: string): Promise<void>
   /**
-   * The last failure of {@link import} or {@link prefetch} for one graph row:
-   * transport, registration, dependency cascade, or factory execution. Cleared
-   * by a later success and by {@link invalidate}. The boot audit reads it to
-   * report why a Loader entry has no fiber.
-   * @param id - graph entry name.
-   * @returns the recorded failure, or `undefined` when the row never failed or succeeded since.
-   */
-  importError(id: string): Error | undefined
-  /**
-   * Full reset of one non-bootstrap package: drop its entry and chunk factories,
-   * the module ids it provides, and their materialized records so the next
-   * prefetch/import loads its one-resource combo script rather than the initial
-   * multi-resource request. The bootstrap module remains materialized.
+   * Full reset of one non-bootstrap module: drop its registered factory and
+   * materialized record so the next prefetch/import reloads it (the HMR
+   * invalidation hook). The bootstrap module remains materialized.
    * @param id - entry name to invalidate.
-   * @param rev - New content revision from the HMR frame; omitted to reuse
-   * the graph revision or for page-local modules that register directly.
    */
-  invalidate(id: string, rev?: string): void
+  invalidate(id: string): void
 }
 
 /** Internal construction inputs assembled by the modules bundle's bootstrap export. */
 export interface ClientModuleSystemOptions {
-  /** Boot graph validated by {@link parseBootManifest}, owned by the resulting module system. */
+  /** Parsed boot graph owned by the resulting module system. */
   manifest: BootManifest
-  /** Initially delivered manifests; registration does not evaluate their JavaScript or metadata. */
-  staticModules: readonly DshClientModuleManifest[]
+  /** Module-table seed: platform-singleton specifier → shell instance. */
+  staticModules: Record<string, unknown>
   /** Stable HTML-installed registration facade to switch from queue to live mode. */
   registrationTarget: ClientModuleLoaderTarget
   /** Already-materialized modules bundle consumed while creating the system. */
   bootstrapModule: ClientBootstrapModule
-  /** Execution hook for the module system’s Main Realm; defaults to the page script transport. */
+  /** Bundle-load hook. Defaults to a same-origin classic `<script src>` element. */
   loadBundle?: (url: string) => Promise<void>
-  /** Package-asset reference hook behind {@link ClientBundleRequire.asset}. Defaults to returning the reference. */
-  resolveAsset?: (reference: string) => string
 }

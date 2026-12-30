@@ -8,32 +8,44 @@
 import { Context, FiberState, getTraceable, Service, symbols } from '@deepseek-ai/cordis'
 import type { Fiber } from '@deepseek-ai/cordis'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { randomUUID } from 'node:crypto'
 import { isPromise } from 'node:util/types'
-import { brandString } from '@deepseek-ai/dsh-brand'
-import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { scopeTarget } from '@deepseek-ai/dsh-scope'
 import type { Scoped } from '@deepseek-ai/dsh-scope'
-import type { Session, SessionHeaderMeta, SessionId } from '@deepseek-ai/dsh-session'
-import type { SessionData, SessionDataCreateOptions } from '@deepseek-ai/dsh-session-data'
-import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
-import { installTurnArchiveAdmission } from './archive-admission.ts'
-import type { Agent, TurnBoundaryProjection } from './types.ts'
-import type { AgentOptions, SessionStartSource } from './runtime-types.ts'
-import { turnBoundaryProjectionDefinition } from './projection.ts'
+import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
+import type { TypertContext, TypertLookup } from '@deepseek-ai/dsh-typert-protocol'
+import type { Agent, AgentOptions } from './runtime-types.ts'
 
 export * from './runtime-types.ts'
 export * from './types.ts'
-export { AgentModel, modelSelectionProjectionDefinition, installModelSelection } from './model-selection.ts'
-export type { ModelSelectionProjectionState } from './model-selection.ts'
-export type * from './projection.ts'
+export * from './inbox.ts'
 export * from './consumed-work.ts'
+export * from './model-selection.ts'
 export { agentCarrier, agentEvents, assembleContextFor, emitAgentEvent } from './dispatch.ts'
 export type { AgentEventDispatch, AgentSubjectEvent } from './dispatch.ts'
+
+declare module '@deepseek-ai/dsh-typert-protocol' {
+  interface TypertLookupMap {
+    agent: TypertLookup<Agent, SessionId>
+  }
+
+  interface TypertContextMap {
+    agent: TypertContext<SessionId>
+  }
+}
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
     agents: AgentRegistry
+    /**
+     * The agent association installed as an own property on `Agent.ctx`, or
+     * `undefined` on a plain context. Contexts derived from `Agent.ctx` inherit
+     * the association; a deliberately nested scope may carry a nearer
+     * `dsh-scope` tag while retaining it, so this field is DX context rather
+     * than the scope resolver. {@link AgentRegistry} registers a root accessor
+     * defaulting to `undefined`, and core packages below the agent layer use
+     * `scopeOf()` for layer selection instead of reading this field.
+     */
+    agent?: Agent
   }
 }
 
@@ -50,66 +62,102 @@ export interface AgentSetupCommit {
 }
 
 /**
- * Compose the unpublished Agent after `session/created`. Wait for the handle before driving it.
- * Setup or commit failure unwinds the scope before Agent publication. Events already written
- * to the Session remain stored.
+ * Compose an unpublished Agent scope and optionally return its publication commit.
  * @param agentCtx - unpublished Agent scope.
- * @param agent - unpublished Agent being composed.
  * @returns an optional synchronous commit invoked after setup awaits settle and immediately before publication.
  */
 export type AgentSetup = (
   agentCtx: Context,
-  agent: Agent,
 ) => AgentSetupCommit | Promise<AgentSetupCommit | void> | void
 
 /**
- * Settings shared by new, forked, imported and resumed Agents.
- * The registry reads the fields once and preserves live accessors on the supplied Agent options.
+ * Options for programmatically creating an agent through the registry factory
+ * ({@link AgentRegistry.create}). The caller supplies the single live
+ * `sessionId` shared by the agent registry and session log (e.g. an
+ * ACP-generated id), plus optional session metadata (the validated `cwd`, fork
+ * lineage); the factory creates the session and agent under that identity.
  */
-export interface AgentStartOptions {
-  /** Route fallback and output controls. See {@link AgentOptions} for live accessor semantics. */
+export interface CreateAgentOptions {
+  /** The live agent/session identity. */
+  readonly sessionId: SessionId
+  /**
+   * Session creation metadata: validated absolute `cwd`, `parentSession`
+   * fork lineage, the `seedLength` seed boundary, the coarse `origin`
+   * classification, and the `delegationDepth` recursion budget. Mirrors the
+   * `cwd`/`parentSession`/`seedLength`/`origin`/`delegationDepth` fields of
+   * {@link CreateSessionOptions.meta} in dsh-session (the internal-only
+   * `createdAt`, used when reconstructing a persisted session, is deliberately
+   * excluded — a factory caller never sets it). This is durable session data,
+   * so the session boundary validates and snapshots it before asynchronous
+   * setup begins.
+   */
+  readonly meta?: {
+    readonly cwd?: string
+    readonly parentSession?: SessionId
+    readonly seedLength?: number
+    readonly origin?: 'subagent'
+    readonly delegationDepth?: number
+    readonly agentPreset?: string
+  }
+  /**
+   * Initial replay/fork history. A fork supplies a balanced completed-turn
+   * prefix of the parent's log. The complete seed must be contiguous from seq
+   * 0, carry only lossless-JSON data, and contain no open turn/step or dangling
+   * tool call. The factory passes it to the session's durable
+   * validator/snapshot boundary before publication.
+   */
+  readonly seed?: readonly SessionEvent[]
+  /** Per-agent options (model, …). */
   readonly agentOptions?: AgentOptions
-  /** Compose the unpublished scope and optionally return a synchronous publication commit. */
-  readonly setup?: AgentSetup
-  /** Cancel acquisition and setup. The returned handle is independent of this signal. */
+  /** Optional creation-only cancellation signal; detached before the returned handle becomes visible. */
   readonly signal?: AbortSignal
+  /**
+   * Creation-time composition of the agent's scoped world. The factory awaits
+   * setup after minting `agentCtx` but BEFORE inserting or announcing either
+   * the session or agent, so observers can never see a partially configured
+   * world. Setup may return an {@link AgentSetupCommit}; the factory invokes its
+   * synchronous `commit()` after every setup await settles and immediately
+   * before registry publication. This lets mutable provisioning revalidate at
+   * the exact publication boundary. Everything registered through `agentCtx`
+   * (scoped tools, prompt sections/variables, `restrict()`, listeners, awaited
+   * child plugins) exists before `session/created`, `agent/created`,
+   * `agent/session-start`, and the first prompt assembly. A setup
+   * throw/rejection, commit throw, or owner disposal rolls the scope back
+   * without publishing either id.
+   *
+   * **Setup composes, it never drives**: the callback is trusted same-process
+   * code and receives the full scoped context, so this is a contract rather
+   * than a runtime restriction. Drive the agent only after creation resolves.
+   */
+  readonly setup?: AgentSetup
 }
-
-/** Start an empty Session. For imported or forked history use {@link AgentRegistry.createFromData}. */
-export interface CreateAgentOptions extends AgentStartOptions {
-  /** Shared Agent and Session identity. The registry generates a fresh ID when omitted. */
-  readonly sessionId?: SessionId
-  /** Initial workspace, preset and delegation metadata. */
-  readonly meta?: Pick<SessionHeaderMeta, 'cwd' | 'agentPreset' | 'parentSession' | 'origin' | 'delegationDepth'>
-}
-
-/** Open a persisted Session and compose a fresh Agent scope. */
-export interface ResumeAgentOptions extends AgentStartOptions {
-  /** Persisted Session identity to reopen for writing. */
-  readonly resumeSessionId: SessionId
-}
-
-/** One resolved Session source and the caller's setup, Agent options and cancellation signal. */
-export type AgentStartRequest =
-  | (CreateAgentOptions & {
-    readonly kind: 'create'
-    readonly sessionId: SessionId
-    readonly data?: never
-  })
-  | (AgentStartOptions & {
-    readonly kind: 'data'
-    readonly data: SessionData
-    readonly sessionId?: never
-  })
-  | (AgentStartOptions & {
-    readonly kind: 'resume'
-    readonly sessionId: SessionId
-    readonly data?: never
-  })
 
 /**
- * An owned agent plus its disposer, returned by {@link AgentRegistry.create},
- * {@link AgentRegistry.createFromData} or {@link AgentRegistry.resume}. Among consumers,
+ * Options for resuming an agent on a persisted session
+ * ({@link AgentRegistry.resume}).
+ */
+export interface ResumeAgentOptions {
+  /** The persisted session id to load and use as the live agent/session identity. */
+  readonly resumeSessionId: SessionId
+  /** Per-agent options (model, …). */
+  readonly agentOptions?: AgentOptions
+  /** Optional creation-only cancellation signal for persistence load/setup; detached before return. */
+  readonly signal?: AbortSignal
+  /**
+   * Resume-time composition of the agent's fresh scoped world. Persistence is
+   * loaded first; the factory then mints `agentCtx` and awaits setup while the
+   * reconstructed session and agent remain unpublished. The callback has the
+   * same trusted composition-only contract and optional synchronous
+   * publication commit as {@link CreateAgentOptions.setup}: all registrations
+   * exist before either creation announcement, and rejection, commit failure,
+   * or owner disposal rolls the transaction back without publishing either id.
+   */
+  readonly setup?: AgentSetup
+}
+
+/**
+ * An owned agent plus its disposer, returned by {@link AgentRegistry.create} /
+ * {@link AgentRegistry.resume}. The disposer is a CAPABILITY: among consumers,
  * only the holder can tear this agent down. The registered factory provider is
  * also a structural owner because the scoped agent depends on that provider's
  * service API; provider unload stops and drains every live handle it made.
@@ -118,28 +166,51 @@ export type AgentStartRequest =
  *
  * `ctx.agents.get(id)` still returns a bare {@link Agent} — the handle is
  * exposed only to the consumer owner that created it; the structural provider
- * reaches the same teardown internally.
+ * reaches the same teardown internally. Config-created agents (the loop's own
+ * startup) are owned by the loop fiber and never need a handle.
  */
 export interface AgentHandle {
   agent: Agent
   dispose(): Promise<void>
 }
 
-/** The driver registers its factory with {@link AgentRegistry.setFactory}. */
+/**
+ * The agent-creation factory the loop implementation provides to the registry
+ * via {@link AgentRegistry.setFactory}. Kept on the `dsh-agent` interface so
+ * consumers (e.g. the ACP bridge) program against `ctx.agents` without
+ * depending on the concrete `dsh-agent-loop` package.
+ */
 export interface AgentFactory {
   /**
-   * Create an empty Session, accept writable data or reopen a persisted Session.
-   * Enter and announce the Session, await setup and commit, then publish the Agent
-   * and await serial `agent/created` listeners before driving queued work.
-   * On failure pair each started announcement with disposal and unwind the scope.
-   * For `data`, take ownership of the supplied writer on entry. For `create` and
-   * `resume`, pass caller, owner and factory cancellation to the data service.
-   * Close the writer on failure or teardown and report close failures.
-   * @param ownerCtx - caller context that owns setup and the live handle. Factory unload also drains its handles.
-   * @param request - exactly one Session source and the caller's initialization settings.
-   * @returns the owned handle after both announcements complete.
+   * Create a new agent on a caller-supplied session id. Async because creation
+   * awaits unpublished setup, invokes its optional synchronous commit, inserts
+   * both session and agent, emits their creation notifications in order, emits
+   * `agent/session-start`, and only then starts the loop. The sequence is
+   * rollback-covered, but notifications delivered before a later listener
+   * failure remain observable; every agent or session creation announcement
+   * that began is paired by `agent/disposed` or `session/disposed` during
+   * rollback. The owner disposes the resolved handle to stop/drain,
+   * unregister, remove the session, and unwind the scope.
+   * The registry passes a context carrying the `create()` caller's fiber and
+   * scope as `ownerCtx`. The implementation attaches the unpublished
+   * transaction and resulting lifecycle to that owner; it must not infer
+   * ownership from the factory object's registration context.
+   * @param ownerCtx - caller-bound context that owns the transaction and live handle.
+   * @param options - agent/session identity, configuration, and optional setup.
+   * @returns the owned handle after setup, both announcements, and loop start complete.
    */
-  start(ownerCtx: Context, request: AgentStartRequest): Promise<AgentHandle>
+  createAgent(ownerCtx: Context, options: CreateAgentOptions): Promise<AgentHandle>
+  /**
+   * Prepare a persisted session and resume an agent on it. Async because it awaits
+   * both `ctx.sessionPersistence.prepare` and the optional unpublished setup
+   * transaction; must be called after that service exists (consumers inject
+   * `sessionPersistence`). Publication follows the same setup-commit and
+   * ordered boundary as {@link createAgent}.
+   * @param ownerCtx - caller-bound context that owns load, setup, and the live handle.
+   * @param options - persisted identity, configuration, and optional setup.
+   * @returns the owned handle after setup, both announcements, and loop start complete.
+   */
+  resume(ownerCtx: Context, options: ResumeAgentOptions): Promise<AgentHandle>
 }
 
 /** Thrown when create/resume is called before an agent factory is registered. */
@@ -147,34 +218,12 @@ const NO_FACTORY_MESSAGE = 'no agent factory registered (load an agent-loop plug
 const NO_INITIATOR_MESSAGE = 'no initiating agent is active'
 const DISPOSED_INITIATOR_MESSAGE = 'agent initiator scope is disposed'
 
-const AGENT_INVALID_OPTIONS = 'AGENT_INVALID_OPTIONS'
-
-/** Copy only shared inputs, including inherited members, so callers cannot change the Session source. */
-function startOptions({ agentOptions, setup, signal }: AgentStartOptions): AgentStartOptions {
-  return {
-    ...agentOptions === undefined ? {} : { agentOptions },
-    ...setup === undefined ? {} : { setup },
-    ...signal === undefined ? {} : { signal },
-  }
-}
-
-/** Empty seeds and zero inherited events describe an ordinary fresh Session. */
-function freshSessionMeta({ meta, seed, inheritedEventCount, parentSource }: SessionDataCreateOptions & {
-  readonly meta?: SessionHeaderMeta
-}): CreateAgentOptions['meta'] {
-  if (meta?.isSeeded || parentSource !== undefined || inheritedEventCount || seed?.length) {
-    throw new HarnessError(
-      'ctx.agents.create() starts an empty Session. Use ctx.agents.createFromData() to import or fork history.',
-      AGENT_INVALID_OPTIONS,
-    )
-  }
-  return meta
-}
-
 /** All mutable lifecycle state for one exact registry entry. */
 interface AgentEntry {
   readonly id: SessionId
   readonly agent: Agent
+  /** Runtime creator-agent ownership; independent of durable session lineage. */
+  readonly owner: Agent | undefined
   readonly carrier: Scoped<Agent>
   announced: boolean
   announcing: boolean
@@ -205,9 +254,6 @@ interface FactorySlot {
  * nested lineage that starts an owning-fiber unload is excluded from its own drain.
  */
 export class AgentRegistry extends Service {
-  static inject = ['sessionProjections']
-
-  private turnBoundaryProjectionHandle!: ProjectionHandle<TurnBoundaryProjection>
   private store = new Map<SessionId, AgentEntry>()
   private factory: FactorySlot | undefined
   private readonly initiators = new AsyncLocalStorage<Agent | undefined>()
@@ -223,7 +269,6 @@ export class AgentRegistry extends Service {
       typeCtx.typert.lookups.register('agent', {
         parameter: 'agent',
         wire: 'agentId',
-        resource: 'session',
         hostTypeSymbol: '@deepseek-ai/dsh-agent#Agent',
         wireTypeSymbol: '@deepseek-ai/dsh-session/types#SessionId',
         resolve: sessionId => this.get(sessionId),
@@ -231,10 +276,16 @@ export class AgentRegistry extends Service {
       typeCtx.typert.contexts.registerHost('agent', {
         wire: 'agentId',
         wireTypeSymbol: '@deepseek-ai/dsh-session/types#SessionId',
-        resource: 'session',
         resolve: sessionId => this.get(sessionId)?.ctx,
       })
     })
+    // The `ctx.agent` DX accessor: default `undefined` on every context, so a
+    // plain plugin context reads cleanly instead of hitting the Cordis
+    // unknown-property throw. Each Agent.ctx shadows it with an own property
+    // (own properties resolve before the context proxy is consulted), so the
+    // accessor body never needs to resolve a scope itself. Effect-scoped:
+    // unwinds with this service's fiber.
+    ctx.accessor('agent', { get: () => undefined })
     ctx.on('internal/status', (fiber) => {
       if (fiber.state === FiberState.UNLOADING && this.hasLifecycleAncestor(fiber)) {
         this.closeInitiators()
@@ -244,30 +295,13 @@ export class AgentRegistry extends Service {
       yield () => this.disposeInitiators()
       yield () => { this.closeInitiators() }
     }.bind(this), 'agents.initiatorLifecycle()')
-    // Archive admission: the Workspace registry asks what still runs for a
-    // Session before hiding it; a running turn answers here, for every Agent.
-    installTurnArchiveAdmission(ctx, sessionId => this.get(sessionId))
-  }
-
-  protected async [Service.init](): Promise<void> {
-    this.turnBoundaryProjectionHandle = await this.ctx.sessionProjections.register(turnBoundaryProjectionDefinition)
-  }
-
-  /**
-   * Read the turn and step positions recorded in a Session.
-   * @param session - Session whose committed events are read.
-   * @returns the current turn and step positions; do not mutate the returned value.
-   */
-  turnBoundaryOf(session: Session): TurnBoundaryProjection {
-    return this.turnBoundaryProjectionHandle.stateOf(session)
   }
 
   /**
    * Read the Agent that initiated the inherited asynchronous driver chain.
    * Use this optional form for logging, tracing, metrics, or host attribution
    * that also supports agentless calls. When a parent creates a child, setup
-   * reports the causal parent while the setup callback's Agent parameter
-   * identifies the child.
+   * reports the causal parent while `agentCtx.agent` identifies the child.
    * @returns the inherited Agent, or `undefined` outside an initiator boundary
    *   and inside an explicit clearing boundary.
    * @throws when this service instance has been disposed.
@@ -324,13 +358,13 @@ export class AgentRegistry extends Service {
   }
 
   /**
-   * Register the agent-creation factory (the loop registers its factory during
-   * startup, effect-scoped). A traced Cordis service is canonicalized to its
-   * concrete target; plain factories are called as-is. Each create/resume call
-   * passes the caller's traced context as `ownerCtx`, so ownership follows the
-   * caller without stacking proxy layers. Throws if a factory is already
-   * registered. Returns the disposer; on dispose the factory slot is cleared.
-   * @param factory - the loop-owned factory for {@link create}, {@link createFromData} and {@link resume}.
+   * Register the agent-creation factory (the loop calls this on construction,
+   * effect-scoped). A traced Cordis service is canonicalized to its concrete
+   * target; each create/resume call is then traced through that caller's
+   * context so ownership follows the caller without stacking proxy layers.
+   * Throws if a factory is already registered. Returns the disposer; on
+   * dispose the factory slot is cleared.
+   * @param factory - the loop-owned factory {@link create}/{@link resume} delegate to.
    * @returns the disposer that clears the factory slot. The exact
    *   Cordis effect disposer (single-shot): composite (generator) effects may
    *   yield it directly — exact identity nests the teardown in order.
@@ -345,81 +379,81 @@ export class AgentRegistry extends Service {
       this.factory = { target }
       return () => { this.factory = undefined }
     }, 'agents.setFactory()')
-    // The exact cordis effect disposer: a caller's composite effect can yield it
-    // for in-order teardown; the loop's constructor effect returns it directly,
-    // identity-nesting the registration under that effect.
+    // The exact cordis effect disposer (the agents.register() convention): a
+    // caller's composite effect can yield it for in-order teardown; the
+    // loop's constructor effect returns it directly, identity-nesting the
+    // registration under that effect.
     // oxlint-disable-next-line typescript/no-misused-promises -- synchronous cleanup; direct return preserves disposer identity
     return dispose
   }
 
+  /** Return the active creation factory. */
   private requireFactory(): FactorySlot {
     if (this.factory === undefined) throw new Error(NO_FACTORY_MESSAGE)
     return this.factory
   }
 
-  /** Call the original method with exactly one Cordis receiver bound to the caller's fiber. */
-  private start({ target }: FactorySlot, request: AgentStartRequest): Promise<AgentHandle> {
-    const ownerCtx = this.ctx
-    const receiver = getTraceable(ownerCtx, target)
-    // oxlint-disable-next-line typescript/unbound-method -- Reflect.apply supplies the caller-traced receiver
-    return Reflect.apply(target.start, receiver, [ownerCtx, request])
-  }
-
   /**
-   * Start an empty Session and announce `startup`. The registry assigns an ID when omitted.
-   * @param options - identity, metadata, Agent options, setup and cancellation.
-   * @returns the caller-owned Agent handle after publication.
-   * @throws `AGENT_INVALID_OPTIONS` for history inputs that require writable Session data.
+   * Create and publish a new agent through the registered factory.
+   * Distinct from {@link register} (which records an already-constructed
+   * agent): this constructs the agent and its session. Rejects if no factory is
+   * registered or creation/setup fails. The resolved {@link AgentHandle} lets
+   * the owner tear down exactly this agent.
+   * @param options - shared identity, session seed/metadata, and agent options.
+   * @returns the handle after setup, rollback-covered publication, and loop start complete.
    */
-  async create(options: CreateAgentOptions = {}): Promise<AgentHandle> {
-    const meta = freshSessionMeta(options)
-    const sessionId = options.sessionId ?? brandString<SessionId>(randomUUID())
-    return this.start(this.requireFactory(), {
-      kind: 'create',
-      sessionId,
-      ...meta === undefined ? {} : { meta },
-      ...startOptions(options),
-    })
+  async create(options: CreateAgentOptions): Promise<AgentHandle> {
+    const ownerCtx = this.ctx
+    // Re-trace a Service-backed factory through the accessing context
+    // explicitly. This preserves AgentLoop's dependency origin while binding
+    // its effects to ownerCtx; plain factories receive ownerCtx as an explicit
+    // capability and need no Cordis tracker magic.
+    const { target } = this.requireFactory()
+    const receiver = getTraceable(ownerCtx, target)
+    // oxlint-disable-next-line typescript/unbound-method -- Reflect.apply intentionally supplies the caller-traced receiver
+    return Reflect.apply(target.createAgent, receiver, [ownerCtx, options])
   }
 
   /**
-   * Open a persisted Session for writing and announce `resume`.
-   * @param options - persisted identity, Agent options, setup and cancellation.
-   * @returns the caller-owned Agent handle after publication.
+   * Load a persisted session and resume an agent on it through the registered
+   * factory. Rejects if no factory is registered; the factory rejects if
+   * session persistence is not configured or persistence/setup fails.
+   * @param options - persisted identity, configuration, and optional setup.
+   * @returns the handle after setup, rollback-covered publication, and loop start complete.
    */
   async resume(options: ResumeAgentOptions): Promise<AgentHandle> {
-    return this.start(this.requireFactory(), {
-      kind: 'resume',
-      sessionId: options.resumeSessionId,
-      ...startOptions(options),
-    })
+    const ownerCtx = this.ctx
+    const { target } = this.requireFactory()
+    const receiver = getTraceable(ownerCtx, target)
+    // oxlint-disable-next-line typescript/unbound-method -- Reflect.apply intentionally supplies the caller-traced receiver
+    return Reflect.apply(target.resume, receiver, [ownerCtx, options])
   }
 
   /**
-   * Start an Agent on new, imported or forked data and announce `startup`.
-   * Ownership transfers on entry, even when startup fails or no factory is registered.
-   * @param data - writable data that has not been used to construct a Session.
-   * @param options - Agent options, setup and cancellation.
-   * @returns the caller-owned Agent handle after publication.
-   * @throws `AGENT_INVALID_OPTIONS` for the former `restore` mode. Use {@link resume} for stored Sessions.
+   * Register a live agent. Throws if an agent with the same id is already
+   * registered. Emits `agent/created` on registration and `agent/disposed`
+   * when the calling fiber is disposed — both with the agent's scope carrier
+   * (`scopeTarget(agent, agent)`): the subject is the agent in hand, so the
+   * emits are scope-filtered regardless of which context invoked `register`
+   * (calling through `agent.ctx` scopes EFFECTS; dispatch scoping always
+   * requires passing the carrier). Returns the disposer.
+   * @param agent - the already-constructed agent to record in the store.
+   * @returns the EXACT Cordis effect disposer (single-shot; a repeat call
+   *   returns undefined without awaiting an in-flight teardown). Exact
+   *   identity is load-bearing: a composite (generator) effect that owns a
+   *   teardown ORDER — the agent factory's lifecycle chain — must yield THIS
+   *   function so Cordis nests the unregistration at that yield position;
+   *   yielding a wrapper would leave it disposing as a concurrent sibling on
+   *   owner unload, unregistering the agent (and emitting `agent/disposed`)
+   *   while its final turn is still draining.
    */
-  async createFromData(data: SessionData, options: AgentStartOptions = {}): Promise<AgentHandle> {
-    let startup: Promise<AgentHandle>
-    try {
-      if ('mode' in options && options.mode === 'restore') {
-        throw new HarnessError("Replace mode: 'restore' with ctx.agents.resume({ resumeSessionId }).", AGENT_INVALID_OPTIONS)
-      }
-      startup = this.start(this.requireFactory(), { kind: 'data', data, ...startOptions(options) })
-    } catch (error) {
-      try {
-        await data.close()
-      } catch (closeError) {
-        this.ctx.logger.warn(`Failed to close rejected Session "${data.header.id}": ${String(closeError)}`)
-      }
-      throw error
-    }
-    // The factory owns cleanup if its startup promise rejects.
-    return startup
+  register(agent: Agent): () => void {
+    const dispose = this.ctx.effect(function* (this: AgentRegistry) {
+      yield this.enter(agent, this.ctx.agent)
+      this.announce(agent)
+    }.bind(this), 'agents.register()')
+    // oxlint-disable-next-line typescript/no-misused-promises -- synchronous cleanup; direct return preserves disposer identity
+    return dispose
   }
 
   /**
@@ -427,15 +461,17 @@ export class AgentRegistry extends Service {
    * advanced ordered-lifecycle primitive used by the async agent factory: it
    * first completes setup while the agent is unpublished, then assigns the
    * returned detach closure into its pre-installed composite teardown before
-   * calling {@link announce}. Ordinary callers use {@link create},
-   * {@link resume}, or {@link createFromData}.
+   * calling {@link announce}. Ordinary callers use {@link register}.
    * @param agent - the prepared, unpublished agent.
+   * @param owner - live agent whose scoped context created this agent, or
+   *   undefined for a top-level runtime root. This is runtime ownership, not
+   *   the resumed session's durable parent lineage.
    * @returns an idempotent closure that removes this exact entry and emits
    *   `agent/disposed` with listener failures contained. When called from a
-   *   `agent/created` listener, removal and disposal wait until the serial
-   *   creation dispatch settles.
+   *   synchronous `agent/created` listener, removal and disposal wait until
+   *   that creation dispatch unwinds.
    */
-  enter(agent: Agent): () => void {
+  enter(agent: Agent, owner: Agent | undefined): () => void {
     const id = agent.id
     if (id !== agent.session.id) {
       throw new Error(`agent id "${id}" does not match session id "${agent.session.id}"`)
@@ -447,6 +483,7 @@ export class AgentRegistry extends Service {
     const entry: AgentEntry = {
       id,
       agent,
+      owner,
       carrier,
       announced: false,
       announcing: false,
@@ -461,7 +498,7 @@ export class AgentRegistry extends Service {
       // live entry, and disposal must follow creation. A listener may own
       // the advanced detach capability, so make that ordering structural:
       // visibility and the paired disposal are deferred until announce()'s
-      // serial dispatch has settled.
+      // synchronous dispatch has unwound.
       if (entry.announcing) {
         entry.detachRequested = true
         return
@@ -505,14 +542,11 @@ export class AgentRegistry extends Service {
   /**
    * Announce an agent previously inserted with {@link enter}.
    * @param agent - the live inserted agent to announce.
-   * @param source - fresh creation, resume, clear, or compaction source.
-   * @param signal - optional factory initialization cancellation signal passed to listeners.
-   * @returns completion of the serial creation listeners; a listener failure rejects.
    * @throws if `agent` is not the exact live registry entry for its id, or its
    *   creation announcement already began (including a reentrant call from a
    *   creation listener).
    */
-  async announce(agent: Agent, source: SessionStartSource, signal?: AbortSignal): Promise<void> {
+  announce(agent: Agent): void {
     const entry = this.store.get(agent.id)
     if (entry === undefined || entry.agent !== agent) {
       throw new Error(`agent "${agent.id}" is not live in this registry`)
@@ -524,12 +558,17 @@ export class AgentRegistry extends Service {
     // lifecycle edge; detach still pairs a partially delivered first edge.
     entry.announcing = true
     entry.announced = true
+    const args: unknown[] = [entry.carrier, 'agent/created', { agent: entry.agent }]
     try {
-      await this.ctx.serial(entry.carrier, 'agent/created', {
-        agent: entry.agent,
-        source,
-        ...signal === undefined ? {} : { signal },
-      })
+      for (const callback of this.ctx.events.dispatch('emit', args)) {
+        // A synchronous creation failure vetoes publication and rolls back.
+        // Returned-promise rejection happens after this synchronous boundary, so
+        // observe and report it instead of leaking an unhandled rejection.
+        const returned: unknown = callback(...args)
+        void Promise.resolve(returned).catch((error: unknown) => {
+          this.ctx.logger.warn(`agent "${entry.id}": agent/created listener rejected: ${String(error)}`)
+        })
+      }
     } finally {
       entry.announcing = false
       if (entry.detachRequested) this.detachEntered(entry)
@@ -546,11 +585,35 @@ export class AgentRegistry extends Service {
   }
 
   /**
+   * Test whether a live agent was created through one exact parent agent's
+   * scoped context. Runtime ownership is independent of durable session
+   * lineage and remains unambiguous when unrelated providers reuse an id.
+   * @param id - the candidate child agent's shared agent/session id.
+   * @param owner - the expected runtime creator agent.
+   * @returns true only while the exact child entry is live under that owner.
+   */
+  isOwnedBy(id: SessionId, owner: Agent): boolean {
+    return this.store.get(id)?.owner === owner
+  }
+
+  /**
    * All live agents, in registration order.
    * @returns a fresh array; mutating it does not affect the registry.
    */
   list(): Agent[] {
     return [...this.store.values()].map(entry => entry.agent)
+  }
+
+  /**
+   * All live top-level agents in registration order. A top-level agent was
+   * created without an owning agent context; durable session lineage does not
+   * affect this runtime relation, so a resumed fork may still be a root.
+   * @returns a fresh array; mutating it does not affect the registry.
+   */
+  roots(): Agent[] {
+    return [...this.store.values()]
+      .filter(entry => entry.owner === undefined)
+      .map(entry => entry.agent)
   }
 
   /** Reject new initiator boundaries while inherited continuations drain. */

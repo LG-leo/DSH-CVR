@@ -5,7 +5,6 @@ import {
   type TrajectoryCellKind,
   type TrajectoryCellProps,
 } from './trajectory-record.ts'
-import type { TrajectoryKey, TrajectoryTranslate } from './locales.ts'
 import css from './TrajectoryCell.module.css'
 
 export { formatElapsedSeconds }
@@ -16,14 +15,14 @@ export type {
 } from './trajectory-record.ts'
 
 /** Display label per kind (matches the design tags). */
-const KIND_LABEL_KEY: Record<TrajectoryCellKind, TrajectoryKey> = {
-  system: 'kind.system',
-  user: 'kind.user',
-  context: 'kind.context',
-  compacted: 'kind.compacted',
-  message: 'kind.message',
-  tool: 'kind.tool',
-  subtool: 'kind.sub',
+const KIND_LABEL: Record<TrajectoryCellKind, string> = {
+  system: 'System',
+  user: 'User',
+  context: 'Context',
+  compacted: 'Compacted',
+  message: 'Message',
+  tool: 'Tool',
+  subtool: 'Sub',
 }
 
 const TAG_CLASS: Record<TrajectoryCellKind, string | undefined> = {
@@ -42,18 +41,13 @@ const TAG_CLASS: Record<TrajectoryCellKind, string | undefined> = {
  * @returns the cell element.
  */
 export function TrajectoryCell({
-  t,
   index,
   kind,
   text,
   inputDetail: _inputDetail,
   promptDetail: _promptDetail,
   previousPromptDetail: _previousPromptDetail,
-  promptRebuilt: _promptRebuilt,
-  promptMessageDetail: _promptMessageDetail,
-  systemSectionsDetail: _systemSectionsDetail,
   outputDetail: _outputDetail,
-  resultSeq: _resultSeq,
   thinkingDetail: _thinkingDetail,
   sourceBlocks: _sourceBlocks,
   outputBlocks: _outputBlocks,
@@ -61,7 +55,6 @@ export function TrajectoryCell({
   assistantMetrics: _assistantMetrics,
   result: _result,
   callId: _callId,
-  toolName: _toolName,
   isError: _isError,
   timeSeconds,
   startedAt: _startedAt,
@@ -71,7 +64,7 @@ export function TrajectoryCell({
   selected = false,
   className,
   ...rest
-}: TrajectoryCellProps & { t: TrajectoryTranslate }) {
+}: TrajectoryCellProps) {
   const rootClass = [
     css.root,
     selected ? css.selected : undefined,
@@ -82,7 +75,7 @@ export function TrajectoryCell({
     <div className={rootClass} data-kind={kind} data-selected={selected || undefined} {...rest}>
       <span className={css.index}>#{index}</span>
       <span className={css.tagSlot}>
-        <span className={[css.tag, TAG_CLASS[kind]].filter((c): c is string => c !== undefined).join(' ')}>{t(KIND_LABEL_KEY[kind])}</span>
+        <span className={[css.tag, TAG_CLASS[kind]].filter((c): c is string => c !== undefined).join(' ')}>{KIND_LABEL[kind]}</span>
       </span>
       <span className={css.text}>{text}</span>
       <span className={css.trailing}>
@@ -93,7 +86,7 @@ export function TrajectoryCell({
             <span className={css.metric}>{think ?? ''}</span>
           </>
         ) : null}
-        <span className={css.time}>{formatElapsedSeconds(timeSeconds, t)}</span>
+        <span className={css.time}>{formatElapsedSeconds(timeSeconds)}</span>
       </span>
     </div>
   )

@@ -2,18 +2,17 @@
 // generated through Session so pagination exercises the same event shapes as
 // persisted conversations, while unique markers identify semantic rows
 // without depending on CSS-module names or virtualizer DOM positions.
-import { brandString } from '@deepseek-ai/dsh-brand'
 import {
-  type ToolCallId,
+  CallId,
   createAssistantMessage,
-  createSystemMessage,
   createToolResultMessage,
   createUserMessage,
 } from '@deepseek-ai/dsh-llm'
 import {
   SESSION_FORMAT_VERSION,
+  Session,
+  SessionId,
 } from '@deepseek-ai/dsh-session'
-import { openSyntheticSession, type SyntheticHistorySession } from './synthetic-session.ts'
 // Carries the session/title event declaration into this fixture builder.
 import type {} from '@deepseek-ai/dsh-session-title'
 
@@ -65,26 +64,18 @@ function markerHelpers(prefix: string): ChatScrollMarkers {
   }
 }
 
-function appendSystemPrompt(session: SyntheticHistorySession, turn: number, step: number): void {
-  session.append('system/message', {
-    turn,
-    step,
-    message: createSystemMessage('Synthetic chat-scroll system prompt.'),
-  }, { surfaceOp: 'append' })
-}
-
-function appendRequestHeader(session: SyntheticHistorySession, turn: number, step: number): void {
+function appendRequestHeader(session: Session, turn: number, step: number): void {
   session.append('request/header', {
     header: {
       config: { provider: 'deepseek-official', model: 'deepseek-v4-flash' },
+      system: `Synthetic chat-scroll request for turn ${String(turn)}, step ${String(step)}.`,
     },
     reason: turn === 1 && step === 1 ? 'initial' : 'change',
   })
 }
 
-function appendAssistant(session: SyntheticHistorySession, turn: number, step: number, body: string): void {
+function appendAssistant(session: Session, turn: number, step: number, body: string): void {
   session.append('assistant/message', {
-    stream: [],
     turn,
     step,
     message: createAssistantMessage({
@@ -108,13 +99,13 @@ function codeBlock(turn: number): string {
 }
 
 function appendToolStep(
-  session: SyntheticHistorySession,
+  session: Session,
   markers: ChatScrollMarkers,
   turn: number,
 ): void {
   const calls = [1, 2].map((index) => {
     const marker = markers.tool(turn, index)
-    const callId = brandString<ToolCallId>(`chat-scroll-${suffix(turn)}-${String(index)}`)
+    const callId = CallId(`chat-scroll-${suffix(turn)}-${String(index)}`)
     const args = JSON.stringify({
       command: `printf '${marker}\\n'`,
       description: marker,
@@ -123,7 +114,6 @@ function appendToolStep(
   })
 
   session.append('assistant/message', {
-    stream: [],
     turn,
     step: 1,
     message: createAssistantMessage({
@@ -164,7 +154,7 @@ function appendToolStep(
   }
 }
 
-function fixtureLog(session: SyntheticHistorySession): string {
+function fixtureLog(session: Session): string {
   return [
     JSON.stringify({
       type: 'session',
@@ -172,10 +162,9 @@ function fixtureLog(session: SyntheticHistorySession): string {
       id: '{{sessionId}}',
       createdAt: Date.now() - 60_000,
       cwd: '{{cwd}}',
-      isSeeded: false,
       delegationDepth: 0,
     }),
-    ...session.snapshotEvents().map(event => JSON.stringify(event)),
+    ...session.events.map(event => JSON.stringify(event)),
     '',
   ].join('\n')
 }
@@ -187,19 +176,15 @@ function fixtureLog(session: SyntheticHistorySession): string {
  * @param options - Fixture identity and optional turn count.
  * @returns Canonical JSONL and semantic marker helpers.
  */
-export async function createChatScrollFixture(options: ChatScrollFixtureOptions): Promise<ChatScrollFixture> {
+export function createChatScrollFixture(options: ChatScrollFixtureOptions): ChatScrollFixture {
   const turns = options.turns ?? DEFAULT_TURNS
   const markers = markerHelpers(options.markerPrefix)
-  await using fixture = await openSyntheticSession(`chat-scroll-${options.markerPrefix.toLowerCase()}-template`)
-  const { session } = fixture
+  const session = Session.create(SessionId(`chat-scroll-${options.markerPrefix.toLowerCase()}-template`))
 
   for (let turn = 1; turn <= turns; turn += 1) {
     session.append('turn/start', {
       turn,
     })
-    session.append('step/start', { turn, step: 1 })
-    // Native V3 installs the protected system head before any user surface.
-    if (turn === 1) appendSystemPrompt(session, turn, 1)
     const user = session.append('user/message', createUserMessage({
       content: text(
         `${markers.user(turn)} Review the long-running conversation state for turn ${String(turn)}. `
@@ -215,6 +200,7 @@ export async function createChatScrollFixture(options: ChatScrollFixtureOptions)
       })
     }
 
+    session.append('step/start', { turn, step: 1 })
     appendRequestHeader(session, turn, 1)
     if (turn % TOOL_INTERVAL === 0) {
       appendToolStep(session, markers, turn)

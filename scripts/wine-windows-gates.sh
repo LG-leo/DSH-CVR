@@ -1,36 +1,26 @@
 #!/usr/bin/env bash
 # Run the blocking Windows gates (workspace build, production site) with real
-# win-x64 Node.js under Wine — the same script the master-only `windows` job
-# in ci-master.yml executes and the optional local gate `pnpm run check:windows-wine`
-# wraps. Historical rationale and fidelity limits:
-# .agents/notes/archived/process/2026-08-08-native-windows-pull-request-ci.md
+# win-x64 Node.js under Wine — the same script the pull-request `windows` job
+# in ci.yml executes and the optional local gate `pnpm run check:windows-wine`
+# wraps. Owning rationale and fidelity limits:
+# .agents/notes/implemented/process/2026-08-08-native-windows-pull-request-ci.md
 #
 # The working tree is never mutated: tracked plus untracked-unignored files
 # are snapshotted into a scratch directory, the Wine-specific pnpm overrides
-# (hoisted layout, win32-x64 platform packages) are appended to the SNAPSHOT's
-# pnpm-workspace.yaml, and the install and gates run there against the shared
-# pnpm store. The Wine prefix and the checksum-verified Windows Node zip
-# persist in .cache/wine-windows/ so reruns skip provisioning.
+# hoisted layout is appended to the SNAPSHOT's pnpm-workspace.yaml; the root
+# workspace already owns the win32-x64 platform-package declaration used by
+# Desktop cross-packaging. The install and gates then run against the shared
+# pnpm store. The Wine prefix and the checksum-verified Windows Node zip persist
+# in .cache/wine-windows/ so reruns skip provisioning.
 #
-# Environment: DSH_WINE_NODE_MAJOR (default: the major of $PRIMARY_NODE_VERSION, then 24)
+# Environment: DSH_WINE_NODE_MAJOR (default $PRIMARY_NODE_VERSION, then 24)
 # picks the Windows Node line; DSH_WINE_GATE_CACHE_DIR relocates the cache;
 # DSH_WINE_GATE_KEEP=1 preserves the scratch tree for inspection.
 
 set -euo pipefail
 
 repo_root="$(git rev-parse --show-toplevel)"
-# The scratch tree has no Git metadata or Windows Git executable.
-DSH_CLIENT_COMMIT_HASH="$(git -C "$repo_root" rev-parse HEAD)"
-export DSH_CLIENT_COMMIT_HASH
-# This gate always compiles with TypeScript 6, whatever compiler the
-# environment selects. The aggregate checks below start that compiler by path;
-# Wine passes this variable to the Windows processes, so the package
-# compilations of scripts/compile-referenced-projects.ts start it too.
-export DSH_TYPESCRIPT_COMPILER=typescript6
-# PRIMARY_NODE_VERSION is a setup-node range such as ^24.22.3; keep only its major.
-primary_node_version="${PRIMARY_NODE_VERSION:-24}"
-primary_node_version="${primary_node_version#^}"
-node_major="${DSH_WINE_NODE_MAJOR:-${primary_node_version%%.*}}"
+node_major="${DSH_WINE_NODE_MAJOR:-${PRIMARY_NODE_VERSION:-24}}"
 cache_dir="${DSH_WINE_GATE_CACHE_DIR:-$repo_root/.cache/wine-windows}"
 
 export WINEDEBUG='-all'
@@ -155,11 +145,12 @@ boot_wine() {
 snapshot_and_install() {
   # Tracked + untracked-unignored files, minus agent-session litter; the
   # existence filter drops paths staged as deleted. Then the Wine-specific
-  # install-time overrides go on the SNAPSHOT only: hoisted because Windows
-  # Node under Wine does not realpath pnpm's isolated-layout symlinks, and
-  # win32-x64 so the Windows esbuild/rolldown/rollup binaries materialize.
-  # Neither is recorded in the lockfile, so --frozen-lockfile stays valid;
-  # --ignore-scripts skips host lifecycle scripts no gate loads.
+  # install-time override goes on the SNAPSHOT only: hoisted because Windows
+  # Node under Wine does not realpath pnpm's isolated-layout symlinks. The root
+  # workspace already declares current + win32 and current + x64, so appending
+  # a second supportedArchitectures key would make the snapshot invalid YAML.
+  # The linker override is not recorded in the lockfile, so --frozen-lockfile
+  # stays valid; --ignore-scripts skips host lifecycle scripts no gate loads.
   git -C "$repo_root" ls-files -z --cached --others --exclude-standard -- . ':!:.claude' ':!:.codex' \
     | while IFS= read -r -d '' file; do [ -e "$repo_root/$file" ] && printf '%s\0' "$file"; done \
     | tar -C "$repo_root" --null --files-from=- -cf - \
@@ -167,9 +158,6 @@ snapshot_and_install() {
   cat >> "$scratch/tree/pnpm-workspace.yaml" << 'EOF'
 
 nodeLinker: hoisted
-supportedArchitectures:
-  os: [current, win32]
-  cpu: [current, x64]
 EOF
   # The hoisted linker — used only by this lane — has an upstream rename
   # race (pnpm/pnpm#12880): parallel linkers staging a nested package copy
@@ -250,21 +238,13 @@ cat "$scratch/logs/smoke.log"
 grep -q '^smoke: win32 x64' "$scratch/logs/smoke.log" || { echo 'wine-windows-gates: Windows Node smoke did not report win32 x64' >&2; exit 1; }
 
 # ---- the two blocking surfaces, concurrently ------------------------------
-# The build mirrors the root build:lib:host and build:lib:client scripts:
-# generate metadata, compile the Host package projects, type-check the Host
-# aggregate program, bundle the Host face, bundle apps/desktop from the Host
-# lib/ outputs, then compile and bundle the Client face. Each face compiles
-# package references separately from its aggregate program, matching the
-# supported build and releasing the reference graph before aggregate checking.
+# The build preserves the face order from package.json: compile and bundle the
+# Host face before compiling and bundling the Client face.
 # Both statuses are captured so one failure cannot hide the other's result.
 build_gate() {
-  wine_node "$scratch/logs/host-typert.log" --import tsx/esm scripts/generate-typert.ts || return $?
-  wine_node "$scratch/logs/host-references.log" --import tsx/esm scripts/compile-referenced-projects.ts host || return $?
-  wine_node "$scratch/logs/host-tsc.log" --max-old-space-size=8192 "$tsc_js" -p tsconfig.host.json --pretty false || return $?
+  wine_node "$scratch/logs/host-tsc.log" "$tsc_js" -b tsconfig.host.json --pretty false || return $?
   wine_node "$scratch/logs/host-tsdown.log" "$tsdown_js" --env.DSH_BUILD_FACE host || return $?
-  (cd apps/desktop && wine_node "$scratch/logs/desktop-tsdown.log" "../../$tsdown_js") || return $?
-  wine_node "$scratch/logs/client-references.log" --import tsx/esm scripts/compile-referenced-projects.ts client || return $?
-  wine_node "$scratch/logs/client-tsc.log" --max-old-space-size=8192 "$tsc_js" -p tsconfig.client.json --pretty false || return $?
+  wine_node "$scratch/logs/client-tsc.log" "$tsc_js" -b tsconfig.client.json --pretty false || return $?
   wine_node "$scratch/logs/client-tsdown.log" "$tsdown_js" --env.DSH_BUILD_FACE client
 }
 site_gate() {
@@ -291,12 +271,9 @@ report() {
     for log in "$@"; do tail -n 200 "$log" >&2 || true; done
   fi
 }
-report 'build (Typert, Host tsc/tsdown, desktop tsdown, Client tsc/tsdown)' "$build_status" \
-  "$scratch/logs/host-typert.log" \
+report 'build (Host tsc/tsdown, Client tsc/tsdown)' "$build_status" \
   "$scratch/logs/host-tsc.log" \
   "$scratch/logs/host-tsdown.log" \
-  "$scratch/logs/desktop-tsdown.log" \
-  "$scratch/logs/client-references.log" \
   "$scratch/logs/client-tsc.log" \
   "$scratch/logs/client-tsdown.log"
 report 'production site (vitepress build)' "$site_status" "$scratch/logs/site.log"

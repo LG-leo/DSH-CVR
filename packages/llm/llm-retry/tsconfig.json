@@ -27,10 +27,10 @@
       "path": "../../core/session"
     },
     {
-      "path": "../../core/session-store"
+      "path": "../../core/agent"
     },
     {
-      "path": "../../core/agent"
+      "path": "../../runtime-diagnostics/invariants"
     },
     {
       "path": "../../util/timeout"

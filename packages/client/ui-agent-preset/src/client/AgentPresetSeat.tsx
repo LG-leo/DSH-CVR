@@ -1,35 +1,37 @@
 /**
- * Stages a preset for the next blank Session. Started Sessions without a recorded preset make their choice
- * in {@link AgentPresetComposerSeat} instead.
- * @see [Use this package](../../README.md#use-this-package)
+ * The agent-preset chip on the new-session screen, beside the workspace
+ * picker.
+ *
+ * It lives here rather than in the composer because the choice is only
+ * available before a conversation starts: once a turn has run, the session's
+ * history was produced under that preset's tools and the host refuses to swap
+ * them. A control that spends most of its life disabled belongs on the screen
+ * where it still works.
+ *
+ * The menu opens on the staged choice, which starts as the deployment default.
+ * Picking stages; the choice reaches a session when one becomes current.
  */
 
 import { useEffect, useState } from 'react'
-import type { ObservableSnapshot, SnapshotStore } from '@deepseek-ai/dsh-client-store'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { SnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { IconAgentPresetOutline16, IconChevronDownOutline14, Menu } from '@deepseek-ai/dsh-client-ui-primitives'
 // Type-only: pulls the ui-conversation SlotMap merge (the hero seat).
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
-// Type-only: the `useMediaQuery` standard prop merge.
-import type {} from '@deepseek-ai/dsh-client-ui-responsive/client'
 import type { AgentPresetSeatState } from './seat-store.ts'
 import { presetDisplayText } from './locales.ts'
-import { PresetPicker } from './PresetPicker.tsx'
 import css from './AgentPresetSeat.module.css'
 
-/** Registration-side business face for the hero chip and the composer chip. */
+/** Registration-side business face for the hero chip. */
 export interface AgentPresetSeatInjected {
   hooks: {
-    /** Shared Developer tools preference; off hides the PTC and Minimal menu choices. */
-    developerTools: ObservableSnapshot<boolean>
     /** Seat snapshot bound by the renderer as useAgentPresetSeat. */
     agentPresetSeat: SnapshotStore<AgentPresetSeatState>
   }
   /** Read the roster when the chip first renders. */
   load: () => Promise<void>
-  /** Stage one preset for the next session, or select it for a started one; resolves to a refusal, or undefined. */
-  select: (id: string) => Promise<string | undefined>
-  /** Acknowledge the refusal whose Toast finished. */
-  dismissRefusal: (error: AgentPresetSeatState['error']) => void
+  /** Stage one preset for the next session. */
+  select: (id: string) => Promise<void>
   /** Clear the one-shot introduce cue once the chip has played it. */
   introduced: () => void
 }
@@ -64,16 +66,11 @@ export type AgentPresetSeatProps =
 /**
  * Render the new-session agent-preset chip.
  * @param props - composed slot props.
- * @returns The chip and any pending selection refusal, or null outside the main view.
+ * @returns the chip, or null when the deployment composes no presets.
  */
-export function AgentPresetSeat({
-  sessionId, useSessionRetainInfo, load, select, dismissRefusal, introduced, useAgentPresetSeat, useDeveloperTools, useMediaQuery, t,
-}: AgentPresetSeatProps) {
-  const developerTools = useDeveloperTools(value => value)
+export function AgentPresetSeat({ load, select, introduced, useAgentPresetSeat, t }: AgentPresetSeatProps) {
   const state = useAgentPresetSeat(snapshot => snapshot)
-  const main = useSessionRetainInfo(info => sessionId === undefined
-    || (info?.retainedBy.mainView ?? 0) > 0)
-  const reducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)')
+  const [open, setOpen] = useState(false)
 
   useEffect(() => {
     void load()
@@ -92,7 +89,7 @@ export function AgentPresetSeat({
   useEffect(() => {
     if (!state.introduce || !ready) return
     const characters = Array.from(label)
-    if (characters.length === 0 || reducedMotion) {
+    if (characters.length === 0 || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       introduced()
       return
     }
@@ -104,8 +101,9 @@ export function AgentPresetSeat({
     return () => { window.clearTimeout(done) }
   }, [state.introduce, ready, label, introduced])
 
-  // A refused initial composition still needs its Toast when there is no chip to show.
-  if (!main) return null
+  // Nothing to choose between: the deployment composes no presets and every
+  // session shares the host composition.
+  if (!ready) return null
 
   // One wrapper span: the chip is a flex row with a gap, so loose character
   // spans would each pick up the gap between them.
@@ -128,21 +126,45 @@ export function AgentPresetSeat({
     : label
 
   return (
-    <PresetPicker
-      state={state}
-      developerTools={developerTools}
-      select={select}
-      dismissRefusal={dismissRefusal}
-      hint={t('seatHint')}
-      classes={{
-        anchor: css.menuAnchor,
-        trigger: css.seat,
-        icon: introducing ? `${css.seatIcon} ${css.introIcon}` : css.seatIcon,
-        label: css.seatLabel,
-        chevron: css.chevron,
+    <Menu
+      open={open}
+      onClose={() => { setOpen(false) }}
+      items={state.options.map((option) => {
+        const text = presetDisplayText(option, t)
+        return {
+          id: option.id,
+          // Name and description together: the id alone never says what a
+          // preset does, which is why the roster carries display copy.
+          label: (
+            <span className={css.item}>
+              <span className={css.itemName}>{text.name}</span>
+              <span className={css.itemDesc}>{text.description ?? t('noDescription')}</span>
+            </span>
+          ),
+        }
+      })}
+      selectedId={state.current}
+      onSelect={(id) => {
+        setOpen(false)
+        void select(id)
       }}
-      label={shownLabel}
-      t={t}
+      align="start"
+      portal
+      anchor={(
+        <button
+          type="button"
+          className={css.seat}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          title={state.error ?? t('seatHint')}
+          disabled={state.busy}
+          onClick={() => { setOpen(value => !value) }}
+        >
+          <IconAgentPresetOutline16 className={introducing ? `${css.seatIcon} ${css.introIcon}` : css.seatIcon} />
+          {shownLabel}
+          <IconChevronDownOutline14 className={css.chevron} />
+        </button>
+      )}
     />
   )
 }

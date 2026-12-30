@@ -15,9 +15,6 @@
       "path": "../../../vendor/cordis"
     },
     {
-      "path": "../../util/error"
-    },
-    {
       "path": "../../core/tools"
     },
     {
@@ -25,9 +22,6 @@
     },
     {
       "path": "../../core/session"
-    },
-    {
-      "path": "../../core/session-store"
     },
     {
       "path": "../../core/system-prompt"
@@ -42,7 +36,7 @@
       "path": "../../session/session-projection"
     },
     {
-      "path": "../../preset/agent-preset-registry"
+      "path": "../../runtime-diagnostics/invariants"
     }
   ]
 }
