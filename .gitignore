@@ -52,3 +52,4 @@ clash-verge-内核-*/
 directory-tree.txt
 !extensions/deepseek-flow/lib/
 !extensions/deepseek-flow/lib/**
+/dist

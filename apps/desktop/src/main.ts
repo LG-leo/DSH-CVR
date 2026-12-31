@@ -155,6 +155,7 @@ function hostPaths(): {
         join(REPOSITORY_ROOT, 'packages/bundle/base/package.json'),
         join(REPOSITORY_ROOT, 'packages/bundle/web-app/package.json'),
         join(REPOSITORY_ROOT, 'packages/examples/ff-llm-wiki-plugin/package.json'),
+        join(REPOSITORY_ROOT, 'extensions/deepseek-flow/package.json'),
       ],
       packageManagerEntry: join(packageManager, 'bin/pnpm.cjs'),
       packageManagerManifest: join(packageManager, 'package.json'),
@@ -172,6 +173,7 @@ function hostPaths(): {
       join(hostModules, '@deepseek-ai/dsh-base/package.json'),
       join(hostModules, '@deepseek-ai/dsh-web-app/package.json'),
       join(hostModules, '@fufan/dsh-plugin-llm-wiki/package.json'),
+      join(hostModules, 'deepseek-flow/package.json'),
     ],
     packageManagerEntry: join(hostModules, 'pnpm/bin/pnpm.cjs'),
     packageManagerManifest: join(hostModules, 'pnpm/package.json'),
@@ -180,7 +182,7 @@ function hostPaths(): {
   }
 }
 
-const BUILT_IN_APPLICATION_BUNDLES = ['@fufan/dsh-plugin-llm-wiki'] as const
+const BUILT_IN_APPLICATION_BUNDLES = ['@fufan/dsh-plugin-llm-wiki', 'deepseek-flow'] as const
 
 function assertHostArtifacts(paths: ReturnType<typeof hostPaths>): void {
   if (paths.nodeExecutable.includes('/') && !existsSync(paths.nodeExecutable)) {

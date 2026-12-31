@@ -1060,6 +1060,9 @@ importers:
       '@fufan/dsh-plugin-llm-wiki':
         specifier: workspace:^
         version: link:../../../packages/examples/ff-llm-wiki-plugin
+      deepseek-flow:
+        specifier: workspace:*
+        version: link:../../../extensions/deepseek-flow
       pnpm:
         specifier: 11.7.0
         version: 11.7.0
@@ -2230,9 +2233,6 @@ importers:
       commander:
         specifier: ^15.0.0
         version: 15.0.0
-      deepseek-flow:
-        specifier: workspace:*
-        version: link:../../../extensions/deepseek-flow
       open:
         specifier: ^11.0.0
         version: 11.0.1
