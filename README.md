@@ -8,7 +8,14 @@
 4. deepseek-harness-desktop.txt — 6,492 行（0.32 MB；其中 .git 44 行）
 5. deepseek-harness-studio.txt — 9,763 行（0.56 MB；其中 .git 44 行）
 
-- 改完之后（根据studio进行修改）：9.4MB
+- 改完之后（根据studio进行修改）: 9.8MB (txt)
+
+=== 1. ROOT node_modules TREE SIZE ===
+node_modules lines=81350 bytes=8.06 MB
+=== 2. ALL NON-node_modules TREE SIZE (with lib/) ===
+with-lib lines=17011 bytes=0.96 MB
+=== 3. CLEAN SOURCE TREE (skip .git, node_modules, built */lib) ===
+clean-src lines=9931 bytes=0.57 MB
 
 ## 来源：
 
