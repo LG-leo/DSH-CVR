@@ -17,12 +17,14 @@
     "next",
     "which",
     "where",
-    "where.exe"
+    "where.exe",
+    "electron-builder"
   ],
   "ignoreWorkspaces": [
     "apps/desktop/runtime",
     "vendor/*",
-    "python/sdk-runtime"
+    "python/sdk-runtime",
+    "extensions/deepseek-flow"
   ],
   "ignoreDependencies": [
     "@yarnpkg/cli-dist",
@@ -33,7 +35,8 @@
       "entry": [
         "scripts/**/*.mjs",
         "scripts/**/*.cjs",
-        "scripts/types/client-build-environment/index.d.ts"
+        "scripts/types/client-build-environment/index.d.ts",
+        "scripts/build-exe-for-python-sdk.ts"
       ],
       "ignoreUnresolved": [
         "client-build-environment"
@@ -87,6 +90,13 @@
       ]
     },
     "packages/host/directory-picker-auto": {
+      "entry": [
+        "tests/**/*.spec.ts"
+      ],
+      "project": [
+        "src/**/*.ts",
+        "tests/**/*.ts"
+      ],
       "ignoreDependencies": [
         "@deepseek-ai/dsh-client-ui-directory-picker-browse",
         "@deepseek-ai/dsh-client-ui-directory-picker-native"
@@ -99,9 +109,6 @@
       "project": [
         "src/**/*.ts",
         "tests/**/*.ts"
-      ],
-      "ignoreDependencies": [
-        "zod"
       ]
     },
     "packages/host/directory-picker-native": {
@@ -423,16 +430,6 @@
         "tests/**/*.ts"
       ]
     },
-    "packages/context/file-reference": {
-      "ignoreDependencies": [
-        "zod"
-      ]
-    },
-    "packages/context/session-reference": {
-      "ignoreDependencies": [
-        "zod"
-      ]
-    },
     "packages/session/session-checkpoint-policy": {
       "entry": [
         "tests/**/*.spec.ts",
@@ -520,9 +517,6 @@
       "project": [
         "src/**/*.ts",
         "tests/**/*.ts"
-      ],
-      "ignoreDependencies": [
-        "zod"
       ]
     },
     "packages/examples/jsonrpc-demo": {
@@ -673,9 +667,7 @@
         "src/**/*.{ts,tsx}"
       ],
       "ignoreDependencies": [
-        "@deepseek-ai/dsh-host-plugin-inventory",
-        "@types/react",
-        "react"
+        "@deepseek-ai/dsh-host-plugin-inventory"
       ]
     },
     "packages/examples/plugin-center-skill-fixture": {
@@ -708,16 +700,37 @@
       ]
     },
     "packages/bundle/base": {
+      "entry": [
+        "tests/**/*.spec.ts"
+      ],
+      "project": [
+        "src/**/*.ts",
+        "tests/**/*.ts"
+      ],
       "ignoreDependencies": [
         "@deepseek-ai/.+"
       ]
     },
     "packages/bundle/headless": {
+      "entry": [
+        "tests/**/*.spec.ts"
+      ],
+      "project": [
+        "src/**/*.ts",
+        "tests/**/*.ts"
+      ],
       "ignoreDependencies": [
         "@deepseek-ai/dsh-code-runtime-worker-thread"
       ]
     },
     "packages/bundle/web-app": {
+      "entry": [
+        "tests/**/*.spec.ts"
+      ],
+      "project": [
+        "src/**/*.ts",
+        "tests/**/*.ts"
+      ],
       "ignoreDependencies": [
         "@deepseek-ai/.+"
       ]
