@@ -27,6 +27,7 @@ describe('Unified CI, pack & desktop workflow', () => {
       'desktop-prepare',
       'desktop-macos',
       'desktop-windows',
+      'desktop-linux',
       'desktop-release',
     ])
     expect(raw).not.toContain('dsh-ubuntu-24-04-16core')

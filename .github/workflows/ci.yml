@@ -19,7 +19,7 @@ on:
         type: boolean
         default: true
       run_desktop:
-        description: Build desktop installers (macOS arm64 and Windows x64)
+        description: Build desktop installers (macOS arm64, Windows x64, and Linux x64)
         required: false
         type: boolean
         default: false
@@ -72,7 +72,11 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Prepare bubblewrap
-        run: bash scripts/prepare-ci-bubblewrap.sh
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          bwrap --ro-bind / / --dev /dev --unshare-pid --proc /proc --die-with-parent -- true
 
       - name: Run static gates
         env:
@@ -321,9 +325,52 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  desktop-linux:
+    name: Desktop / Linux x64 AppImage & tar.gz
+    needs: desktop-prepare
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          ref: ${{ needs.desktop-prepare.outputs.ref }}
+
+      - uses: pnpm/action-setup@v4
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.PRIMARY_NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Linux x64 packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm --filter @fufan/dsh-plugin-llm-wiki run build:application
+          pnpm --workspace-root run build
+          DSH_DESKTOP_TARGET_PLATFORM=linux DSH_DESKTOP_TARGET_ARCH=x64 pnpm --dir apps/desktop exec node --import tsx scripts/stage-runtime.ts
+          pnpm --dir apps/desktop exec electron-builder --linux AppImage tar.gz --x64 --publish never
+
+      - name: Upload Linux release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-linux-x64
+          path: |
+            apps/desktop/dist/*.AppImage
+            apps/desktop/dist/*.tar.gz
+            apps/desktop/dist/*.yml
+            !apps/desktop/dist/builder-*.yml
+          if-no-files-found: error
+          retention-days: 7
+
   desktop-release:
     name: Desktop / GitHub Release
-    needs: [desktop-prepare, desktop-macos, desktop-windows]
+    needs: [desktop-prepare, desktop-macos, desktop-windows, desktop-linux]
     if: ${{ needs.desktop-prepare.outputs.publish_release == 'true' }}
     runs-on: ubuntu-24.04
     permissions:
@@ -346,7 +393,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for extension in dmg zip exe; do
+          for extension in dmg zip exe AppImage tar.gz; do
             count=$(find release-assets -type f -name "*.${extension}" | wc -l | tr -d ' ')
             if [[ "$count" -ne 1 ]]; then
               echo "Expected exactly one .${extension} asset; found ${count}." >&2
@@ -378,6 +425,7 @@ jobs:
 
           - macOS Apple Silicon: DMG / ZIP
           - Windows x64: NSIS installer
+          - Linux x64: AppImage / tar.gz
           - SHA256SUMS: checksums for every asset
           EOF
           mapfile -d '' assets < <(find release-assets -type f -print0 | sort -z)
