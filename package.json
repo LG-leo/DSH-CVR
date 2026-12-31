@@ -161,8 +161,7 @@
     "record:pet:raw": "node scripts/record/desktop-pet-recorder.mjs scripts/record/scripts/feat-pet-lifecycle.json",
     "record:validate-cadence": "node scripts/record/validate-recording-cadence.mjs",
     "record:prod": "node scripts/record/runner.mjs",
-    "record:post-process": "node scripts/record/post-process.mjs",
-    "postinstall": "node scripts/install-lefthook.mjs"
+    "record:post-process": "node scripts/record/post-process.mjs"
   },
   "devDependencies": {
     "@agentclientprotocol/sdk": "0.25.1",
