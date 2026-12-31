@@ -1,4 +1,4 @@
-仓库检查判断记录（第 46 轮：2026-12-30）
+仓库检查判断记录（第 65 轮：2026-12-30）
 维护规则：每次收到新的本地命令输出后重写本文件；已证实错误或过时的结论直接删除，仅保留当前有证据支撑的判断。
 
 ========================================
@@ -9,7 +9,7 @@
 
 2. pnpm-lock.yaml 零漂移 & 依赖校验全绿
    - extensions/deepseek-flow/package.json devDependencies 对齐 HEAD（esbuild ^0.28.1、playwright ^1.61.1）。
-   - pnpm-lock.yaml 变更仅 +37 / 0 行；pnpm install --frozen-lockfile（255 workspace projects、1525 entries 供应链策略校验）通过。
+   - pnpm-lock.yaml 变更仅在 apps/desktop/runtime 侧有受控增量；pnpm install --frozen-lockfile --offline --no-optional --os=darwin --cpu=arm64（255 workspace projects、1525 entries 供应链策略校验）通过。
 
 3. 全仓 3 段 Typecheck 全部 0 报错通过
    - build:lib:host（tsc -b tsconfig.host.json && tsdown --env.DSH_BUILD_FACE host）：PASS（0 报错）。
@@ -20,8 +20,9 @@
    - apps/cli/config/agent-presets/{analysis,gemini-analysis,gpt-analysis}（order 5/6/7），js-yaml 通过、0 残留路径。
    - persona.config 均为 [text, complete, includeRuntimeContext] 且 complete=true（len=4805 / 15326 / 14704）。
 
-5. deepseek-flow 已完成内置接线与挂载
-   - 23 个预编译文件已位于 extensions/deepseek-flow/lib/（.gitignore 已放行），packages/bundle/web-app/cordis.patch.yml 已显式挂载并过校验。
+5. deepseek-flow 已完成桌面端内置接线与挂载
+   - 23 个预编译文件已位于 extensions/deepseek-flow/lib/（.gitignore 已放行）。
+   - 已从公开 bundle `packages/bundle/web-app` 撤回，改由 `apps/desktop/runtime/package.json` + `apps/desktop/src/main.ts`（`BUILT_IN_APPLICATION_BUNDLES` 与 dev/packaged `shippedBundleManifests`）内置挂载，与 `@fufan/dsh-plugin-llm-wiki` 同模式。
 
 6. 解除HOOK 已完成并推送（f051def6）
    - 已移除 .git/dsh-hooks/ 与 worktree core.hooksPath；已移除根 package.json postinstall；scripts/install-lefthook.mjs main() 首行已默认拦截（需 DSH_ENABLE_LEFTHOOK=1 才执行）。
@@ -29,30 +30,26 @@
    - 4 项外部复活源均复查干净；已 commit 并 push 到 origin/main（aea71c51..f051def6），未触发任何 hook。
 
 ========================================
-二、目录树 .txt 体积对齐实锤（9.8 MB = 8.06 MB node_modules + 0.96 MB 源码含lib + 嵌套node_modules/.git）
+二、目录树 .txt 体积对齐实锤
 ========================================
-1. 根 node_modules 目录树：81,350 行 / 8.06 MB（外加 251 个子包嵌套 node_modules 4,188 行 + .git）。
-2. 非 node_modules（含 build:lib:host 生成的 6,883 个 */lib/*）：17,011 行 / 0.96 MB。
-3. 干净源码树（skip .git、node_modules、构建产物 */lib）：9,931 行 / 0.57 MB——与 deepseek-harness-studio.txt（9,763 行 / 0.56 MB）仅差 168 行 / 0.01 MB（主要来自保留备份目录与内置 deepseek-flow/analysis 预设），无任何隐藏残留。
-4. deepseek-harness-desktop.txt（6,493 行 / 0.32 MB）体积原因已实锤（命令运行于 deepseek-harness-desktop 目录，用户确认其为皮肤/外围插件库）：它不是 255 包的 studio/DSH-CVR monorepo，而是另一套体量小得多的独立库——去 .git/node_modules 与 */lib 后纯源码仅 5,155 行（含 packages 2,822、docs 449、scripts 165、website 164、shared 84、patches 31、.github 26、gallery 7、.dsh 6、plugins 2），目录为 dsh-chat-artifacts / dsh-memory / nbfast / dsh-desktop-compat / dsh-value-mode / dsh-release-plugin-adapter / dsh-im-hub / dsh-win-control / dsh-privacy-shield / skins / dsh-council 等，另外 +1,294 行 packages/*/lib 产物合计 6,449 行，因此仅 0.32 MB。
-5. DSHU--example-（DSHU-directory-tree.txt，32,111 行 / 1.80 MB）源码结构已实锤：0 node_modules、0 target/.venv/lib/dist、仅 45 行 .git，纯树 32,066 行（约 DSH-CVR 干净源码 9,931 行的 3.2 倍）。构成以大量包与文档/快照为主：packages 18,062（含 packages/client 4,679、packages/experimental 3,667、packages/skill 888）、.agents 4,592（notes 4,284）、snapshots 3,400（含 1,216 个 .jsonl 会话快照，0.1.1-rc.2 无此顶层目录）、apps 2,331（web 940、desktop 869）、docs 2,082（upgrade-guide 1,294）、scripts 604、vendor 399、native 94、kernel 93、python 87、benchmarks 80、LICENSES 73、发布稿 25；后缀中代码类（.ts 8,299 + .tsx 1,175 + .mjs 295 + .swift 127 + .py 107）仅占约 1/3，文档/配置/快照数据（.md 6,754 + .json 4,844 + .yaml 2,511 + .jsonl 1,216 + .yml 1,012 + .txt 314）占约 2/3。
+1. 剔除 node_modules / .npm / dist/npm* 后最新 `directory-tree.txt`：1.0 MB / 17,917 行（此前含 81,350 行根 node_modules + 4,188 行嵌套 node_modules 时为 9.8 MB）。
+2. 干净源码树（skip .git、node_modules、构建产物 */lib）：9,931 行 / 0.57 MB——与 deepseek-harness-studio.txt（9,763 行 / 0.56 MB）对齐。
+3. deepseek-harness-desktop.txt（6,493 行 / 0.32 MB）为皮肤/外围插件独立库（非 255 包 studio monorepo）；DSHU-directory-tree.txt（32,111 行 / 1.80 MB）约 2/3 为文档/配置/会话快照。
 
 ========================================
-三、当前新暴露的打包链路阻塞（CI 实锤）
+三、GitHub Actions 实跑排障与 Linux 桌面打包状态
 ========================================
-1. CI `.github/workflows/release.yml` 第 91 行 `pnpm run release:verify-packed-install --family dsh --from dist/npm --from dist/npm-vendor --from dist/npm-landlock` 失败：
-   - 报错：`npm error code ETARGET / notarget No matching version found for deepseek-flow@0.9.0.`（共 240 个 tarball）。
-   - 已实锤完整机制：
-     - `DSH_NPM_RELEASE_MANIFEST_PATTERNS` 被 `scripts/release/families.spec.ts:52` 锁死，仅纳入 `@deepseek-ai/*` 且版本号全统一 `0.1.1-rc.2` 的公共包（`apps/desktop` 不在发布集）。
-     - `packages/bundle/web-app` 属于公开 `dsh` family，此前在其中加入 `"deepseek-flow": "workspace:*"` 与 `cordis.patch.yml` 行，导致 `dist/npm` 中 `@deepseek-ai/dsh-web-app` 依赖 `deepseek-flow@0.9.0` 但无对应 tarball。
-     - 仓库对同类的非公开内置扩展（`@fufan/dsh-plugin-llm-wiki`，即 `packages/examples/ff-llm-wiki-plugin`）有现成官方模式：`apps/desktop/src/main.ts:154-183` 通过 `shippedBundleManifests` + `BUILT_IN_APPLICATION_BUNDLES` 在开发与打包双模式加载，不污染公开 `dsh` npm family（`packages/bundle/web-app`）。
-   - 下一步：检索 `BUILT_IN_APPLICATION_BUNDLES` 与 `ff-llm-wiki-plugin` / `@fufan/dsh-plugin-llm-wiki` 在 `apps/desktop` 与全仓的完整打包/组装链，确认是否需要把 `deepseek-flow` 改按 `BUILT_IN_APPLICATION_BUNDLES` 接入（或如何兼顾 CLI/Web），再执行修复与本地完整验证。
+1. `git ls-files .github/workflows/` 实锤只剩唯一 `.github/workflows/ci.yml`，17 个旧 workflow 确已彻底清出索引。
+2. `.github/workflows/ci.yml` 已完成更新并过 YAML 校验（7 jobs：`ci`, `release-pack`, `desktop-prepare`, `desktop-macos`, `desktop-windows`, `desktop-linux`, `desktop-release`）：
+   - `ci` 阶段已将失效的 `scripts/prepare-ci-bubblewrap.sh`（写死 `0.9.0-1ubuntu0.1` 导致 404）替换为 `sudo apt-get update -q && sudo apt-get install -yq bubblewrap` + `sysctl` 放开 userns + `bwrap` 自检。
+   - 新增 `desktop-linux` job（`ubuntu-24.04` 打包 `AppImage` + `tar.gz`）并接入 `desktop-release`（校验 `dmg`, `zip`, `exe`, `AppImage`, `tar.gz` 与 `SHA256SUMS`）。
+   - 选择 `AppImage` + `tar.gz` 避开 `.deb`（因 `apps/desktop/package.json` 未定义 `author`/`homepage`）；`apps/desktop/scripts/stage-runtime.ts`（L30-31, L152-156）与 `verify-packaged-runtime.ts` 均已确认原生支持 `linux` / `x64`。
 
 ========================================
-四、收尾可选项（由用户决定）
+四、当前工作区状态与收尾待办
 ========================================
-1. 两个原备份目录状态：
-   - package of dsh-workflow(需要内置)（536K, tracked_files=0, 26 行）：未跟踪，可移出仓库备份或删除。
-   - analysis-mode（44K, tracked_files=9, 14 行）：仍被 git 跟踪，实机确认 3 套新预设生效后可按需 git rm -r analysis-mode。
-2. 个人环境提醒：本机 ~/.dsh/cordis.patch.yml 如仍使用旧分析模式，可手动移除已失效的 check-structure-tool.js 行（224/459/689）。
-3. 运行时复验提醒：启动一次 Web/CLI 或 Desktop，确认侧边栏能看到 deepseek-flow 以及预设列表出现「综合分析 / Gemini 综合分析 / GPT 综合分析」三项。
+1. `scripts/ci-workflow.spec.ts`、`scripts/client-build-environment.client.spec.ts`、`apps/desktop/tests/github-release-workflow.spec.ts`（3 files / 10 tests）与 `pnpm run typecheck:desktop` 已全部本地通过，待 `git commit && git push` 触发 GitHub Actions 复跑。
+2. 可选收尾项：
+   - 两个备份目录：`package of dsh-workflow(需要内置)`（未跟踪）与 `analysis-mode`（9 个已跟踪文件）。
+   - 本机 `~/.dsh/cordis.patch.yml` 失效 `check-structure-tool.js` 行（224/459/689）。
+   - 实机启动 Desktop 验证侧边栏 `deepseek-flow` 与 3 套分析预设。
