@@ -5,7 +5,6 @@
 ./.jscpd.json
 ./BRAND_GUIDELINES.md
 ./pnpm-lock.yaml
-./README.en.md
 ./License.md
 ./PLUGIN_CENTER_USAGE.md
 ./knip.json
@@ -262,7 +261,6 @@
 ./python/development.i18n.yaml
 ./python/development.md
 ./python/README.i18n.yaml
-./UPSTREAM_RC8_INTEGRATION_PLAN.md
 ./PLUGIN_CENTER_TEST_PLAN.md
 ./patches
 ./patches/app-builder-lib@26.15.3.patch
@@ -84233,7 +84231,6 @@
 ./extensions/deepseek-flow/src/client/entry.js
 ./BENCHMARK.md
 ./README.md
-./package_download_link_Third_Party.md
 ./tsconfig.host.tsbuildinfo
 ./vitest.snapshot.config.ts
 ./.gitignore
@@ -101013,12 +101010,6 @@
 ./.git
 ./.git/.DS_Store
 ./.git/ORIG_HEAD
-./.git/dsh-hooks
-./.git/dsh-hooks/pre-merge-commit
-./.git/dsh-hooks/prepare-commit-msg
-./.git/dsh-hooks/.dsh-lefthook-owned
-./.git/dsh-hooks/pre-push
-./.git/dsh-hooks/pre-commit
 ./.git/config
 ./.git/objects
 ./.git/objects/95
@@ -101052,6 +101043,8 @@
 ./.git/objects/56/8ebf7a2087be314c95bc4c7d8eb19ba5761612
 ./.git/objects/3d
 ./.git/objects/3d/57e739f3ab4ce8847d013d0158cad512e3e811
+./.git/objects/67
+./.git/objects/67/7c7c75fa3ce6952d63f04b470531281103163e
 ./.git/objects/0b
 ./.git/objects/0b/7e45328bb1102c76e71fc8aa7e8334cc719f9d
 ./.git/objects/0b/82f85bf5361d9eb80204f47977c8a60e3cc2da
@@ -101061,9 +101054,12 @@
 ./.git/objects/93/972103e7c1e764f5debff733bf0203d035f2af
 ./.git/objects/94
 ./.git/objects/94/d2817653dc7c448a916f7a164851fe9abc1573
+./.git/objects/94/8a3b4f8aa1126c1aaae57eda7324f0a44c9733
 ./.git/objects/94/c17e4bd4fb1915ba7122236656cce3325a6d70
 ./.git/objects/0e
 ./.git/objects/0e/768938f7fe59f396317b0aad0a759a7b6f9a96
+./.git/objects/60
+./.git/objects/60/879945ad04875227c49438789ade398f5fdeca
 ./.git/objects/5a
 ./.git/objects/5a/a3d80954123587913bc126dc26d93dd51aa645
 ./.git/objects/5a/e8f61e731040e730f44f0fa20d31971eed52f9
@@ -101097,8 +101093,13 @@
 ./.git/objects/d1/a8e5c5bc4801e77b57ffd720be8479c698f09a
 ./.git/objects/bc
 ./.git/objects/bc/a152c206abe78fea6d1dd9c9f3f379f3f9bdee
+./.git/objects/ae
+./.git/objects/ae/a71c51113b59f3b8ad9db57c39456e97167089
 ./.git/objects/f4
 ./.git/objects/f4/7b4e9f9f93c74f51e6336cf38b1e2f01e0ec9b
+./.git/objects/f4/6ceaba8c018b5d7a58fe044958e0437c488361
+./.git/objects/c7
+./.git/objects/c7/a30ddf61b178920d987970d692dd52d6d992e3
 ./.git/objects/c0
 ./.git/objects/c0/79016ff366b5591524c0df5e2797be4d163d8d
 ./.git/objects/fc
@@ -101182,6 +101183,7 @@
 ./.git/objects/21
 ./.git/objects/21/1e5d26085a02d415835e830d5b26f8dd048fcc
 ./.git/objects/75
+./.git/objects/75/5b6f307d2a18189f4ce0147112c9a9e21e6e39
 ./.git/objects/75/d71f008d36a903e1ce8280dce803af13a96771
 ./.git/objects/75/f3ab834fbfa2ef36bcdee43e685cc3cd753f94
 ./.git/objects/86
@@ -101223,8 +101225,10 @@
 ./.git/objects/54/dc52d43cf39628a2855b9ce9eebc00be794953
 ./.git/objects/3f
 ./.git/objects/3f/8f677c0c6c0bf96091f09c08126e514ae6a405
+./.git/objects/3f/5dd693d9b375b2d593d872847ebf47ce35a2ce
 ./.git/objects/30
 ./.git/objects/30/d6a654980f33da269c347d841472b5d56c76ce
+./.git/objects/30/4e4df4747d065714b80b0fe132b12670dd6760
 ./.git/objects/37
 ./.git/objects/37/2673857c1a61be96513435ed229e89b85be994
 ./.git/objects/08
@@ -101299,12 +101303,16 @@
 ./.git/objects/e6
 ./.git/objects/e6/c02318ef582dcc8c0ca382d07f67fe2d37d7e1
 ./.git/objects/e6/59a64c8ddb886dc04fc792777e594309e11a96
+./.git/objects/f0
+./.git/objects/f0/51def618ca59bd5e6c9982599961166e16e045
 ./.git/objects/e8
 ./.git/objects/e8/4e4039358a192671717e282c793eb2cf318006
 ./.git/objects/fa
 ./.git/objects/fa/56b1bac290e4eec35f7b53d1abc3df95905804
 ./.git/objects/c5
 ./.git/objects/c5/75996e753275f67daaf722f6d6fd60bff56ba3
+./.git/objects/f6
+./.git/objects/f6/4da89250964ec7e2ba6a1eebfeffbbe62963d1
 ./.git/objects/e9
 ./.git/objects/e9/330bfd19e549eac09c74d8ebba3b755c0a1f2f
 ./.git/objects/e7
@@ -101344,6 +101352,8 @@
 ./.git/objects/15
 ./.git/objects/15/7b0e00304942d639b8255cf1ecd8fbae4b0a7c
 ./.git/objects/15/2b43a2a508978fa326a0db5e9d314bbd77994e
+./.git/objects/8c
+./.git/objects/8c/ed4e99c8398c67a85fcb1797c7a4a635d8217a
 ./.git/objects/1d
 ./.git/objects/1d/26b6c033b4fbbded1fb1cfd77dff237fed23f5
 ./.git/objects/1c
@@ -102676,7 +102686,6 @@
 ./apps/cli/src/plugin.ts
 ./apps/cli/src/profile-boot.ts
 ./apps/cli/src/bin.ts
-./CLAUDE.md
 ./vendor
 ./vendor/logger-console
 ./vendor/logger-console/LICENSE
