@@ -141,6 +141,7 @@ function createFixture(names: { main?: string; linked?: string } = {}): Fixture 
     ...process.env,
     CI: 'false',
     GITHUB_ACTIONS: 'false',
+    DSH_ENABLE_LEFTHOOK: '1',
     GIT_AUTHOR_EMAIL: 'hooks@example.test',
     GIT_AUTHOR_NAME: 'Hooks Test',
     GIT_COMMITTER_EMAIL: 'hooks@example.test',

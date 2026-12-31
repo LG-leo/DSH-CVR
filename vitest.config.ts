@@ -46,6 +46,14 @@ const windowsUnsupportedTests = process.platform === 'win32'
     ]
   : []
 
+// CVR omits the upstream docs/ tree; these suites read it directly.
+const cvrDocsDependentTests = [
+  'scripts/project-doc-site.spec.ts',
+  'scripts/translation-prompt.spec.ts',
+  'packages/typert/generator/tests/cordis-catalog.spec.ts',
+]
+const excludedTests = [...windowsUnsupportedTests, ...cvrDocsDependentTests]
+
 const windowsUnsupportedCoveragePackages = process.platform === 'win32'
   ? [...windowsUnsupportedPackages, 'packages/subprocess/*']
   : []
@@ -134,7 +142,7 @@ export default defineConfig({
     setupFiles: ['./scripts/test-invariants.ts'],
     // .tsx: client component specs (jsdom via per-file @vitest-environment pragma).
     include: testIncludes,
-    exclude: windowsUnsupportedTests,
+    exclude: excludedTests,
     // One coverage invocation aggregates both projects. Every suite forks for
     // Node stability; process-bound suites stay separate for inventory control.
     projects: [
@@ -150,7 +158,7 @@ export default defineConfig({
           setupFiles: ['./scripts/test-invariants.ts'],
           include: testIncludes,
           exclude: [
-            ...windowsUnsupportedTests,
+            ...excludedTests,
             ...processBoundTests,
             ...coverageExemptExcludes,
           ],
@@ -165,7 +173,7 @@ export default defineConfig({
           setupFiles: ['./scripts/test-invariants.ts'],
           include: processBoundTests,
           exclude: [
-            ...windowsUnsupportedTests,
+            ...excludedTests,
             ...coverageExemptExcludes,
           ],
         },

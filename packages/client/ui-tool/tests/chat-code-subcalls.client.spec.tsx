@@ -130,6 +130,7 @@ async function bench(snapshot: ConversationSnapshot) {
       : undefined),
     scope: () => ({ get: () => scoped }),
     scopeOf: () => SID,
+    subagentAddress: () => undefined,
     provide: (descriptor: { resolve: (binding: unknown) => { hooks?: Record<string, unknown>; props?: Record<string, unknown> } }) => {
       const contribution = descriptor.resolve(sessionsFake.binding(SID))
       Object.assign(provided.hooks, contribution.hooks ?? {})

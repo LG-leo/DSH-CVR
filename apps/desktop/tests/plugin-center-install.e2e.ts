@@ -28,7 +28,10 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
 })
 
-describe('trusted installation relaunch persistence', () => {
+const supportsPluginMutation = (process.platform === 'darwin' && process.arch === 'arm64')
+  || (process.platform === 'win32' && process.arch === 'x64')
+
+describe.skipIf(!supportsPluginMutation)('trusted installation relaunch persistence', () => {
   it('relaunch without system pnpm retains the exact Bundle projection', async () => {
     const root = await temporaryRoot()
     const home = join(root, 'dsh-home')

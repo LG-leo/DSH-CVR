@@ -87,6 +87,26 @@ type GateExecutor = (gate: Gate) => Promise<GateResult>
 type ResultObserver = (result: GateResult) => void
 
 const root = resolve(import.meta.dirname, '..')
+const CVR_EXCLUDED_DOC_GATE_IDS = new Set([
+  'doc-typecheck',
+  'docs-site-build',
+  'doc-graphs',
+  'markdown-links',
+  'type-equivalence',
+  'cordis-catalog',
+  'client-catalog',
+  'tool-catalog',
+  'config-catalog',
+  'persistence-catalog',
+  'doc-refs',
+  'package-readme-model-experience',
+  'translation-pairing',
+  'translation-prompt',
+  'doc-budgets',
+  'docs-site-projection',
+  'module-graph',
+  'windows-site',
+])
 if (import.meta.main) {
   process.exitCode = await main(process.argv.slice(2))
 }
@@ -198,12 +218,31 @@ function pnpmExec(id: string, args: string[], options: Partial<Gate> = {}): Gate
   }
 }
 
+function withoutCvrDocsGates(gates: Gate[]): Gate[] {
+  return gates
+    .filter(gate => !CVR_EXCLUDED_DOC_GATE_IDS.has(gate.id))
+    .map(gate => {
+      const needs = gate.needs?.filter(id => !CVR_EXCLUDED_DOC_GATE_IDS.has(id))
+      const after = gate.after?.filter(id => !CVR_EXCLUDED_DOC_GATE_IDS.has(id))
+      return {
+        ...gate,
+        ...(needs === undefined || needs.length === 0 ? {} : { needs }),
+        ...(after === undefined || after.length === 0 ? {} : { after }),
+      }
+    })
+}
+
 /**
- * Construct the complete gate list for a named aggregate.
+ * Construct the CVR gate list for a named aggregate, excluding docs-only gates.
  * @param selected - aggregate mode to construct.
  * @returns the aggregate's gate graph.
  */
 export function gatesForMode(selected: Mode): Gate[] {
+  return withoutCvrDocsGates(gatesForModeUnfiltered(selected))
+}
+
+/** Construct the upstream gate list before CVR exclusions. */
+function gatesForModeUnfiltered(selected: Mode): Gate[] {
   switch (selected) {
     case 'ci-primary':
       return ciPrimaryGates()

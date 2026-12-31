@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { readFile, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -14,6 +15,20 @@ import type {} from '../src/index.ts'
 const repositoryRoot = fileURLToPath(new URL('../../../..', import.meta.url))
 const fixtureDirectory = dirname(fileURLToPath(new URL('../package.json', import.meta.url)))
 const skillFixtureDirectory = join(repositoryRoot, 'packages/examples/plugin-center-skill-fixture')
+const packageTargets = {
+  '@deepseek-ai/dsh-plugin-center-fixture': fixtureDirectory,
+  '@deepseek-ai/dsh-plugin-center-skill-fixture': skillFixtureDirectory,
+  '@deepseek-ai/dsh-client-modules': join(repositoryRoot, 'packages/client/modules'),
+  '@deepseek-ai/dsh-skill': join(repositoryRoot, 'packages/skill/skill'),
+  '@deepseek-ai/dsh-host-plugin-inventory': join(repositoryRoot, 'packages/host/plugin-inventory'),
+}
+// The Loader resolves these package symlinks through exports that point at lib/.
+// A source-only checkout cannot boot the real profile without those artifacts.
+const hasBuiltProfileArtifacts = [
+  ...Object.values(packageTargets).map(target => join(target, 'lib/index.js')),
+  join(fixtureDirectory, 'lib/client.js'),
+  join(repositoryRoot, 'packages/client/modules/lib/client.js'),
+].every(path => existsSync(path))
 const roots: string[] = []
 
 async function linkPackage(profile: string, packageName: string, target: string): Promise<void> {
@@ -27,7 +42,7 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
 })
 
-describe('Plugin Center reviewed fixture real profile activation', () => {
+describe.skipIf(!hasBuiltProfileArtifacts)('Plugin Center reviewed fixture real profile activation', () => {
   it('boots Bundle patches and exposes joined Host, client, and Skill evidence', async () => {
     const home = join(tmpdir(), `dsh-plugin-fixture-${process.pid}-${String(roots.length)}`)
     roots.push(home)
@@ -50,13 +65,6 @@ describe('Plugin Center reviewed fixture real profile activation', () => {
       },
     }, null, 2)}\n`)
     await writeFile(join(profile, 'cordis.patch.yml'), '[]\n')
-    const packageTargets = {
-      '@deepseek-ai/dsh-plugin-center-fixture': fixtureDirectory,
-      '@deepseek-ai/dsh-plugin-center-skill-fixture': skillFixtureDirectory,
-      '@deepseek-ai/dsh-client-modules': join(repositoryRoot, 'packages/client/modules'),
-      '@deepseek-ai/dsh-skill': join(repositoryRoot, 'packages/skill/skill'),
-      '@deepseek-ai/dsh-host-plugin-inventory': join(repositoryRoot, 'packages/host/plugin-inventory'),
-    }
     for (const [packageName, target] of Object.entries(packageTargets)) {
       await linkPackage(profile, packageName, target)
     }
