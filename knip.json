@@ -30,6 +30,23 @@
     "@yarnpkg/cli-dist",
     "lightningcss"
   ],
+  "ignoreIssues": {
+    "packages/context/file-reference/package.json": [
+      "dependencies"
+    ],
+    "packages/context/session-reference/package.json": [
+      "dependencies"
+    ],
+    "packages/extensions/cordis-host-runner/package.json": [
+      "dependencies"
+    ],
+    "packages/interaction/commands/package.json": [
+      "dependencies"
+    ],
+    "packages/examples/plugin-center-fixture/package.json": [
+      "devDependencies"
+    ]
+  },
   "workspaces": {
     ".": {
       "entry": [
@@ -665,9 +682,6 @@
     "packages/examples/plugin-center-fixture": {
       "project": [
         "src/**/*.{ts,tsx}"
-      ],
-      "ignoreDependencies": [
-        "@deepseek-ai/dsh-host-plugin-inventory"
       ]
     },
     "packages/examples/plugin-center-skill-fixture": {

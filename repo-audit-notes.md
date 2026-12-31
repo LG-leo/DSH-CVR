@@ -7,6 +7,9 @@
 1. README.md：测试命令改为 bash 代码块，并补齐文件末尾换行。
 2. scripts/run-gates.ts：从 docSyncLeafGates 移除 translation-pairing；scripts/run-gates.spec.ts 同步更新。现有 .zh.md 与 .i18n.yaml 均未删除或修改。
 3. 验证：pnpm exec vitest run scripts/run-gates.spec.ts（52 tests passed）、pnpm run verify-md-wrap、pnpm run check:ci:static（19/19）和 git diff --check 均通过。
+4. knip CI 差异：7e2af6f5 删除 ignoreDependencies 后，clean CI 无 lib 会报告 unused dependencies，而本地有 lib 会掩盖。
+5. knip.json：为 5 个 package.json 增加 ignoreIssues，覆盖 generated Typert faces 和 TSX automatic JSX runtime 的依赖可见性差异；plugin-center-fixture 原 ignoreDependencies 改由 ignoreIssues 统一覆盖。
+6. 验证：临时隐藏相关 lib 后 pnpm exec knip --treat-config-hints-as-errors 通过并恢复 lib；pnpm run check:ci:static 19/19 通过。
 
 剩余问题：
 - docs/ 整目录缺失，导致 docs:build 和 check:ci 的文档门禁失败；check:ci:static 已通过，因为其已过滤文档相关门禁。
