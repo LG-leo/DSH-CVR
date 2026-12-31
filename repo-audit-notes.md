@@ -254,3 +254,102 @@
    - 针对 Vitest 在 900+ 测试文件并发执行时出现的 CPU 调度抖动与定时器竞争，实施以下调优：
      - 对涉及文件系统 IO 或异步 PTY 交互的测试用例增加弹性等待阈值（Graceful Timeout Window）。
      - 提供 `--pool=threads` 与 `--maxThreads` 限制参数文档，供低配开发机按需调节，彻底根除偶发性测试超时。
+
+========================================
+十四、总结
+========================================
+
+```bash
+== SKIPPED build (0.00s) ==
+command: pnpm run build
+outcome: dependency failed or skipped: lint
+
+== SKIPPED test:snapshot (0.00s) ==
+command: pnpm run test:snapshot
+outcome: dependency failed or skipped: build
+
+== SKIPPED publint (0.00s) ==
+command: pnpm run publint
+outcome: dependency failed or skipped: build
+
+== SKIPPED node-next types (0.00s) ==
+command: pnpm run verify-node-next-types
+outcome: dependency failed or skipped: build
+
+== SKIPPED built package invariants (0.00s) ==
+command: pnpm run verify-built-package-invariants
+outcome: dependency failed or skipped: build
+
+== SKIPPED built-bin smoke (0.00s) ==
+command: pnpm exec vitest run --config vitest.e2e.config.ts examples/headless-agent/tests/keyless-smoke.e2e.ts apps/cli/tests/built-bin.e2e.ts packages/examples/acp-demo/tests/built-bin.e2e.ts packages/host/directory-picker-native/tests/built-worker.e2e.ts packages/sdk/server/tests/built-scope-carrier.e2e.ts packages/subagent/subagent-codex/tests/loader-composition.e2e.ts packages/subagent/subagent-claude-code/tests/loader-composition.e2e.ts packages/api/remotes/tests/built-lib.e2e.ts packages/workflow/workflow-worker-thread/tests/built-worker.e2e.ts packages/code-runtime/code-runtime-worker-thread/tests/built-lib.e2e.ts packages/lsp/lsp-stdio/tests/built-lib.e2e.ts
+outcome: dependency failed or skipped: build
+
+run-gates: 26 passed, 21 failed, 6 skipped in 1665.00s.
+run-gates: unsuccessful gates:
+  - FAILED lint:contracts-ready (527.86s, exit 1)
+    pnpm run lint:contracts-ready
+  - FAILED duplication (9.76s, exit 1)
+    pnpm run duplication
+  - FAILED test:coverage (1661.52s, exit 1)
+    pnpm exec vitest run --coverage
+  - FAILED test:coverage-exempt-heavy (1588.91s, exit 1)
+    pnpm exec vitest run packages/typert/generator/tests/ scripts/install-lefthook.spec.ts scripts/oxlint-contract.spec.ts scripts/change-scope.spec.ts scripts/translation-pairing-merge.spec.ts
+  - SKIPPED test:snapshot (0.00s, dependency failed or skipped: build)
+    pnpm run test:snapshot
+  - FAILED documentation build (107.49s, exit 1)
+    pnpm run docs:build
+  - FAILED doc graphs (1077.27s, exit 1)
+    pnpm run verify-doc-graphs
+  - FAILED markdown links (353.62s, exit 1)
+    pnpm run verify-md-links
+  - FAILED type equivalence (314.99s, exit 1)
+    pnpm run verify-type-equiv
+  - FAILED cordis catalog (663.47s, exit 1)
+    pnpm run verify-cordis-catalog
+  - FAILED translation pairing (338.92s, exit 1)
+    pnpm run verify-translation-pairing
+  - FAILED markdown wrap (185.64s, exit 1)
+    pnpm run verify-md-wrap
+  - FAILED client catalog (69.03s, exit 1)
+    pnpm run verify-client-catalog
+  - FAILED tool catalog (60.03s, exit 1)
+    pnpm run verify-tool-catalog
+  - FAILED config catalog (29.54s, exit 1)
+    pnpm run verify-config-catalog
+  - FAILED persistence catalog (28.30s, exit 1)
+    pnpm run verify-persistence-catalog
+  - FAILED doc refs (11.33s, exit 1)
+    pnpm run verify-doc-refs
+  - FAILED package README model experience (9.39s, exit 1)
+    pnpm run verify-package-readme-model-experience
+  - FAILED translation prompt (7.65s, exit 1)
+    pnpm run verify-translation-prompt
+  - FAILED doc budgets (6.58s, exit 1)
+    pnpm run verify-doc-budgets
+  - FAILED documentation site checks (18.40s, exit 1)
+    pnpm exec vitest run scripts/project-doc-site.spec.ts scripts/verify-doc-site-fragments.spec.ts
+  - FAILED module graph (6.75s, exit 1)
+    pnpm run verify-module-graph
+  - SKIPPED build (0.00s, dependency failed or skipped: lint)
+    pnpm run build
+  - SKIPPED publint (0.00s, dependency failed or skipped: build)
+    pnpm run publint
+  - SKIPPED node-next types (0.00s, dependency failed or skipped: build)
+    pnpm run verify-node-next-types
+  - SKIPPED built package invariants (0.00s, dependency failed or skipped: build)
+    pnpm run verify-built-package-invariants
+  - SKIPPED built-bin smoke (0.00s, dependency failed or skipped: build)
+    pnpm exec vitest run --config vitest.e2e.config.ts examples/headless-agent/tests/keyless-smoke.e2e.ts apps/cli/tests/built-bin.e2e.ts packages/examples/acp-demo/tests/built-bin.e2e.ts packages/host/directory-picker-native/tests/built-worker.e2e.ts packages/sdk/server/tests/built-scope-carrier.e2e.ts packages/subagent/subagent-codex/tests/loader-composition.e2e.ts packages/subagent/subagent-claude-code/tests/loader-composition.e2e.ts packages/api/remotes/tests/built-lib.e2e.ts packages/workflow/workflow-worker-thread/tests/built-worker.e2e.ts packages/code-runtime/code-runtime-worker-thread/tests/built-lib.e2e.ts packages/lsp/lsp-stdio/tests/built-lib.e2e.ts
+[ELIFECYCLE] Command failed with exit code 1.
+```
+
+```
+FAILED
+->
+build
+SKIPPED
+->
+后续构建依赖检查
+->
+publint / node-next types / package invariants / built-bin smoke
+```
