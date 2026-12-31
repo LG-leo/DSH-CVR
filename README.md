@@ -4,17 +4,20 @@
 
 1. DSH-CVR.txt — 254,790 行（28.65 MB；其中 157,034 行是 node_modules、969 行是 .git，其余 96,787 行）
 2. DSH-tauri-example-.txt — 38,258 行（2.99 MB；其中 .git 693 行）
-3. DSHU--example-.txt — 32,110 行（1.80 MB；其中 .git 45 行）
-4. deepseek-harness-desktop.txt — 6,492 行（0.32 MB；其中 .git 44 行）
-5. deepseek-harness-studio.txt — 9,763 行（0.56 MB；其中 .git 44 行）
+3. deepseek-harness-studio.txt — 9,763 行（0.56 MB；其中 .git 44 行）
 
 - 改完之后（根据studio进行修改）: 9.8MB (txt)
 
 === 1. ROOT node_modules TREE SIZE ===
+
 node_modules lines=81350 bytes=8.06 MB
+
 === 2. ALL NON-node_modules TREE SIZE (with lib/) ===
+
 with-lib lines=17011 bytes=0.96 MB
+
 === 3. CLEAN SOURCE TREE (skip .git, node_modules, built */lib) ===
+
 clean-src lines=9931 bytes=0.57 MB
 
 ## 来源：
