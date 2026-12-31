@@ -42,11 +42,12 @@ export function uniqueEntries(result: CatalogListResult): readonly CatalogSummar
  * @param options - the refresh callback, current query criteria, and view setter.
  * @returns the retry action to bind to a refresh or retry control.
  */
-export function catalogRetry({ refresh, criteria, setView }: {
+export function catalogRetry(options: {
   readonly refresh: (query: CatalogListQuery) => Promise<CatalogListResult>
   readonly criteria: CatalogListQuery
   readonly setView: (view: CatalogViewState) => void
 }): () => void {
+  const { refresh, criteria, setView } = options
   return (): void => {
     setView({ status: 'loading' })
     void Promise.resolve().then(() => refresh(criteria)).then(
@@ -65,7 +66,7 @@ export function catalogRetry({ refresh, criteria, setView }: {
  *   and the page policies for reload posture, refresh skipping, and refresh completion.
  * @returns the catalog view state and the retry action.
  */
-export function useCatalogLoader({ available, list, refresh, criteria, revision, resetToLoading, skipBackgroundRefresh, onRefreshed }: {
+export function useCatalogLoader(options: {
   readonly available: boolean
   readonly list: (query: CatalogListQuery) => Promise<CatalogListResult>
   readonly refresh: (query: CatalogListQuery) => Promise<CatalogListResult>
@@ -81,6 +82,7 @@ export function useCatalogLoader({ available, list, refresh, criteria, revision,
   readonly view: CatalogViewState
   readonly retry: () => void
 } {
+  const { available, list, refresh, criteria, revision, resetToLoading, skipBackgroundRefresh, onRefreshed } = options
   const [view, setView] = useState<CatalogViewState>({ status: 'loading' })
   const initialRefreshStarted = useRef(false)
   useEffect(() => {
@@ -118,7 +120,7 @@ export function useCatalogLoader({ available, list, refresh, criteria, revision,
  * @param options - availability, the list callback, and the revision that retriggers the load.
  * @returns the list state, the catalog-row index, and the reload action.
  */
-export function useInstalledPlugins({ available, listInstalled, revision }: {
+export function useInstalledPlugins(options: {
   readonly available: boolean
   readonly listInstalled: () => Promise<InstalledPluginListResult>
   readonly revision: number
@@ -127,6 +129,7 @@ export function useInstalledPlugins({ available, listInstalled, revision }: {
   readonly items: ReadonlyMap<string, InstalledPluginProjection>
   readonly reload: () => void
 } {
+  const { available, listInstalled, revision } = options
   const [state, setState] = useState<InstalledViewState>({ status: 'loading' })
   useEffect(() => {
     if (!available) return
@@ -162,7 +165,7 @@ export function useInstalledPlugins({ available, listInstalled, revision }: {
  * @param options - availability, operation callbacks, and the dialog predicate.
  * @returns the operation state, dialog visibility, failure flag, and their setters.
  */
-export function useOperationObserver({ available, getOperation, onOperationState, opensDialog }: {
+export function useOperationObserver(options: {
   readonly available: boolean
   readonly getOperation: () => Promise<PluginOperationSnapshot | null>
   readonly onOperationState: (listener: (operation: PluginOperationSnapshot) => void) => () => void
@@ -175,6 +178,7 @@ export function useOperationObserver({ available, getOperation, onOperationState
   readonly operationRequestFailed: boolean
   readonly setOperationRequestFailed: Dispatch<SetStateAction<boolean>>
 } {
+  const { available, getOperation, onOperationState, opensDialog } = options
   const [operation, setOperation] = useState<PluginOperationSnapshot | null>(null)
   const [operationDialogOpen, setOperationDialogOpen] = useState(false)
   const [operationRequestFailed, setOperationRequestFailed] = useState(false)
@@ -209,7 +213,7 @@ export function useOperationObserver({ available, getOperation, onOperationState
  * dropping late results unless `isCurrent` still holds.
  * @param options - the check callback, entry identity, currency guard, and result handlers.
  */
-export function preflightInstallCompatibility({ checkCompatibility, entry, isCurrent, onDecision, onError }: {
+export function preflightInstallCompatibility(options: {
   readonly checkCompatibility: (request: {
     readonly pluginId: string
     readonly version: string
@@ -220,6 +224,7 @@ export function preflightInstallCompatibility({ checkCompatibility, entry, isCur
   readonly onDecision: (decision: CompatibilityDecision) => void
   readonly onError: () => void
 }): void {
+  const { checkCompatibility, entry, isCurrent, onDecision, onError } = options
   void Promise.resolve().then(() => checkCompatibility({
     pluginId: entry.pluginId,
     version: entry.version,
