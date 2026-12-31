@@ -2,6 +2,18 @@
 维护规则：每次收到新的本地命令输出后重写本文件；已证实错误或过时的结论直接删除，仅保留当前有证据支撑的判断。
 
 ========================================
+本次修改记录（2026-12-31）
+========================================
+1. README.md：测试命令改为 bash 代码块，并补齐文件末尾换行。
+2. scripts/run-gates.ts：从 docSyncLeafGates 移除 translation-pairing；scripts/run-gates.spec.ts 同步更新。现有 .zh.md 与 .i18n.yaml 均未删除或修改。
+3. 验证：pnpm exec vitest run scripts/run-gates.spec.ts（52 tests passed）、pnpm run verify-md-wrap、pnpm run check:ci:static（19/19）和 git diff --check 均通过。
+
+剩余问题：
+- docs/ 整目录缺失，导致 docs:build 和 check:ci 的文档门禁失败；check:ci:static 已通过，因为其已过滤文档相关门禁。
+- duplication 仍报告 29 处克隆（361 重复行 / 0.12%），尚未处理。
+- 直接运行 pnpm run verify-translation-pairing 仍会执行检查；本次只从 run-gates 的自动门禁列表移除，脚本本身未改。若希望直接命令也不强制，需要再增加 CVR/英文单语模式或显式禁用。
+
+========================================
 一、已完成并实锤验证（主线收口）
 ========================================
 1. 0.4.0-alpha.1 残留与死文件清理已落盘提交

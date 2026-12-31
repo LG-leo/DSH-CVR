@@ -33,15 +33,27 @@
 ---
 
 # 测试：
+
+```bash
 pnpm run check:ci:static
 pnpm run knip
+```
 
 ## 运行带有正确环境变量的 Lefthook 单测
+
+```bash
 DSH_ENABLE_LEFTHOOK=1 pnpm vitest run scripts/install-lefthook.spec.ts
+```
 
 ## 运行全量类型检查与测试
+
+```bash
 pnpm run typecheck
 pnpm run test
+```
 
 ## 运行完整 CI 门禁检查
+
+```bash
 pnpm run check:ci
+```
