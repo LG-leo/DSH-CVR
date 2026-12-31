@@ -126,6 +126,8 @@
 ./python/development.i18n.yaml
 ./python/development.md
 ./python/README.i18n.yaml
+./.sessions
+./.sessions/session-query.db
 ./dist
 ./dist/.DS_Store
 ./PLUGIN_CENTER_TEST_PLAN.md
@@ -135,6 +137,7 @@
 ./tsconfig.base.client.json
 ./CONTRIBUTING.zh.md
 ./.oxlintrc.json
+./repo-audit-notes.md
 ./vitest.web.config.ts
 ./website
 ./website/.DS_Store
@@ -2601,7 +2604,6 @@
 ./analysis-mode/dsh-ds-analysis-mode/restrict.js
 ./analysis-mode/dsh-ds-analysis-mode/package.json
 ./.rgignore
-./repo-audit-notes.txt
 ./.editorconfig
 ./extensions
 ./extensions/.DS_Store
@@ -16131,6 +16133,7 @@
 ./.git/objects/3e/ead589cf16c7f47d87b87701fa5a4fa411d52a
 ./.git/objects/3e/cb9e1f5296a2b3933d44d81939fa834bc55c93
 ./.git/objects/50
+./.git/objects/50/6fded8678d351ccf505998b91b784a0f6d47f3
 ./.git/objects/50/16dd0fde4cca2e9c5bda286af84a805d180d13
 ./.git/objects/50/2e017103138f626972b84f7986f9364ae806f7
 ./.git/objects/50/44b3d15f2b884cad0a84a211c25f59d83206a8
@@ -16138,6 +16141,7 @@
 ./.git/objects/68/2a9ba55276d2acf7f376387d647cb4adac8a83
 ./.git/objects/57
 ./.git/objects/57/6cc3cf93a701a0b283a937430d53076e4d2106
+./.git/objects/57/6f20dc13f9d4fd4a064fc9956db53fe90b6cc4
 ./.git/objects/57/af157ae7b8850d02b30b416d2be2c5ab87eb7f
 ./.git/objects/57/4065af262921e280945ba3eff5aad645277478
 ./.git/objects/3b
@@ -16159,6 +16163,7 @@
 ./.git/objects/56
 ./.git/objects/56/df68382553b69f342bf74a8abd1dccf9e93112
 ./.git/objects/56/8ebf7a2087be314c95bc4c7d8eb19ba5761612
+./.git/objects/56/2817f133420e2b147e44a3d874c6b613f43a27
 ./.git/objects/56/5c98e23cdd54ad1995a1eebcace3959cdf1346
 ./.git/objects/3d
 ./.git/objects/3d/cc6997e2caeb02a3a10962dbb7e140303cd2b2
@@ -16234,6 +16239,8 @@
 ./.git/objects/d1
 ./.git/objects/d1/84568874201827883cb7a49dbf328a0778a3dd
 ./.git/objects/d1/a8e5c5bc4801e77b57ffd720be8479c698f09a
+./.git/objects/d6
+./.git/objects/d6/742b5d5b94979ec865ab39eb69c78df6d88f65
 ./.git/objects/bc
 ./.git/objects/bc/a152c206abe78fea6d1dd9c9f3f379f3f9bdee
 ./.git/objects/ae
@@ -16241,6 +16248,7 @@
 ./.git/objects/d8
 ./.git/objects/d8/f8fd3b15487bd7919ae722c3bb34f4760da3e0
 ./.git/objects/f4
+./.git/objects/f4/0098b386d8f76de6cffa0d631818a24356d81c
 ./.git/objects/f4/7b4e9f9f93c74f51e6336cf38b1e2f01e0ec9b
 ./.git/objects/f4/c0678d2611ffab97d541e273d608a16a9e1938
 ./.git/objects/f4/634cf2987c09122af37d5e776e0c98be32e8d7
@@ -16287,11 +16295,14 @@
 ./.git/objects/4e/9c38013372db8c5e57f4fb827a6ccc27b61c98
 ./.git/objects/18
 ./.git/objects/18/59cbcb9ec404514de4a346d5c9d080c853bbde
+./.git/objects/18/34136a3dbc4238d0fe8cb3f142f4e2d989955d
 ./.git/objects/18/e47d82dcdedcd4038825a4bb553c17993f177f
+./.git/objects/18/34fc3b0a209c25081d13bea675de8bccddc66f
 ./.git/objects/18/e21d7d74a54fc8926e2d6ed6111de4eeba19f9
 ./.git/objects/27
 ./.git/objects/27/abb50d3cafbd4e25ee13b0eaa6c029d4bbabea
 ./.git/objects/4b
+./.git/objects/4b/bfa610b035ef2eae4f298a262d95ce34893527
 ./.git/objects/4b/dbb356351d6c4b76212cb6070476927b998607
 ./.git/objects/pack
 ./.git/objects/pack/pack-4ff77f4f25e9f66335b131660513199ae5a81ab7.idx
@@ -16324,6 +16335,7 @@
 ./.git/objects/42/39f39903a593639d3f0978fd74c83405699dd7
 ./.git/objects/42/13b84d73b4c9b7621f8ff2270267e85f6a3206
 ./.git/objects/45
+./.git/objects/45/ca1f9f49cd3a4731073419e1fb9e4a0d02f9b1
 ./.git/objects/45/350d7b356397c5966904ee6f6a730c21590ef8
 ./.git/objects/45/8715111342bbe5097260397159a46ddb8fc879
 ./.git/objects/73
@@ -16341,11 +16353,15 @@
 ./.git/objects/74/d997d21c0d3c8db7d9b8c1a12524bc8806afa1
 ./.git/objects/1a
 ./.git/objects/1a/7882eaf6abce6dc8e93f336e69fc33e76399c8
+./.git/objects/17
+./.git/objects/17/3d67ef7c3a2c59f67963949c538f1caaee1c8c
 ./.git/objects/7b
 ./.git/objects/7b/66ae77b3eb6a04e219eb66f875895409cc0ae2
 ./.git/objects/7b/4008b36a483dcc7d292d719ffb41d2ea8cd5e6
 ./.git/objects/8f
 ./.git/objects/8f/f3316429a70bd319d5217b9c30f4c21a83144a
+./.git/objects/7e
+./.git/objects/7e/2af6f5a1808e69c35459b7d3f570c47b25198a
 ./.git/objects/10
 ./.git/objects/10/f0288ab7ab9b7ef753975f1950e44a979e30a6
 ./.git/objects/19
@@ -16359,6 +16375,8 @@
 ./.git/objects/75/5b6f307d2a18189f4ce0147112c9a9e21e6e39
 ./.git/objects/75/d71f008d36a903e1ce8280dce803af13a96771
 ./.git/objects/75/f3ab834fbfa2ef36bcdee43e685cc3cd753f94
+./.git/objects/81
+./.git/objects/81/26a83598baadeaa736ba7c617ad9ce85c4e647
 ./.git/objects/86
 ./.git/objects/86/44f1e89b3985ad14c009c0f6454a7ea698d342
 ./.git/objects/72
@@ -16382,6 +16400,8 @@
 ./.git/objects/38/10ef14d9bb9b90dfd24dbc02d0b785a8b0547f
 ./.git/objects/00
 ./.git/objects/00/734afb956e5399a8208ce2bb7e26cb90c5d7e7
+./.git/objects/6e
+./.git/objects/6e/e1ae514b59beeccb03fa59d9f52a5e35218a7a
 ./.git/objects/9a
 ./.git/objects/9a/2f4154509510214e941d56f771a0eac3a09354
 ./.git/objects/9a/c7ac07d4ee3a1d7b4bb1e4479feb47dcf68436
@@ -16410,6 +16430,7 @@
 ./.git/objects/98
 ./.git/objects/98/1e0a6105720dc0c31ffa64f537b9f302626861
 ./.git/objects/53
+./.git/objects/53/3c6ff2f2ada2e86c9e0bcf35011da0bf1844a3
 ./.git/objects/53/386966374f42f2e90c425dd6efad3b6bedf801
 ./.git/objects/3f
 ./.git/objects/3f/8f677c0c6c0bf96091f09c08126e514ae6a405
@@ -16424,8 +16445,10 @@
 ./.git/objects/08
 ./.git/objects/08/892d42f3e83c5fbcc65c1d9f92e9254dda342c
 ./.git/objects/6d
+./.git/objects/6d/59aae58b4890c5f7a44896192d51378eeb8c00
 ./.git/objects/6d/91cf1c744cb43185b85ad95c583c352c6c9327
 ./.git/objects/01
+./.git/objects/01/d48eb6509fdd3922cfc98bb9ffecf7f7640efc
 ./.git/objects/01/aa8d26bd330e7ba3115642e1e217ac6c73a25a
 ./.git/objects/06
 ./.git/objects/06/0bb8de8c0c14ba8d7570fc92b5a380c03e5a7d
@@ -16517,6 +16540,7 @@
 ./.git/objects/c4/a8653d7b323f4bafd58ad72fbdffa016fb2c96
 ./.git/objects/ea
 ./.git/objects/ea/436cfcb80545cc0ea89b8aa60e869a03c21977
+./.git/objects/ea/3305d66cc85f01dfa77534193425318e9f4c91
 ./.git/objects/ea/982ab7c6f8707b30f96f3398e00ad73a4e7f9c
 ./.git/objects/e1
 ./.git/objects/e1/55bd237c8144ba313c28037f1e3addf64bfa9f
@@ -16545,6 +16569,7 @@
 ./.git/objects/e7/12d49447597affd22625db76ddbd0fce6cd788
 ./.git/objects/f8
 ./.git/objects/f8/0d8dd2b6a57cd176f86f7edf759dc3918754b5
+./.git/objects/f8/34b0fe57c579b23cf387d8d189b4eba40a808c
 ./.git/objects/f8/9a2e102a0a38171febee7b1c0d2faaf7f412a1
 ./.git/objects/ce
 ./.git/objects/ce/f89487367120f4e370cac7c040d1391fc5b714
@@ -16566,6 +16591,7 @@
 ./.git/objects/83/db682467c1e6f61638808827903f42fad22966
 ./.git/objects/83/8d7e7e556cd052fa396ab91e68e2da09edb673
 ./.git/objects/83/9d5e953d556d882c12ec0e870503e4f003dbad
+./.git/objects/83/ca654d77490945f9337b53d0b20fa720a5ba62
 ./.git/objects/1b
 ./.git/objects/1b/3002664f91c7010dacb12ef12c2b93598266e5
 ./.git/objects/1b/f15a6559a13671eedab5b350e7a8707bb8fe9f
@@ -16596,14 +16622,18 @@
 ./.git/objects/15/2b43a2a508978fa326a0db5e9d314bbd77994e
 ./.git/objects/8c
 ./.git/objects/8c/ed4e99c8398c67a85fcb1797c7a4a635d8217a
+./.git/objects/8c/144e929561d892f4f7228a28c3c0bcaa50109f
 ./.git/objects/1d
 ./.git/objects/1d/26b6c033b4fbbded1fb1cfd77dff237fed23f5
 ./.git/objects/1d/093f975d4914c156ee92136ca27e79ed45bb5d
+./.git/objects/71
+./.git/objects/71/084a9cd56e94d6e406a127c75d516f01380fe4
 ./.git/objects/1c
 ./.git/objects/1c/5799ac0ef528ae2cb9b74467f1351d1ddc54fc
 ./.git/objects/1c/b99bbf75311754fe13e825398bc9bc9bd54d5c
 ./.git/objects/82
 ./.git/objects/82/5a6224dd4767d64dd4896efc8737543f2c7505
+./.git/objects/82/8dd365fa96faf9a5eca851b8fab8c94a134b23
 ./.git/objects/82/7e2750ae4cf026d89ad7be1f99727162c7ff9f
 ./.git/objects/82/03d84300c999c7e311b036f95eeefaca25f67e
 ./.git/objects/82/22140594971ecb9a8a0bfaa24131d09f1e95bf
@@ -16613,6 +16643,7 @@
 ./.git/objects/2e
 ./.git/objects/2e/723f6905a383702fb112f0ab228169ba619be0
 ./.git/objects/2e/30c7311e29ab5e7856ebe61626ecf3846baa77
+./.git/objects/2e/8a396773b4c00c4f7cf544a99520b33219970a
 ./.git/objects/47
 ./.git/objects/47/1e8509f170e6585cbdb52d294cced77c542d3e
 ./.git/objects/47/486d6e7df215a640b6a1e81848888174c9ee3d
@@ -16621,6 +16652,8 @@
 ./.git/objects/13/1f1a44ab02811f6125449c71d5c47e251b2169
 ./.git/objects/13/c4335848833440b9473fd5a6115357e23a52e1
 ./.git/objects/13/64558b49025cda91c47aa29ba0e534ff661646
+./.git/objects/7f
+./.git/objects/7f/0882025b10d5585438eb9c5c84b4c81eb09f2b
 ./.git/objects/7a
 ./.git/objects/7a/ca291bc9aa65bdbdeba9505a1d069d814e0a66
 ./.git/objects/7a/ef73f89f8466f25b7a671f45069a3c55531736
