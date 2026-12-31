@@ -31,3 +31,17 @@
 1. - System.Text.Json 11.0.0 出现了 NU1903 高危漏洞警告。<windows><官方自带>
 
 ---
+
+# 测试：
+pnpm run check:ci:static
+pnpm run knip
+
+## 运行带有正确环境变量的 Lefthook 单测
+DSH_ENABLE_LEFTHOOK=1 pnpm vitest run scripts/install-lefthook.spec.ts
+
+## 运行全量类型检查与测试
+pnpm run typecheck
+pnpm run test
+
+## 运行完整 CI 门禁检查
+pnpm run check:ci
