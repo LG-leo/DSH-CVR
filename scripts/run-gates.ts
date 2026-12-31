@@ -375,18 +375,35 @@ function runningNodeMajor(): number {
 }
 
 function ciStaticGates(options: { ownsBuild: boolean }): Gate[] {
+  if (!options.ownsBuild) {
+    // DSH-CVR omits upstream docs/ and PR base refs; keep all doc-independent static gates active.
+    const docIndependentIds = new Set([
+      'mermaid',
+      'scoped-events',
+      'markdown-wrap',
+      'export-jsdoc',
+      'public-repository-links',
+      'package-paths',
+      'config-source-ownership',
+      'agent-note-classification',
+      'agent-note-format',
+      'skill-invocation-metadata',
+      'package-readme-limitations',
+    ])
+    return [
+      ...ciSharedStaticGates(),
+      ...docSyncLeafGates({ includeDocTypecheck: false }).filter(gate => docIndependentIds.has(gate.id)),
+      pnpmScript('knip', 'knip'),
+    ]
+  }
   return [
     ...ciSharedStaticGates(),
-    ...options.ownsBuild ? [ciBuildGate()] : [],
+    ciBuildGate(),
     ...docSyncLeafGates({
-      includeDocTypecheck: options.ownsBuild,
-      ...options.ownsBuild
-        ? {
-          docTypecheckNeeds: ['build'],
-          docTypecheckEnv: { DSH_DOC_TYPECHECK_USE_BUILD_OUTPUT: '1' },
-          docTypecheckScript: 'doc-typecheck:contracts-ready',
-        }
-        : {},
+      includeDocTypecheck: true,
+      docTypecheckNeeds: ['build'],
+      docTypecheckEnv: { DSH_DOC_TYPECHECK_USE_BUILD_OUTPUT: '1' },
+      docTypecheckScript: 'doc-typecheck:contracts-ready',
       docsBuildScript: 'docs:build:mpa',
     }),
     pnpmScript('module-graph', 'verify-module-graph', { label: 'module graph' }),
