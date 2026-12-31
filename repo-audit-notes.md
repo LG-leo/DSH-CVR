@@ -38,7 +38,7 @@
 剩余问题：
 - 直接运行 docs:build 或 verify-translation-pairing 仍会因缺失 docs/ 失败；CVR aggregate 已排除相关 gate，但未提供英文单语模式。
 - packages/terminal/terminal-bash/tests/local.spec.ts 和 packages/shell/tool-pwsh-persistent/tests/loader-composition.spec.ts 的 pwsh 失败尚未在 Linux isolated 环境复现，暂不改代码。
-- duplication 仍报告 29 处克隆（361 重复行 / 0.12%），尚未处理。
+- duplication 仍报告 29 处克隆（361 重复行 / 0.12%），尚未处理。（仅影响门禁）
 - 直接运行 pnpm run verify-translation-pairing 仍会执行检查；本次只从 run-gates 的自动门禁列表移除，脚本本身未改。若希望直接命令也不强制，需要再增加 CVR/英文单语模式或显式禁用。
 
 ========================================

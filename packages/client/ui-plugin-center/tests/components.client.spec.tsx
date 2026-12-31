@@ -7,7 +7,10 @@ import {
   compatibilityDecision, detail, detailResult, installedListResult, listResult, operation, summary,
 } from './fixtures.ts'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  window.history.replaceState(null, '', '/')
+})
 
 const t = ((key: PluginCenterLocaleKey): string => en[key]) as PluginCenterTabProps['t']
 
@@ -333,8 +336,11 @@ describe('recovery state', () => {
     expect(screen.getByText(en.recoveryReasonRuntimeVerificationFailed)).toBeTruthy()
     expect(screen.getByText(new RegExp('runtime-verification-failed'))).toBeTruthy()
     expect(screen.getByText(`${en.recoveryAttempt} 1`)).toBeTruthy()
-    const installedRow = view.container.querySelector('[data-installed-plugin="fixture.workspace-tools"]')
-    expect(installedRow).not.toBeNull()
+    const installedRow = await waitFor(() => {
+      const row = view.container.querySelector('[data-installed-plugin="fixture.workspace-tools"]')
+      expect(row).not.toBeNull()
+      return row
+    })
     expect(installedRow?.querySelector<HTMLButtonElement>('[data-action="update"]')?.disabled).toBe(true)
     expect(installedRow?.querySelector<HTMLButtonElement>('[data-action="disable"]')?.disabled).toBe(false)
     expect(installedRow?.querySelector<HTMLButtonElement>('[data-action="uninstall"]')?.disabled).toBe(false)

@@ -11,6 +11,7 @@ import type {
   GraphEdge,
 } from '@llmwiki/contracts'
 import { PageHeader } from './PageHeader'
+import { StatCards, type StatCardConfig } from './StatCards'
 import {
   fetchGraphOverview,
   fetchGraphNodes,
@@ -33,6 +34,7 @@ import {
   AlertCircleIcon,
   SearchIcon,
 } from './Icons'
+import { useNodeInfo, type NodeDetailProps } from '../hooks/useNodeInfo'
 
 /** G6 依赖 Canvas 与浏览器尺寸，必须禁用 SSR。 */
 const G6KnowledgeGraph = dynamic(() => import('./G6KnowledgeGraph').then(m => m.G6KnowledgeGraph), {
@@ -44,11 +46,11 @@ const G6KnowledgeGraph = dynamic(() => import('./G6KnowledgeGraph').then(m => m.
   ),
 })
 
-const STAT_CARDS = [
-  { key: 'nodes' as const, label: '图谱节点', icon: GraphIcon, cls: 'from-emerald-400/15 to-emerald-300/5 text-emerald-200' },
-  { key: 'edges' as const, label: '图谱边', icon: GraphIcon, cls: 'from-teal-400/15 to-cyan-300/5 text-teal-200' },
-  { key: 'pageNodes' as const, label: '知识页节点', icon: WikiIcon, cls: 'from-lime-300/15 to-emerald-300/5 text-lime-200' },
-  { key: 'sourceNodes' as const, label: '来源文档节点', icon: LayersIcon, cls: 'from-amber-300/15 to-yellow-300/5 text-amber-200' },
+const STAT_CARDS: StatCardConfig[] = [
+  { key: 'nodes', label: '图谱节点', icon: GraphIcon, iconClass: 'from-emerald-400/15 to-emerald-300/5 text-emerald-200' },
+  { key: 'edges', label: '图谱边', icon: GraphIcon, iconClass: 'from-teal-400/15 to-cyan-300/5 text-teal-200' },
+  { key: 'pageNodes', label: '知识页节点', icon: WikiIcon, iconClass: 'from-lime-300/15 to-emerald-300/5 text-lime-200' },
+  { key: 'sourceNodes', label: '来源文档节点', icon: LayersIcon, iconClass: 'from-amber-300/15 to-yellow-300/5 text-amber-200' },
 ]
 
 type LoadState = 'loading' | 'ready' | 'error'
@@ -112,31 +114,12 @@ export function GraphView() {
       />
 
       {/* 顶部统计卡（数字全部来自 /api/graph 真实输出文件） */}
-      <section className="grid grid-cols-2 gap-4 xl:grid-cols-4">
-        {STAT_CARDS.map((card, index) => {
-          const Icon = card.icon
-          const value = stats ? stats[card.key] : 0
-          return (
-            <div
-              key={card.key}
-              className="panel-highlight animate-fade-in-up rounded-2xl border border-white/10 bg-white/[0.04] p-4 backdrop-blur-md transition-colors hover:border-indigo-400/40 hover:bg-white/[0.06]"
-              style={{ animationDelay: `${index * 50}ms` }}
-            >
-              <div className="flex items-center gap-3">
-                <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-gradient-to-br ${card.cls}`}>
-                  <Icon className="h-5 w-5" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-2xl font-semibold tabular-nums tracking-tight text-white">
-                    {value.toLocaleString('zh-CN')}
-                  </div>
-                  <div className="text-[13px] text-slate-400">{card.label}</div>
-                </div>
-              </div>
-            </div>
-          )
-        })}
-      </section>
+      <StatCards
+        cards={STAT_CARDS}
+        stats={stats}
+        gridClass="grid grid-cols-2 gap-4 xl:grid-cols-4"
+        cardPadding="p-4"
+      />
 
       {/* 视图切换 + 画布：语义星图为主视图，结构视图保留为完整关系视角 */}
       {state === 'error' ? (
@@ -442,41 +425,8 @@ function BloomNodeDetail({
   edges,
   nodeMap,
   onSelectNode,
-}: {
-  node: GraphNode | undefined
-  edges: GraphEdge[]
-  nodeMap: Map<string, GraphNode>
-  onSelectNode: (id: string) => void
-}) {
-  const info = useMemo(() => {
-    if (!node) return null
-    const id = node.id
-    const incident = edges.filter(e => e.source === id || e.target === id)
-    const degree = incident.length
-    const other = (e: GraphEdge) => nodeMap.get(e.source === id ? e.target : e.source)
-
-    const topics = incident
-      .filter(e => e.semantic === 'HAS_TOPIC')
-      .map(other)
-      .filter((n): n is GraphNode => n !== undefined && n.type === 'TOPIC')
-
-    const pageTypes = incident
-      .filter(e => e.semantic === 'HAS_TYPE')
-      .map(other)
-      .filter((n): n is GraphNode => n !== undefined && n.type === 'PAGE_TYPE')
-
-    const sources = incident
-      .filter(e => e.semantic === 'HAS_SOURCE')
-      .map(other)
-      .filter((n): n is GraphNode => n !== undefined && n.type === 'SOURCE')
-
-    const linkedPages = incident
-      .filter(e => e.semantic === 'LINKS_TO')
-      .map(other)
-      .filter((n): n is GraphNode => n !== undefined && n.type === 'PAGE')
-
-    return { degree, topics, pageTypes, sources, linkedPages }
-  }, [node, edges, nodeMap])
+}: NodeDetailProps) {
+  const info = useNodeInfo(node, edges, nodeMap)
 
   if (!node) {
     return (

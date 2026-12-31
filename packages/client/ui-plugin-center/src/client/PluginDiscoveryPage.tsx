@@ -19,6 +19,12 @@ import type {
 } from '@deepseek-ai/dsh-plugin-center-contracts'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { compatibilityReasonKey } from './compatibility-copy.ts'
+import { CatalogNotice } from './CatalogNotice.tsx'
+import { EntryMark } from './EntryMark.tsx'
+import {
+  preflightInstallCompatibility, uniqueEntries, useCatalogLoader, useInstalledPlugins,
+  useOperationObserver,
+} from './catalog-state.ts'
 import { PluginInstallConfirmation, PluginOperationDialog } from './PluginInstallDialogs.tsx'
 import type { PluginCenterLocaleKey } from './locales.ts'
 import { isTerminalOperationPhase, isTrustedInstallPhase } from './operation-phases.ts'
@@ -60,14 +66,6 @@ export type PluginDiscoveryPageProps =
 
 type Translator = PluginDiscoveryPageProps['t']
 type DiscoveryMode = 'overview' | 'recent' | 'popular'
-type ViewState =
-  | { readonly status: 'loading' }
-  | { readonly status: 'error' }
-  | { readonly status: 'ready'; readonly result: CatalogListResult }
-type InstalledState =
-  | { readonly status: 'loading' }
-  | { readonly status: 'error' }
-  | { readonly status: 'ready'; readonly result: InstalledPluginListResult }
 type DetailState =
   | { readonly status: 'loading' }
   | { readonly status: 'error' }
@@ -140,60 +138,22 @@ const SOURCE_KEYS = {
   cache: 'cacheSource',
 } as const satisfies Record<CatalogListResult['source'], PluginCenterLocaleKey>
 
-const NOTICE_KEYS = {
-  'github-mapped': 'githubMapped',
-  'github-partial': 'githubPartial',
-  'github-source-only': 'githubSourceOnly',
-  'github-no-dsh-bundle': 'githubNoDshBundle',
-  'network-unavailable': 'catalogNetworkUnavailable',
-} as const satisfies Record<NonNullable<CatalogListResult['notice']>, PluginCenterLocaleKey>
-
 function entryKey(entry: CatalogSummary): string {
   return `${entry.pluginId}@${entry.version}`
 }
 
-function uniqueEntries(result: CatalogListResult): readonly CatalogSummary[] {
-  const entries = new Map<string, CatalogSummary>()
-  for (const section of Object.values(result.sections)) {
-    for (const entry of section) entries.set(entryKey(entry), entry)
-  }
-  return [...entries.values()]
-}
+/** Background refresh is skipped for filtered (searched) reads. */
+const skipCatalogRefresh = (criteria: CatalogListQuery): boolean => criteria.query !== ''
+
+/** The progress dialog opens only for a running trusted install operation. */
+const opensOperationDialog = (next: PluginOperationSnapshot): boolean => (
+  next.action === 'install' && isTrustedInstallPhase(next.phase) && next.phase !== 'committed'
+)
 
 function matchesCategory(entry: CatalogSummary, category: DiscoveryCategory): boolean {
   if (category.capabilities.some(value => entry.capabilities.includes(value))) return true
   const keywords = entry.keywords.map(value => value.toLocaleLowerCase())
   return category.keywords.some(value => keywords.some(keyword => keyword.includes(value)))
-}
-
-function DiscoveryMark({ entry, featured = false, compact = false }: {
-  readonly entry: CatalogSummary
-  readonly featured?: boolean
-  readonly compact?: boolean
-}) {
-  return (
-    <span
-      className={css.mark}
-      style={{ background: entry.brandColor ?? undefined }}
-      data-featured={featured || undefined}
-      data-compact={compact || undefined}
-      aria-hidden="true"
-    >
-      {entry.displayName.slice(0, 1).toLocaleUpperCase()}
-      {entry.icon === null ? null : (
-        <img
-          key={entry.icon.url}
-          src={entry.icon.url}
-          alt=""
-          width={entry.icon.width}
-          height={entry.icon.height}
-          loading="lazy"
-          referrerPolicy="no-referrer"
-          onError={(event) => { event.currentTarget.hidden = true }}
-        />
-      )}
-    </span>
-  )
 }
 
 function EntryBadges({ entry, t }: { readonly entry: CatalogSummary; readonly t: Translator }) {
@@ -282,9 +242,8 @@ function DiscoveryAction({
   )
 }
 
-function FeatureCard({
-  entry, installedItem, mutationsEnabled, operation, checking, onOpen, onInstall, onManage, t,
-}: {
+/** Props shared by the feature and grid discovery cards. */
+interface EntryCardProps {
   readonly entry: CatalogSummary
   readonly installedItem: InstalledPluginProjection | null
   readonly mutationsEnabled: boolean
@@ -294,11 +253,14 @@ function FeatureCard({
   readonly onInstall: (entry: CatalogSummary, opener: HTMLButtonElement) => void
   readonly onManage: () => void
   readonly t: Translator
-}) {
+}
+
+function FeatureCard(props: EntryCardProps) {
+  const { entry, onOpen, t } = props
   return (
     <article className={css.featureCard} data-discovery-featured={entryKey(entry)}>
       <button type="button" className={css.featureBody} onClick={(event) => { onOpen(entry, event.currentTarget) }}>
-        <DiscoveryMark entry={entry} featured />
+        <EntryMark entry={entry} className={css.mark ?? ''} featured />
         <span className={css.featureCopy}>
           <span className={css.eyebrow}><IconSparkle16 size={12} aria-hidden="true" />{t('discoveryFeaturedReason')}</span>
           <h2>{entry.displayName}</h2>
@@ -308,25 +270,14 @@ function FeatureCard({
       </button>
       <footer className={css.featureFooter}>
         <span className={css.publisher}>{entry.publisher} · v{entry.version}</span>
-        <DiscoveryAction
-          entry={entry}
-          installedItem={installedItem}
-          mutationsEnabled={mutationsEnabled}
-          operation={operation}
-          checking={checking}
-          onInstall={onInstall}
-          onManage={onManage}
-          t={t}
-        />
+        <DiscoveryAction {...props} />
       </footer>
     </article>
   )
 }
 
-function Ranking({
-  entries, installedItems, mutationsEnabled, operation, checkingEntry,
-  onOpen, onInstall, onManage, onViewAll, t,
-}: {
+/** Props shared by the ranking and grid entry collections. */
+interface EntryCollectionProps {
   readonly entries: readonly CatalogSummary[]
   readonly installedItems: ReadonlyMap<string, InstalledPluginProjection>
   readonly mutationsEnabled: boolean
@@ -335,9 +286,13 @@ function Ranking({
   readonly onOpen: (entry: CatalogSummary, opener: HTMLButtonElement) => void
   readonly onInstall: (entry: CatalogSummary, opener: HTMLButtonElement) => void
   readonly onManage: () => void
-  readonly onViewAll: () => void
   readonly t: Translator
-}) {
+}
+
+function Ranking({
+  entries, installedItems, mutationsEnabled, operation, checkingEntry,
+  onOpen, onInstall, onManage, onViewAll, t,
+}: EntryCollectionProps & { readonly onViewAll: () => void }) {
   return (
     <section className={css.ranking} aria-labelledby="discovery-popular-heading">
       <header className={css.rankingHeader}>
@@ -348,7 +303,7 @@ function Ranking({
         <li key={entryKey(entry)} className={css.rankRow}>
           <span className={css.rankNumber}>{String(index + 1).padStart(2, '0')}</span>
           <button type="button" className={css.rankButton} onClick={(event) => { onOpen(entry, event.currentTarget) }}>
-            <DiscoveryMark entry={entry} compact />
+            <EntryMark entry={entry} className={css.mark ?? ''} compact />
             <span className={css.rankCopy}>
               <strong>{entry.displayName}</strong>
               <span>{entry.publisher}</span>
@@ -371,24 +326,13 @@ function Ranking({
   )
 }
 
-function DiscoveryCard({
-  entry, installedItem, mutationsEnabled, operation, checking, onOpen, onInstall, onManage, t,
-}: {
-  readonly entry: CatalogSummary
-  readonly installedItem: InstalledPluginProjection | null
-  readonly mutationsEnabled: boolean
-  readonly operation: PluginOperationSnapshot | null
-  readonly checking: boolean
-  readonly onOpen: (entry: CatalogSummary, opener: HTMLButtonElement) => void
-  readonly onInstall: (entry: CatalogSummary, opener: HTMLButtonElement) => void
-  readonly onManage: () => void
-  readonly t: Translator
-}) {
+function DiscoveryCard(props: EntryCardProps) {
+  const { entry, onOpen, t } = props
   return (
     <li className={css.card} data-discovery-entry={entryKey(entry)}>
       <button type="button" className={css.cardButton} onClick={(event) => { onOpen(entry, event.currentTarget) }}>
         <span className={css.cardTitle}>
-          <DiscoveryMark entry={entry} />
+          <EntryMark entry={entry} className={css.mark ?? ''} />
           <span className={css.cardCopy}>
             <strong>{entry.displayName}</strong>
             <span className={css.publisher}>{entry.publisher}</span>
@@ -399,16 +343,7 @@ function DiscoveryCard({
       </button>
       <footer className={css.cardFooter}>
         <span className={css.cardDate}>{t('discoveryUpdated')} {new Date(entry.updatedAt).toLocaleDateString()}</span>
-        <DiscoveryAction
-          entry={entry}
-          installedItem={installedItem}
-          mutationsEnabled={mutationsEnabled}
-          operation={operation}
-          checking={checking}
-          onInstall={onInstall}
-          onManage={onManage}
-          t={t}
-        />
+        <DiscoveryAction {...props} />
       </footer>
     </li>
   )
@@ -417,17 +352,7 @@ function DiscoveryCard({
 function DiscoveryGrid({
   entries, installedItems, mutationsEnabled, operation, checkingEntry,
   onOpen, onInstall, onManage, t,
-}: {
-  readonly entries: readonly CatalogSummary[]
-  readonly installedItems: ReadonlyMap<string, InstalledPluginProjection>
-  readonly mutationsEnabled: boolean
-  readonly operation: PluginOperationSnapshot | null
-  readonly checkingEntry: string | null
-  readonly onOpen: (entry: CatalogSummary, opener: HTMLButtonElement) => void
-  readonly onInstall: (entry: CatalogSummary, opener: HTMLButtonElement) => void
-  readonly onManage: () => void
-  readonly t: Translator
-}) {
+}: EntryCollectionProps) {
   return (
     <ul className={css.cardGrid}>{entries.map(entry => (
       <DiscoveryCard
@@ -490,7 +415,7 @@ function DetailDrawer({
         </div>
         <div className={css.drawerBody}>
           <header className={css.drawerHeader}>
-            <DiscoveryMark entry={entry} />
+            <EntryMark entry={entry} className={css.mark ?? ''} />
             <div>
               <h2>{entry.displayName}</h2>
               <p>{entry.publisher} · v{entry.version}</p>
@@ -657,18 +582,17 @@ export function PluginDiscoveryPage({
   const [mode, setMode] = useState<DiscoveryMode>('overview')
   const [categoryId, setCategoryId] = useState<string>('all')
   const [revision, setRevision] = useState(0)
-  const [view, setView] = useState<ViewState>({ status: 'loading' })
-  const [installed, setInstalled] = useState<InstalledState>({ status: 'loading' })
+  const { items: installedItems } = useInstalledPlugins({ available, listInstalled, revision })
   const [selectedEntry, setSelectedEntry] = useState<CatalogSummary | null>(null)
   const [detailState, setDetailState] = useState<DetailState>({ status: 'loading' })
   const [compatibilityState, setCompatibilityState] = useState<CompatibilityState>({ status: 'loading' })
   const [checkingEntry, setCheckingEntry] = useState<string | null>(null)
   const [installPreparation, setInstallPreparation] = useState<InstallPreparation | null>(null)
   const [installAcknowledged, setInstallAcknowledged] = useState(false)
-  const [operation, setOperation] = useState<PluginOperationSnapshot | null>(null)
-  const [operationDialogOpen, setOperationDialogOpen] = useState(false)
-  const [operationRequestFailed, setOperationRequestFailed] = useState(false)
-  const initialRefreshStarted = useRef(false)
+  const {
+    operation, setOperation, operationDialogOpen, setOperationDialogOpen,
+    operationRequestFailed, setOperationRequestFailed,
+  } = useOperationObserver({ available, getOperation, onOperationState, opensDialog: opensOperationDialog })
   const detailRequest = useRef(0)
   const detailOpener = useRef<HTMLButtonElement | null>(null)
   const installOpener = useRef<HTMLButtonElement | null>(null)
@@ -682,65 +606,11 @@ export function PluginDiscoveryPage({
     limit: 48,
   }), [query])
 
-  const installedItems = useMemo(() => {
-    const items = new Map<string, InstalledPluginProjection>()
-    if (installed.status !== 'ready') return items
-    for (const item of installed.result.items) {
-      if (item.source !== 'catalog' || item.pluginId === null || item.catalogKind === null) continue
-      items.set(`${item.catalogKind}:${item.pluginId}`, item)
-    }
-    return items
-  }, [installed])
-
-  useEffect(() => {
-    if (!available) return
-    let current = true
-    setView({ status: 'loading' })
-    void Promise.resolve().then(() => list(criteria)).then(
-      (result) => {
-        if (!current) return
-        setView({ status: 'ready', result })
-        if (criteria.query !== '' || initialRefreshStarted.current) return
-        initialRefreshStarted.current = true
-        if (result.source === 'network' && result.freshness === 'fresh'
-          && uniqueEntries(result).length >= criteria.limit) return
-        void Promise.resolve().then(() => refresh(criteria)).then(
-          (next) => { if (current) setView({ status: 'ready', result: next }) },
-          () => {},
-        )
-      },
-      () => { if (current) setView({ status: 'error' }) },
-    )
-    return () => { current = false }
-  }, [available, criteria, list, refresh, revision])
-
-  useEffect(() => {
-    if (!available) return
-    let current = true
-    void listInstalled().then(
-      (result) => { if (current) setInstalled({ status: 'ready', result }) },
-      () => { if (current) setInstalled({ status: 'error' }) },
-    )
-    return () => { current = false }
-  }, [available, listInstalled, revision])
-
-  useEffect(() => {
-    if (!available) return
-    let current = true
-    const observe = (next: PluginOperationSnapshot | null): void => {
-      if (!current) return
-      setOperation(next)
-      if (next?.action === 'install' && isTrustedInstallPhase(next.phase) && next.phase !== 'committed') {
-        setOperationDialogOpen(true)
-      }
-    }
-    const stop = onOperationState(observe)
-    void getOperation().then(observe, () => { if (current) setOperationRequestFailed(true) })
-    return () => {
-      current = false
-      stop()
-    }
-  }, [available, getOperation, onOperationState])
+  const { view, retry } = useCatalogLoader({
+    available, list, refresh, criteria, revision,
+    resetToLoading: true,
+    skipBackgroundRefresh: skipCatalogRefresh,
+  })
 
   useEffect(() => {
     if (operation?.phase !== 'committed') return
@@ -764,14 +634,6 @@ export function PluginDiscoveryPage({
     return () => { document.removeEventListener('keydown', closeOnEscape) }
   }, [selectedEntry])
 
-  const retry = (): void => {
-    setView({ status: 'loading' })
-    void Promise.resolve().then(() => refresh(criteria)).then(
-      (result) => { setView({ status: 'ready', result }) },
-      () => { setView({ status: 'error' }) },
-    )
-  }
-
   const loadDetail = (entry: CatalogSummary, initialCompatibility?: CompatibilityState): void => {
     const request = detailRequest.current + 1
     detailRequest.current = request
@@ -784,14 +646,13 @@ export function PluginDiscoveryPage({
     )
     const installedItem = installedItems.get(`${entry.catalogKind}:${entry.pluginId}`) ?? null
     if (initialCompatibility !== undefined || installedItem?.version === entry.version) return
-    void Promise.resolve().then(() => checkCompatibility({
-      pluginId: entry.pluginId,
-      version: entry.version,
-      action: 'install',
-    })).then(
-      (result) => { if (detailRequest.current === request) setCompatibilityState({ status: 'ready', result }) },
-      () => { if (detailRequest.current === request) setCompatibilityState({ status: 'error' }) },
-    )
+    preflightInstallCompatibility({
+      checkCompatibility,
+      entry,
+      isCurrent: () => detailRequest.current === request,
+      onDecision: (result) => { setCompatibilityState({ status: 'ready', result }) },
+      onError: () => { setCompatibilityState({ status: 'error' }) },
+    })
   }
 
   const openDetail = (
@@ -987,12 +848,7 @@ export function PluginDiscoveryPage({
             </div>
           ) : null}
           {ready?.notice !== undefined ? (
-            <div className={css.emptyPanel} role="status">
-              <span>{t(NOTICE_KEYS[ready.notice])}</span>
-              {ready.notice === 'network-unavailable'
-                ? <button type="button" onClick={retry}>{t('retry')}</button>
-                : null}
-            </div>
+            <CatalogNotice className={css.emptyPanel ?? ''} notice={ready.notice} onRetry={retry} t={t} />
           ) : null}
           {operationRequestFailed ? <p className={css.error} role="alert">{t('operationRequestFailed')}</p> : null}
 

@@ -287,6 +287,17 @@ function Loaded({ injected }: { injected: ModelsSectionFace }): ReactNode {
   // one whose schema names the protocols one may speak; without it mounted
   // there is nothing to declare and the entry point stays disabled.
   const protocols = protocolChoices(state.namespaces.get('llm-pi-ai'), schema)
+  // Both creation cards open from buttons disabled while the pi-ai namespace
+  // is unmounted, so the revision fallback below never runs.
+  const creationCardProps = {
+    taken: state.rows.map(row => row.entry.provider),
+    protocols,
+    /* v8 ignore next -- both creation entries are disabled without this namespace */
+    revision: state.namespaces.get('llm-pi-ai')?.revision ?? 0,
+    api,
+    t,
+    readOnly: !state.writable,
+  }
 
   return (
     <div className={styles['section']}>
@@ -426,13 +437,7 @@ function Loaded({ injected }: { injected: ModelsSectionFace }): ReactNode {
           ? (
             <div className={styles['addCard']}>
               <LocalProviderCard
-                taken={state.rows.map(row => row.entry.provider)}
-                protocols={protocols}
-                /* v8 ignore next -- the entry is disabled without this namespace */
-                revision={state.namespaces.get('llm-pi-ai')?.revision ?? 0}
-                api={api}
-                t={t}
-                readOnly={!state.writable}
+                {...creationCardProps}
                 onClose={(changed) => {
                   setAddingLocal(false)
                   if (changed) void controller.load()
@@ -480,13 +485,7 @@ function Loaded({ injected }: { injected: ModelsSectionFace }): ReactNode {
               ? (
                 <div className={styles['addCard']}>
                   <CustomProviderCard
-                    taken={state.rows.map(row => row.entry.provider)}
-                    protocols={protocols}
-                    /* v8 ignore next -- the card only opens from a button disabled without this namespace */
-                    revision={state.namespaces.get('llm-pi-ai')?.revision ?? 0}
-                    api={api}
-                    t={t}
-                    readOnly={!state.writable}
+                    {...creationCardProps}
                     onClose={(changed) => {
                       setDeclaring(false)
                       if (changed) void controller.load()

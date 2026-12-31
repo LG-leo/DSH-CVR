@@ -1,5 +1,5 @@
 import {
-  useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode,
+  useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode,
 } from 'react'
 import {
   Button, IconChevronRightOutline14, IconDownloadOutline16, IconEllipsisOutline16,
@@ -49,8 +49,13 @@ import {
 import {
   InstalledIcons,
   InstalledPluginsPanel,
-  type InstalledViewState,
 } from './InstalledPluginsPanel.tsx'
+import { CatalogNotice } from './CatalogNotice.tsx'
+import { EntryMark } from './EntryMark.tsx'
+import {
+  preflightInstallCompatibility, uniqueEntries, useCatalogLoader, useInstalledPlugins,
+  useOperationObserver,
+} from './catalog-state.ts'
 import type { PluginCenterLocaleKey } from './locales.ts'
 import {
   isMutationBlockingOperationPhase, isTerminalOperationPhase, isTrustedInstallPhase,
@@ -87,11 +92,6 @@ export type PluginCenterTabProps =
   & PropsLocale<'pluginCenter'>
   & InjectFace<PluginCenterTabInjected>
 
-type ViewState =
-  | { readonly status: 'loading' }
-  | { readonly status: 'error' }
-  | { readonly status: 'ready'; readonly result: CatalogListResult }
-
 type CatalogInstallPreparation =
   | { readonly status: 'checking'; readonly entry: CatalogSummary }
   | { readonly status: 'ready'; readonly entry: CatalogSummary; readonly decision: CompatibilityDecision }
@@ -113,14 +113,6 @@ const SOURCE_KEYS = {
   network: 'networkSource',
   cache: 'cacheSource',
 } satisfies Record<string, PluginCenterLocaleKey>
-
-const NOTICE_KEYS = {
-  'github-mapped': 'githubMapped',
-  'github-partial': 'githubPartial',
-  'github-source-only': 'githubSourceOnly',
-  'github-no-dsh-bundle': 'githubNoDshBundle',
-  'network-unavailable': 'catalogNetworkUnavailable',
-} as const satisfies Record<NonNullable<CatalogListResult['notice']>, PluginCenterLocaleKey>
 
 const MANAGEMENT_ACTION_KEYS = {
   update: 'updatePlugin',
@@ -154,6 +146,16 @@ const OWNED_DATA_DECISION_UNAVAILABLE = (): Promise<never> => Promise.reject(new
 const PLUGIN_CENTER_VIEW_PARAMETER = 'dsh-plugin-center-view'
 const PLUGIN_CENTER_INSTALLED_VIEW = 'installed'
 
+/** Background refresh is skipped unless the read is the unfiltered public plugin catalog. */
+const skipCatalogRefresh = (criteria: CatalogListQuery): boolean => (
+  criteria.catalogKind !== 'plugin' || criteria.scope !== 'public' || criteria.query !== ''
+)
+
+/** The progress dialog opens for any trusted operation phase that is still running. */
+const opensOperationDialog = (next: PluginOperationSnapshot): boolean => (
+  isTrustedInstallPhase(next.phase) && next.phase !== 'committed'
+)
+
 interface OwnedDataUiOffer {
   readonly operationId: string
   readonly pluginId: string
@@ -171,40 +173,6 @@ function persistInstalledOpen(open: boolean): void {
   if (open) url.searchParams.set(PLUGIN_CENTER_VIEW_PARAMETER, PLUGIN_CENTER_INSTALLED_VIEW)
   else url.searchParams.delete(PLUGIN_CENTER_VIEW_PARAMETER)
   window.history.replaceState(window.history.state, '', url)
-}
-
-function uniqueEntries(results: readonly CatalogListResult[]): readonly CatalogSummary[] {
-  const entries = new Map<string, CatalogSummary>()
-  for (const result of results) {
-    for (const section of Object.values(result.sections)) {
-      for (const entry of section) entries.set(`${entry.pluginId}@${entry.version}`, entry)
-    }
-  }
-  return [...entries.values()]
-}
-
-function CatalogMark({ entry, compact = false }: { readonly entry: CatalogSummary; readonly compact?: boolean }) {
-  return (
-    <span
-      className={`${css.catalogMark}${compact ? ` ${css.compactMark}` : ''}`}
-      style={{ background: entry.brandColor ?? undefined }}
-      aria-hidden="true"
-    >
-      {entry.displayName.slice(0, 1).toLocaleUpperCase()}
-      {entry.icon === null ? null : (
-        <img
-          key={entry.icon.url}
-          src={entry.icon.url}
-          alt=""
-          width={entry.icon.width}
-          height={entry.icon.height}
-          loading="lazy"
-          referrerPolicy="no-referrer"
-          onError={(event) => { event.currentTarget.hidden = true }}
-        />
-      )}
-    </span>
-  )
 }
 
 function CatalogCard({
@@ -268,7 +236,7 @@ function CatalogCard({
         aria-label={`${t('details')}：${entry.displayName}`}
         onClick={(event) => { onOpen(entry, event.currentTarget) }}
       >
-        <CatalogMark entry={entry} />
+        <EntryMark entry={entry} className={css.catalogMark ?? ''} />
         <span className={css.cardCopy}>
           <strong>{entry.displayName}</strong>
           <span className={css.cardSummary}>{entry.summary}</span>
@@ -415,14 +383,14 @@ export function PluginCenterTab({
   const detailRequest = useRef(0)
   const catalogInstallOpener = useRef<HTMLButtonElement | null>(null)
   const catalogInstallRequest = useRef(0)
-  const initialRefreshStarted = useRef(false)
   const observedTerminal = useRef<string | null>(null)
   const [kind, setKind] = useState<CatalogKind>('plugin')
   const [scope, setScope] = useState<CatalogScope>('public')
   const [query, setQuery] = useState('')
   const [revision, setRevision] = useState(0)
-  const [view, setView] = useState<ViewState>({ status: 'loading' })
-  const [installed, setInstalled] = useState<InstalledViewState>({ status: 'loading' })
+  const { state: installed, items: installedCatalogItems, reload: retryInstalled } = useInstalledPlugins({
+    available, listInstalled, revision,
+  })
   const [installedOpen, setInstalledOpen] = useState(initialInstalledOpen)
   const [managementConfirmation, setManagementConfirmation] = useState<{
     readonly item: InstalledPluginProjection
@@ -441,9 +409,10 @@ export function PluginCenterTab({
   const [compatibilityState, setCompatibilityState] = useState<CompatibilityState | null>(null)
   const [catalogInstall, setCatalogInstall] = useState<CatalogInstallPreparation | null>(null)
   const [catalogInstallAcknowledged, setCatalogInstallAcknowledged] = useState(false)
-  const [operation, setOperation] = useState<PluginOperationSnapshot | null>(null)
-  const [operationDialogOpen, setOperationDialogOpen] = useState(false)
-  const [operationRequestFailed, setOperationRequestFailed] = useState(false)
+  const {
+    operation, setOperation, operationDialogOpen, setOperationDialogOpen,
+    operationRequestFailed, setOperationRequestFailed,
+  } = useOperationObserver({ available, getOperation, onOperationState, opensDialog: opensOperationDialog })
   const [recovery, setRecovery] = useState<PluginRecoverySnapshot | null>(null)
   const [recoveryBusy, setRecoveryBusy] = useState(false)
   const [diagnosticResult, setDiagnosticResult] = useState<'saved' | 'cancelled' | 'failed' | null>(null)
@@ -458,73 +427,19 @@ export function PluginCenterTab({
     limit: 24,
   }), [kind, query, scope])
 
-  const installedCatalogItems = useMemo(() => {
-    const items = new Map<string, InstalledPluginProjection>()
-    if (installed.status !== 'ready') return items
-    for (const item of installed.result.items) {
-      if (item.source !== 'catalog' || item.pluginId === null || item.catalogKind === null) continue
-      items.set(`${item.catalogKind}:${item.pluginId}`, item)
-    }
-    return items
-  }, [installed])
+  const bumpRevision = useCallback(() => { setRevision(value => value + 1) }, [setRevision])
+  const { view, retry } = useCatalogLoader({
+    available, list, refresh, criteria, revision,
+    resetToLoading: false,
+    skipBackgroundRefresh: skipCatalogRefresh,
+    onRefreshed: bumpRevision,
+  })
 
   const operationInstalledItem = useMemo(() => {
     if (operation === null || installed.status !== 'ready') return null
     return installed.result.items.find(item => item.pluginId === operation.pluginId
       && item.version === operation.version) ?? null
   }, [installed, operation])
-
-  useEffect(() => {
-    if (!available) return
-    let current = true
-    void Promise.resolve().then(() => list(criteria)).then(
-      (result) => {
-        if (current) setView({ status: 'ready', result })
-        if (criteria.catalogKind !== 'plugin' || criteria.scope !== 'public' || criteria.query !== ''
-          || initialRefreshStarted.current) return
-        initialRefreshStarted.current = true
-        if (result.source === 'network' && result.freshness === 'fresh'
-          && uniqueEntries([result]).length >= criteria.limit) return
-        void Promise.resolve().then(() => refresh(criteria)).then(
-          () => { if (current) setRevision(value => value + 1) },
-          () => {},
-        )
-      },
-      () => { if (current) setView({ status: 'error' }) },
-    )
-    return () => { current = false }
-  }, [available, criteria, list, refresh, revision])
-
-  useEffect(() => {
-    if (!available) return
-    let current = true
-    void listInstalled().then(
-      (result) => { if (current) setInstalled({ status: 'ready', result }) },
-      () => { if (current) setInstalled({ status: 'error' }) },
-    )
-    return () => { current = false }
-  }, [available, listInstalled, revision])
-
-  useEffect(() => {
-    if (!available) return
-    let current = true
-    const observe = (next: PluginOperationSnapshot | null): void => {
-      if (!current) return
-      setOperation(next)
-      if (next !== null && isTrustedInstallPhase(next.phase) && next.phase !== 'committed') {
-        setOperationDialogOpen(true)
-      }
-    }
-    const stop = onOperationState(observe)
-    void getOperation().then(
-      observe,
-      () => { if (current) setOperationRequestFailed(true) },
-    )
-    return () => {
-      current = false
-      stop()
-    }
-  }, [available, getOperation, onOperationState])
 
   useEffect(() => {
     if (!available) return
@@ -604,14 +519,6 @@ export function PluginCenterTab({
     return () => { current = false }
   }, [getOwnedDataOffer, operation, ownedDataConfirmation, uninstallOffer])
 
-  const retry = (): void => {
-    setView({ status: 'loading' })
-    void Promise.resolve().then(() => refresh(criteria)).then(
-      (result) => { setView({ status: 'ready', result }) },
-      () => { setView({ status: 'error' }) },
-    )
-  }
-
   const loadDetail = (entry: CatalogSummary, initialCompatibility?: CompatibilityState): void => {
     const request = detailRequest.current + 1
     detailRequest.current = request
@@ -623,14 +530,13 @@ export function PluginCenterTab({
       () => { if (detailRequest.current === request) setDetailState({ status: 'error' }) },
     )
     if (entry.scope === 'public' && initialCompatibility === undefined) {
-      void Promise.resolve().then(() => checkCompatibility({
-        pluginId: entry.pluginId,
-        version: entry.version,
-        action: 'install',
-      })).then(
-        (result) => { if (detailRequest.current === request) setCompatibilityState({ status: 'ready', result }) },
-        () => { if (detailRequest.current === request) setCompatibilityState({ status: 'error' }) },
-      )
+      preflightInstallCompatibility({
+        checkCompatibility,
+        entry,
+        isCurrent: () => detailRequest.current === request,
+        onDecision: (result) => { setCompatibilityState({ status: 'ready', result }) },
+        onError: () => { setCompatibilityState({ status: 'error' }) },
+      })
     }
   }
 
@@ -809,14 +715,6 @@ export function PluginCenterTab({
     startManagement(item, action)
   }
 
-  const retryInstalled = (): void => {
-    setInstalled({ status: 'loading' })
-    void listInstalled().then(
-      (result) => { setInstalled({ status: 'ready', result }) },
-      () => { setInstalled({ status: 'error' }) },
-    )
-  }
-
   const showInstalled = (open: boolean): void => {
     setInstalledOpen(open)
     persistInstalledOpen(open)
@@ -865,7 +763,7 @@ export function PluginCenterTab({
   }
 
   const ready = view.status === 'ready' ? view.result : null
-  const searchEntries = ready === null ? [] : uniqueEntries([ready])
+  const searchEntries = ready === null ? [] : uniqueEntries(ready)
   const noEntries = ready !== null && searchEntries.length === 0
   const freshness = ready === null
     ? t('loading')
@@ -1049,12 +947,7 @@ export function PluginCenterTab({
             </div>
           ) : null}
           {ready?.notice !== undefined ? (
-            <div className={css.catalogNotice} role="status">
-              <span>{t(NOTICE_KEYS[ready.notice])}</span>
-              {ready.notice === 'network-unavailable'
-                ? <button type="button" onClick={retry}>{t('retry')}</button>
-                : null}
-            </div>
+            <CatalogNotice className={css.catalogNotice ?? ''} notice={ready.notice} onRetry={retry} t={t} />
           ) : null}
           {view.status === 'loading' ? <CatalogSkeleton t={t} /> : null}
           {view.status === 'error' ? (

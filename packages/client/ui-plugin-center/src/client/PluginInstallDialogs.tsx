@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import type {
   CatalogSummary,
   CompatibilityDecision,
@@ -82,6 +83,48 @@ function progressState(
 }
 
 /**
+ * Shared confirmation modal shell: titled dialog with a cancel action and an
+ * acknowledgement-gated primary action.
+ * @param props - dialog copy, acknowledgement state, actions, and body content.
+ * @returns the confirmation modal.
+ */
+function ConfirmationModal({
+  open, title, description, confirmLabel, acknowledged, onCancel, onConfirm, t, children,
+}: {
+  readonly open: boolean
+  readonly title: string
+  readonly description: string
+  readonly confirmLabel: string
+  readonly acknowledged: boolean
+  readonly onCancel: () => void
+  readonly onConfirm: () => void
+  readonly t: Translator
+  readonly children?: ReactNode
+}) {
+  return (
+    <Modal
+      open={open}
+      onClose={onCancel}
+      title={title}
+      closeLabel={t('close')}
+      description={description}
+      className={css.installConfirmDialog ?? ''}
+      contentClassName={css.installConfirmContent ?? ''}
+      footer={(
+        <>
+          <Button variant="outline" onClick={onCancel}>{t('cancel')}</Button>
+          <Button variant="primary" disabled={!acknowledged} onClick={onConfirm}>
+            {confirmLabel}
+          </Button>
+        </>
+      )}
+    >
+      {children}
+    </Modal>
+  )
+}
+
+/**
  * Ask for one explicit acknowledgement before sending a trusted install intent.
  * @param props - Exact catalog version, compatibility decision, and controlled actions.
  * @returns The controlled confirmation modal.
@@ -106,22 +149,15 @@ export function PluginInstallConfirmation({
   readonly t: Translator
 }) {
   return (
-    <Modal
+    <ConfirmationModal
       open={open}
-      onClose={onCancel}
       title={`${t('confirmInstallTitle')} · ${entry.displayName}`}
-      closeLabel={t('close')}
       description={t('confirmInstallIntro')}
-      className={css.installConfirmDialog ?? ''}
-      contentClassName={css.installConfirmContent ?? ''}
-      footer={(
-        <>
-          <Button variant="outline" onClick={onCancel}>{t('cancel')}</Button>
-          <Button variant="primary" disabled={!acknowledged} onClick={onConfirm}>
-            {t('confirmInstall')}
-          </Button>
-        </>
-      )}
+      confirmLabel={t('confirmInstall')}
+      acknowledged={acknowledged}
+      onCancel={onCancel}
+      onConfirm={onConfirm}
+      t={t}
     >
       <dl className={css.installSummary}>
         <div><dt>{t('publisher')}</dt><dd>{entry.publisher}</dd></div>
@@ -144,7 +180,7 @@ export function PluginInstallConfirmation({
         />
         <span>{t('confirmInstallAcknowledge')}</span>
       </label>
-    </Modal>
+    </ConfirmationModal>
   )
 }
 
@@ -170,22 +206,15 @@ export function PluginManagementConfirmation({
 }) {
   const targetVersion = action === 'update' ? item.update?.version ?? null : item.version
   return (
-    <Modal
+    <ConfirmationModal
       open={open}
-      onClose={onCancel}
       title={`${t(MANAGEMENT_TITLE_KEYS[action])} · ${item.displayName}`}
-      closeLabel={t('close')}
       description={t(MANAGEMENT_INTRO_KEYS[action])}
-      className={css.installConfirmDialog ?? ''}
-      contentClassName={css.installConfirmContent ?? ''}
-      footer={(
-        <>
-          <Button variant="outline" onClick={onCancel}>{t('cancel')}</Button>
-          <Button variant="primary" disabled={!acknowledged} onClick={onConfirm}>
-            {t(MANAGEMENT_ACTION_KEYS[action])}
-          </Button>
-        </>
-      )}
+      confirmLabel={t(MANAGEMENT_ACTION_KEYS[action])}
+      acknowledged={acknowledged}
+      onCancel={onCancel}
+      onConfirm={onConfirm}
+      t={t}
     >
       <dl className={css.installSummary}>
         <div><dt>{t('currentVersion')}</dt><dd>{item.version ?? t('versionUnknown')}</dd></div>
@@ -220,7 +249,7 @@ export function PluginManagementConfirmation({
         />
         <span>{t(MANAGEMENT_ACKNOWLEDGEMENT_KEYS[action])}</span>
       </label>
-    </Modal>
+    </ConfirmationModal>
   )
 }
 

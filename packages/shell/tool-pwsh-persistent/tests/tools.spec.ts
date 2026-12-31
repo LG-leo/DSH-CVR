@@ -92,6 +92,7 @@ type StubMode =
   | 'end-only'
   | 'init-exit'
   | 'init-timeout'
+  | 'init-idle'
   | 'spawn-error'
   | 'send-error'
   | 'prompt-after-idle'
@@ -106,7 +107,7 @@ const START_PATTERN = /__DSH_PERSISTENT_PWSH_START_[^_]+(?:-[^_]+)*__/
 const END_PATTERN = /__DSH_PERSISTENT_PWSH_END_[^:]+:/
 
 class StubTerminalSession implements TerminalBackendSession {
-  readonly motd = '__DSH_PERSISTENT_PWSH_PROMPT__ '
+  readonly motd = 'dsh> '
   readonly pid = 123
   statusValue: TerminalSessionStatus = { kind: 'running' }
   scrollback = this.motd
@@ -123,7 +124,14 @@ class StubTerminalSession implements TerminalBackendSession {
 
   startSend(request: TerminalSendRequest): TerminalSendOperation {
     this.sends += 1
+    if (this.mode === 'init-idle' && request.text.length === 0) {
+      this.mode = 'normal'
+      return this.operation(Promise.resolve(this.result(this.motd, 'stdin_read')))
+    }
     if (request.text.startsWith('function prompt')) {
+      if (this.mode === 'init-idle') {
+        return this.operation(Promise.resolve(this.result('', 'inferred_idle')))
+      }
       if (this.mode === 'init-exit') {
         this.statusValue = { kind: 'exited', exitCode: 1, signal: null }
         return this.operation(Promise.resolve(this.result('', 'session_exit')))
@@ -561,6 +569,12 @@ describe('tool-pwsh-persistent', () => {
       expect(stub.sessions[0]?.closed).toContain('persistent pwsh initialization failed')
     },
   )
+
+  it('retries initialization after an idle settlement', async () => {
+    const { ctx, owner, stub } = await setup({ backendType: 'stub' }, 'init-idle')
+    expect(text(await call(ctx, owner, 'pwd'))).toBe('hello from stub')
+    expect(stub.sessions[0]?.sends).toBe(3)
+  })
 
   it('clears a failed spawn without trying to close an unpublished shell', async () => {
     const { ctx, owner, stub } = await setup({ backendType: 'stub' }, 'spawn-error')

@@ -64,6 +64,13 @@ CREATE INDEX IF NOT EXISTS idx_document_chunks_document_id
 const DEFAULT_PAGE_SIZE = 10
 const MAX_PAGE_SIZE = 100
 
+const INSERT_DOCUMENT_SQL = `
+  INSERT INTO documents (
+    id, title, original_name, kind, topic, origin, status, progress,
+    size, size_bytes, sha256, source, error, created_at, updated_at
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+`
+
 /** SQLite 行（snake_case）→ 契约结构（camelCase） */
 function rowToRecord(row: DocumentRow): DocumentRecord {
   return {
@@ -123,6 +130,29 @@ export class SqliteDocumentRepository implements DocumentRepository {
     this.db.pragma('journal_mode = WAL')
     this.db.pragma('foreign_keys = ON')
     this.db.exec(SCHEMA)
+  }
+
+  private insertDocument(
+    doc: DocumentRecord,
+    statement = this.db.prepare(INSERT_DOCUMENT_SQL),
+  ): void {
+    statement.run(
+      doc.id,
+      doc.title,
+      doc.originalName,
+      doc.kind,
+      doc.topic,
+      doc.origin,
+      doc.status,
+      doc.progress,
+      doc.size,
+      doc.sizeBytes,
+      doc.sha256,
+      doc.source,
+      doc.error,
+      doc.createdAt,
+      doc.updatedAt,
+    )
   }
 
   async list(query: DocumentsQuery): Promise<DocumentsListResponse> {
@@ -214,30 +244,7 @@ export class SqliteDocumentRepository implements DocumentRepository {
   }
 
   async insert(doc: DocumentRecord): Promise<void> {
-    this.db
-      .prepare(
-        `INSERT INTO documents (
-          id, title, original_name, kind, topic, origin, status, progress,
-          size, size_bytes, sha256, source, error, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        doc.id,
-        doc.title,
-        doc.originalName,
-        doc.kind,
-        doc.topic,
-        doc.origin,
-        doc.status,
-        doc.progress,
-        doc.size,
-        doc.sizeBytes,
-        doc.sha256,
-        doc.source,
-        doc.error,
-        doc.createdAt,
-        doc.updatedAt,
-      )
+    this.insertDocument(doc)
   }
 
   async updateProcessingState(
@@ -374,12 +381,7 @@ export class SqliteDocumentRepository implements DocumentRepository {
 
     const hasId = this.db.prepare('SELECT id FROM documents WHERE id = ?')
     const hasSha = this.db.prepare('SELECT id FROM documents WHERE sha256 = ?')
-    const insert = this.db.prepare(
-      `INSERT INTO documents (
-        id, title, original_name, kind, topic, origin, status, progress,
-        size, size_bytes, sha256, source, error, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
+    const insert = this.db.prepare(INSERT_DOCUMENT_SQL)
 
     const run = this.db.transaction((list: DocumentRecord[]) => {
       for (const doc of list) {
@@ -388,23 +390,7 @@ export class SqliteDocumentRepository implements DocumentRepository {
           skipped += 1
           continue
         }
-        insert.run(
-          doc.id,
-          doc.title,
-          doc.originalName,
-          doc.kind,
-          doc.topic,
-          doc.origin,
-          doc.status,
-          doc.progress,
-          doc.size,
-          doc.sizeBytes,
-          doc.sha256,
-          doc.source,
-          doc.error,
-          doc.createdAt,
-          doc.updatedAt,
-        )
+        this.insertDocument(doc, insert)
         seeded += 1
       }
     })

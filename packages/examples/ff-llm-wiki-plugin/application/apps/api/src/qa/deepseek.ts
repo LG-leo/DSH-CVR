@@ -86,30 +86,15 @@ export class DeepSeekClient {
     return Boolean(this.config.apiKey.trim())
   }
 
-  async generate(
-    question: string,
-    citations: QaCitation[],
-    options: { model: QaModelId; temperature: number; maxTokens: number },
-  ): Promise<DeepSeekGeneration> {
+  private async requestChatCompletion(
+    body: Record<string, unknown>,
+    timeoutMs: number,
+  ): Promise<{ response: Response; payload: DeepSeekCompletionResponse }> {
     if (!this.config.apiKey.trim()) throw new Error('DeepSeek API Key 未配置')
 
     const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), 60_000)
-    const startedAt = performance.now()
-
+    const timeout = setTimeout(() => controller.abort(), timeoutMs)
     try {
-      const body: Record<string, unknown> = {
-        model: options.model,
-        messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
-          { role: 'user', content: evidencePrompt(question, citations) },
-        ],
-        stream: false,
-        max_tokens: options.maxTokens,
-        thinking: { type: options.model === 'deepseek-v4-pro' ? 'enabled' : 'disabled' },
-        temperature: options.temperature,
-      }
-
       const response = await fetch(endpoint(this.config.baseUrl, 'chat/completions'), {
         method: 'POST',
         headers: {
@@ -120,83 +105,94 @@ export class DeepSeekClient {
         body: JSON.stringify(body),
         signal: controller.signal,
       })
-
       const payload = (await response.json().catch(() => ({}))) as DeepSeekCompletionResponse
-      if (!response.ok) throw new Error(safeProviderMessage(response.status, payload))
+      return { response, payload }
+    } finally {
+      clearTimeout(timeout)
+    }
+  }
 
-      const text = payload.choices?.[0]?.message?.content?.trim()
-      if (!text) throw new Error('DeepSeek 返回了空答案')
-
-      return {
-        text,
-        latencyMs: Math.round(performance.now() - startedAt),
-        usage: {
-          promptTokens: payload.usage?.prompt_tokens ?? null,
-          completionTokens: payload.usage?.completion_tokens ?? null,
-          totalTokens: payload.usage?.total_tokens ?? null,
-        },
+  private async postChatCompletion(
+    body: Record<string, unknown>,
+    timeoutMs: number,
+  ): Promise<{ response: Response; payload: DeepSeekCompletionResponse }> {
+    try {
+      const result = await this.requestChatCompletion(body, timeoutMs)
+      if (!result.response.ok) {
+        throw new Error(safeProviderMessage(result.response.status, result.payload))
       }
+      return result
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') {
         throw new Error('DeepSeek 请求超时')
       }
       throw error
-    } finally {
-      clearTimeout(timeout)
     }
+  }
+
+  private toGeneration(
+    text: string,
+    payload: DeepSeekCompletionResponse,
+    startedAt: number,
+  ): DeepSeekGeneration {
+    return {
+      text,
+      latencyMs: Math.round(performance.now() - startedAt),
+      usage: {
+        promptTokens: payload.usage?.prompt_tokens ?? null,
+        completionTokens: payload.usage?.completion_tokens ?? null,
+        totalTokens: payload.usage?.total_tokens ?? null,
+      },
+    }
+  }
+
+  async generate(
+    question: string,
+    citations: QaCitation[],
+    options: { model: QaModelId; temperature: number; maxTokens: number },
+  ): Promise<DeepSeekGeneration> {
+    const startedAt = performance.now()
+    const body: Record<string, unknown> = {
+      model: options.model,
+      messages: [
+        { role: 'system', content: SYSTEM_PROMPT },
+        { role: 'user', content: evidencePrompt(question, citations) },
+      ],
+      stream: false,
+      max_tokens: options.maxTokens,
+      thinking: { type: options.model === 'deepseek-v4-pro' ? 'enabled' : 'disabled' },
+      temperature: options.temperature,
+    }
+
+    const { payload } = await this.postChatCompletion(body, 60_000)
+    const text = payload.choices?.[0]?.message?.content?.trim()
+    if (!text) throw new Error('DeepSeek 返回了空答案')
+
+    return this.toGeneration(text, payload, startedAt)
   }
 
   async generateCasual(
     question: string,
     options: { model: QaModelId; temperature: number; maxTokens: number },
   ): Promise<DeepSeekGeneration> {
-    if (!this.config.apiKey.trim()) throw new Error('DeepSeek API Key 未配置')
-
-    const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), 30_000)
     const startedAt = performance.now()
-    try {
-      const response = await fetch(endpoint(this.config.baseUrl, 'chat/completions'), {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${this.config.apiKey}`,
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify({
-          model: options.model,
-          messages: [
-            { role: 'system', content: CASUAL_SYSTEM_PROMPT },
-            { role: 'user', content: question },
-          ],
-          stream: false,
-          max_tokens: Math.min(options.maxTokens, 160),
-          thinking: { type: 'disabled' },
-          temperature: Math.min(options.temperature, 0.7),
-        }),
-        signal: controller.signal,
-      })
-      const payload = (await response.json().catch(() => ({}))) as DeepSeekCompletionResponse
-      if (!response.ok) throw new Error(safeProviderMessage(response.status, payload))
-      const text = payload.choices?.[0]?.message?.content?.trim()
-      if (!text) throw new Error('DeepSeek 返回了空答案')
-      return {
-        text,
-        latencyMs: Math.round(performance.now() - startedAt),
-        usage: {
-          promptTokens: payload.usage?.prompt_tokens ?? null,
-          completionTokens: payload.usage?.completion_tokens ?? null,
-          totalTokens: payload.usage?.total_tokens ?? null,
-        },
-      }
-    } catch (error) {
-      if (error instanceof Error && error.name === 'AbortError') {
-        throw new Error('DeepSeek 请求超时')
-      }
-      throw error
-    } finally {
-      clearTimeout(timeout)
+    const body: Record<string, unknown> = {
+      model: options.model,
+      messages: [
+        { role: 'system', content: CASUAL_SYSTEM_PROMPT },
+        { role: 'user', content: question },
+      ],
+      stream: false,
+      max_tokens: Math.min(options.maxTokens, 160),
+      thinking: { type: 'disabled' },
+      temperature: Math.min(options.temperature, 0.7),
     }
+
+    const { payload } = await this.postChatCompletion(body, 30_000)
+    const text = payload.choices?.[0]?.message?.content?.trim()
+    if (!text) throw new Error('DeepSeek 返回了空答案')
+
+    return this.toGeneration(text, payload, startedAt)
   }
 
   async generateClarification(
@@ -357,8 +353,6 @@ export class DeepSeekClient {
       return { ok: false, provider: 'deepseek', model, latencyMs: 0, message: '尚未配置 DeepSeek API Key' }
     }
 
-    const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), 15_000)
     const startedAt = performance.now()
     try {
       const body: Record<string, unknown> = {
@@ -370,18 +364,8 @@ export class DeepSeekClient {
         temperature: 0,
       }
 
-      const response = await fetch(endpoint(this.config.baseUrl, 'chat/completions'), {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${this.config.apiKey}`,
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify(body),
-        signal: controller.signal,
-      })
+      const { response, payload } = await this.requestChatCompletion(body, 15_000)
       const latencyMs = Math.round(performance.now() - startedAt)
-      const payload = (await response.json().catch(() => ({}))) as DeepSeekCompletionResponse
       if (!response.ok) {
         return { ok: false, provider: 'deepseek', model, latencyMs, message: safeProviderMessage(response.status, payload) }
       }
@@ -394,8 +378,6 @@ export class DeepSeekClient {
       const latencyMs = Math.round(performance.now() - startedAt)
       const message = error instanceof Error && error.name === 'AbortError' ? 'DeepSeek 连接测试超时' : '无法连接 DeepSeek 服务'
       return { ok: false, provider: 'deepseek', model, latencyMs, message }
-    } finally {
-      clearTimeout(timeout)
     }
   }
 }

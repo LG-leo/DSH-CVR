@@ -8,6 +8,8 @@ import type {
 import Link from 'next/link'
 import type { GraphEdge, GraphNode, GraphNodeType } from '@llmwiki/contracts'
 import { SearchIcon, RefreshIcon, WikiIcon, GraphIcon } from './Icons'
+import { useThemeSync } from '../hooks/useThemeSync'
+import { useNodeInfo, type NodeDetailProps } from '../hooks/useNodeInfo'
 
 /* ============================================================
  * 基础版知识图谱画布（STAGE-06 技术验证稿）
@@ -96,13 +98,6 @@ function pageSlug(node: GraphNode): string | null {
   return node.source_doc.replace(/^wiki\//, '').replace(/\.md$/, '')
 }
 
-/** 按节点 id 去重（同一条边可能因不同 doc_id 指向同一节点，避免重复 key） */
-function uniqueById(list: GraphNode[]): GraphNode[] {
-  const seen = new Map<string, GraphNode>()
-  for (const n of list) if (!seen.has(n.id)) seen.set(n.id, n)
-  return [...seen.values()]
-}
-
 /** 把鼠标屏幕坐标换算回 viewBox 坐标（preserveAspectRatio meet 下的映射） */
 function svgViewBoxPoint(
   svg: SVGSVGElement,
@@ -140,7 +135,7 @@ interface GraphCanvasProps {
 
 export function GraphCanvas({ nodes, edges }: GraphCanvasProps) {
   const [transform, setTransform] = useState({ x: 0, y: 0, k: 1 })
-  const [isLight, setIsLight] = useState(true)
+  const isLight = useThemeSync()
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const [visibleTypes, setVisibleTypes] = useState<Set<GraphNodeType>>(
@@ -151,17 +146,6 @@ export function GraphCanvas({ nodes, edges }: GraphCanvasProps) {
   const svgRef = useRef<SVGSVGElement | null>(null)
   const dragRef = useRef<DragState | null>(null)
   const didDragRef = useRef(false)
-
-  useEffect(() => {
-    const syncTheme = () => setIsLight(document.documentElement.dataset.theme !== 'dark')
-    syncTheme()
-    const observer = new MutationObserver(syncTheme)
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['data-theme'],
-    })
-    return () => observer.disconnect()
-  }, [])
 
   const nodeMap = useMemo(() => new Map(nodes.map(n => [n.id, n])), [nodes])
   const positions = useMemo(() => computeLayout(nodes), [nodes])
@@ -522,56 +506,8 @@ function NodeDetail({
   edges,
   nodeMap,
   onSelectNode,
-}: {
-  node: GraphNode | undefined
-  edges: GraphEdge[]
-  nodeMap: Map<string, GraphNode>
-  onSelectNode: (id: string) => void
-}) {
-  const info = useMemo(() => {
-    if (!node) return null
-    const id = node.id
-    const incident = edges.filter(e => e.source === id || e.target === id)
-    const degree = incident.length
-
-    // 来源文档（HAS_SOURCE 边指向的 SOURCE 节点）
-    const sources = incident
-      .filter(e => e.semantic === 'HAS_SOURCE')
-      .map(e => nodeMap.get(e.source === id ? e.target : e.source))
-      .filter((n): n is GraphNode => n !== undefined && n.type === 'SOURCE')
-
-    // 主题（HAS_TOPIC 边指向的 TOPIC 节点）
-    const topics = incident
-      .filter(e => e.semantic === 'HAS_TOPIC')
-      .map(e => nodeMap.get(e.source === id ? e.target : e.source))
-      .filter((n): n is GraphNode => n !== undefined && n.type === 'TOPIC')
-
-    // 页面类型（HAS_TYPE 边指向的 PAGE_TYPE 节点）
-    const pageTypes = incident
-      .filter(e => e.semantic === 'HAS_TYPE')
-      .map(e => nodeMap.get(e.source === id ? e.target : e.source))
-      .filter((n): n is GraphNode => n !== undefined && n.type === 'PAGE_TYPE')
-
-    // 互链页面（LINKS_TO 边另一端的 PAGE 节点）
-    const linkedPages = incident
-      .filter(e => e.semantic === 'LINKS_TO')
-      .map(e => nodeMap.get(e.source === id ? e.target : e.source))
-      .filter((n): n is GraphNode => n !== undefined && n.type === 'PAGE')
-
-    // 关联知识页（非 PAGE 节点时展示：与之相连的 PAGE 节点）
-    const connectedPages = incident
-      .map(e => nodeMap.get(e.source === id ? e.target : e.source))
-      .filter((n): n is GraphNode => n !== undefined && n.type === 'PAGE')
-
-    return {
-      degree,
-      sources: uniqueById(sources),
-      topics: uniqueById(topics),
-      pageTypes: uniqueById(pageTypes),
-      linkedPages: uniqueById(linkedPages),
-      connectedPages: uniqueById(connectedPages),
-    }
-  }, [node, edges, nodeMap])
+}: NodeDetailProps) {
+  const info = useNodeInfo(node, edges, nodeMap)
 
   if (!node) {
     return (

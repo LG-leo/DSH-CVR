@@ -1180,6 +1180,12 @@ function packageIdentity(value: unknown, path: string): string {
   return decoded
 }
 
+function decodeIdempotencyKey(value: unknown, path: string): string {
+  const decoded = string(value, path, 128)
+  if (!IDEMPOTENCY_KEY.test(decoded)) return fail(path, 'must contain only stable ASCII key characters')
+  return decoded
+}
+
 function semanticRange(value: unknown, path: string): string {
   return string(value, path, 160)
 }
@@ -1241,8 +1247,8 @@ function presetSquareUrl(value: unknown, path: string): string {
   return decoded
 }
 
-function nullableString(value: unknown, path: string, max = 256): string | null {
-  return value === null ? null : string(value, path, max, true)
+function nullableString(value: unknown, path: string, max = 256, allowEmpty = true): string | null {
+  return value === null ? null : string(value, path, max, allowEmpty)
 }
 
 function instant(value: unknown, path: string): string {
@@ -1395,13 +1401,18 @@ function installedOwnedData(value: unknown, path: string): InstalledPluginOwnedD
   }
 }
 
-function runtimeEntry(value: unknown, path: string): PluginRuntimeEntryEvidence {
+function runtimeEntry(
+  value: unknown,
+  path: string,
+  fiberPhaseMax: number,
+  allowEmptyFiberPhase: boolean,
+): PluginRuntimeEntryEvidence {
   const source = record(value, path)
   exact(source, path, ['entryId', 'enabled', 'fiberPhase'])
   return {
     entryId: evidenceIdentity(source['entryId'], `${path}.entryId`),
     enabled: boolean(source['enabled'], `${path}.enabled`),
-    fiberPhase: nullableString(source['fiberPhase'], `${path}.fiberPhase`, 80),
+    fiberPhase: nullableString(source['fiberPhase'], `${path}.fiberPhase`, fiberPhaseMax, allowEmptyFiberPhase),
   }
 }
 
@@ -1409,7 +1420,8 @@ function installedRuntime(value: unknown, path: string): InstalledPluginRuntimeP
   const source = record(value, path)
   exact(source, path, ['entries', 'clientModules', 'skillIds'])
   return {
-    entries: array(source['entries'], `${path}.entries`, 256, runtimeEntry),
+    entries: array(source['entries'], `${path}.entries`, 256,
+      (item, itemPath) => runtimeEntry(item, itemPath, 80, true)),
     clientModules: unique(array(source['clientModules'], `${path}.clientModules`, 128, packageIdentity), `${path}.clientModules`),
     skillIds: unique(array(source['skillIds'], `${path}.skillIds`, 128, id), `${path}.skillIds`),
   }
@@ -1826,10 +1838,7 @@ export function decodeArtifactVerificationResult(value: unknown): ArtifactVerifi
 export function decodePluginInstallRequest(value: unknown): PluginInstallRequest {
   const source = record(value, '$request')
   exact(source, '$request', ['pluginId', 'version', 'idempotencyKey'])
-  const idempotencyKey = string(source['idempotencyKey'], '$request.idempotencyKey', 128)
-  if (!IDEMPOTENCY_KEY.test(idempotencyKey)) {
-    fail('$request.idempotencyKey', 'must contain only stable ASCII key characters')
-  }
+  const idempotencyKey = decodeIdempotencyKey(source['idempotencyKey'], '$request.idempotencyKey')
   return {
     pluginId: id(source['pluginId'], '$request.pluginId'),
     version: version(source['version'], '$request.version'),
@@ -1845,10 +1854,7 @@ export function decodePluginInstallRequest(value: unknown): PluginInstallRequest
 export function decodePluginManagementRequest(value: unknown): PluginManagementRequest {
   const source = record(value, '$request')
   exact(source, '$request', ['pluginId', 'version', 'action', 'idempotencyKey'])
-  const idempotencyKey = string(source['idempotencyKey'], '$request.idempotencyKey', 128)
-  if (!IDEMPOTENCY_KEY.test(idempotencyKey)) {
-    fail('$request.idempotencyKey', 'must contain only stable ASCII key characters')
-  }
+  const idempotencyKey = decodeIdempotencyKey(source['idempotencyKey'], '$request.idempotencyKey')
   return {
     pluginId: id(source['pluginId'], '$request.pluginId'),
     version: version(source['version'], '$request.version'),
@@ -1985,10 +1991,7 @@ export function decodePluginOperationSnapshot(value: unknown): PluginOperationSn
   if (source['schemaVersion'] !== 1) fail('$operation.schemaVersion', 'must equal 1')
   if (source['profileName'] !== 'web') fail('$operation.profileName', 'must equal web')
   const operationId = id(source['operationId'], '$operation.operationId')
-  const idempotencyKey = string(source['idempotencyKey'], '$operation.idempotencyKey', 128)
-  if (!IDEMPOTENCY_KEY.test(idempotencyKey)) {
-    fail('$operation.idempotencyKey', 'must contain only stable ASCII key characters')
-  }
+  const idempotencyKey = decodeIdempotencyKey(source['idempotencyKey'], '$operation.idempotencyKey')
   const phase = enumeration(source['phase'], '$operation.phase', OPERATION_PHASES)
   const failureCode = source['failureCode'] === null
     ? null
@@ -2052,18 +2055,6 @@ function profileIdentity(value: unknown, path: string): PluginProfileIdentity {
   return { profileName: 'web', rootSha256: sha256(source['rootSha256'], `${path}.rootSha256`) }
 }
 
-function runtimeEntryEvidence(value: unknown, path: string): PluginRuntimeEntryEvidence {
-  const source = record(value, path)
-  exact(source, path, ['entryId', 'enabled', 'fiberPhase'])
-  return {
-    entryId: evidenceIdentity(source['entryId'], `${path}.entryId`),
-    enabled: boolean(source['enabled'], `${path}.enabled`),
-    fiberPhase: source['fiberPhase'] === null
-      ? null
-      : string(source['fiberPhase'], `${path}.fiberPhase`, 64),
-  }
-}
-
 /**
  * Decode exact runtime inventory retained at a transaction commit point.
  * @param value - Runtime-evidence-shaped value from the trusted Host boundary.
@@ -2072,7 +2063,8 @@ function runtimeEntryEvidence(value: unknown, path: string): PluginRuntimeEntryE
 export function decodePluginRuntimeEvidence(value: unknown): PluginRuntimeEvidence {
   const source = record(value, '$runtimeEvidence')
   exact(source, '$runtimeEvidence', ['entries', 'clientModules', 'skillIds'])
-  const entries = array(source['entries'], '$runtimeEvidence.entries', 512, runtimeEntryEvidence)
+  const entries = array(source['entries'], '$runtimeEvidence.entries', 512,
+    (item, itemPath) => runtimeEntry(item, itemPath, 64, false))
   const entryIds = entries.map(entry => entry.entryId)
   if (new Set(entryIds).size !== entryIds.length) fail('$runtimeEvidence.entries', 'must not repeat entryId')
   return {
@@ -2089,10 +2081,7 @@ function operationHeader(value: unknown, path: string): PluginOperationHeader {
   exact(source, path, [
     'operationId', 'idempotencyKey', 'profileIdentity', 'action', 'pluginId', 'version', 'startedAt',
   ])
-  const idempotencyKey = string(source['idempotencyKey'], `${path}.idempotencyKey`, 128)
-  if (!IDEMPOTENCY_KEY.test(idempotencyKey)) {
-    fail(`${path}.idempotencyKey`, 'must contain only stable ASCII key characters')
-  }
+  const idempotencyKey = decodeIdempotencyKey(source['idempotencyKey'], `${path}.idempotencyKey`)
   return {
     operationId: id(source['operationId'], `${path}.operationId`),
     idempotencyKey,

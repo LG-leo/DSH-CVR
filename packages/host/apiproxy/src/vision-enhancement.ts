@@ -455,6 +455,27 @@ async function visionAnalyze(
   return description
 }
 
+async function analyzeImageProbe(
+  ctx: Context,
+  selection: ResolvedVisionSelection,
+  input: VisionTestInput,
+  signal?: AbortSignal,
+): Promise<VisionTestResult> {
+  const data = decodeCanonicalBase64(input.data)
+  await ctx.attachments.validateImage({
+    data, mediaType: input.mediaType, ...input.name === undefined ? {} : { name: input.name },
+  })
+  const description = await visionAnalyze(ctx, selection, {
+    data, mediaType: input.mediaType, ...input.question === undefined ? {} : { question: input.question },
+  }, signal)
+  return {
+    provider: selection.provider,
+    model: selection.model,
+    ...(selection.baseUrl === undefined ? {} : { baseUrl: selection.baseUrl }),
+    description,
+  }
+}
+
 function hasImage(blocks: readonly ContentBlock[]): boolean {
   return blocks.some(block => block.type === 'image'
     || (block.type === 'tool-result' && hasImage(block.content)))
@@ -811,19 +832,7 @@ export function installVisionEnhancement(ctx: Context): VisionEnhancementRuntime
     },
     async test(input, signal) {
       const selection = resolveVisionSelection(current())
-      const data = decodeCanonicalBase64(input.data)
-      await ctx.attachments.validateImage({
-        data, mediaType: input.mediaType, ...input.name === undefined ? {} : { name: input.name },
-      })
-      const description = await visionAnalyze(ctx, selection, {
-        data, mediaType: input.mediaType, ...input.question === undefined ? {} : { question: input.question },
-      }, signal)
-      return {
-        provider: selection.provider,
-        model: selection.model,
-        ...(selection.baseUrl === undefined ? {} : { baseUrl: selection.baseUrl }),
-        description,
-      }
+      return await analyzeImageProbe(ctx, selection, input, signal)
     },
     enable(input, signal) {
       const run = async (): Promise<VisionTestResult> => {
@@ -839,13 +848,7 @@ export function installVisionEnhancement(ctx: Context): VisionEnhancementRuntime
           if (selection.spec.apiKeyRequired && !await providerConfigured(ctx, selection.spec)) {
             throw new Error(`尚未配置 ${selection.spec.name} API Key。`)
           }
-          const data = decodeCanonicalBase64(input.data)
-          await ctx.attachments.validateImage({
-            data, mediaType: input.mediaType, ...input.name === undefined ? {} : { name: input.name },
-          })
-          const description = await visionAnalyze(ctx, selection, {
-            data, mediaType: input.mediaType, ...input.question === undefined ? {} : { question: input.question },
-          }, signal)
+          const result = await analyzeImageProbe(ctx, selection, input, signal)
           credentialValidated = true
           compatibleProviderReady = true
           await ctx.settings.update(VISION_SETTINGS_NAMESPACE, {
@@ -855,12 +858,7 @@ export function installVisionEnhancement(ctx: Context): VisionEnhancementRuntime
             baseUrl: selection.baseUrl ?? '',
           })
           reconcileAgentMounts()
-          return {
-            provider: selection.provider,
-            model: selection.model,
-            ...(selection.baseUrl === undefined ? {} : { baseUrl: selection.baseUrl }),
-            description,
-          }
+          return result
         } finally {
           enabling = false
           if (!credentialValidated) reconcileAgentMounts()

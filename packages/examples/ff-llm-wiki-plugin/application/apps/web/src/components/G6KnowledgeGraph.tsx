@@ -21,6 +21,7 @@ import {
   SEMANTIC_LABEL,
   SEMANTIC_WEIGHT,
 } from '../lib/graph-adapt'
+import { useThemeSync } from '../hooks/useThemeSync'
 
 export interface G6KnowledgeGraphHandle {
   focusNode(id: string): void
@@ -113,20 +114,9 @@ export const G6KnowledgeGraph = forwardRef<G6KnowledgeGraphHandle, G6KnowledgeGr
     const containerRef = useRef<HTMLDivElement | null>(null)
     const graphRef = useRef<Graph | null>(null)
     const [renderState, setRenderState] = useState<'loading' | 'ready' | 'error'>('loading')
-    const [isLight, setIsLight] = useState(true)
+    const isLight = useThemeSync()
     const onSelectRef = useRef(onSelectNode)
     onSelectRef.current = onSelectNode
-
-    useEffect(() => {
-      const syncTheme = () => setIsLight(document.documentElement.dataset.theme !== 'dark')
-      syncTheme()
-      const observer = new MutationObserver(syncTheme)
-      observer.observe(document.documentElement, {
-        attributes: true,
-        attributeFilter: ['data-theme'],
-      })
-      return () => observer.disconnect()
-    }, [])
 
     const visual = useMemo(() => {
       const degree = new Map<string, number>()

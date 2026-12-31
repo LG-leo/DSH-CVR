@@ -11,6 +11,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PluginCenterTabProps } from './PluginCenterTab.tsx'
 import { compatibilityReasonKey } from './compatibility-copy.ts'
+import { EntryMark } from './EntryMark.tsx'
 import { PluginInstallConfirmation } from './PluginInstallDialogs.tsx'
 import type { PluginCenterLocaleKey } from './locales.ts'
 import {
@@ -66,32 +67,13 @@ const CAPABILITY_KEYS = {
   subprocess: 'capabilitySubprocess',
 } satisfies Record<CatalogCapability, PluginCenterLocaleKey>
 
-function DetailMark({ entry }: { readonly entry: CatalogSummary }) {
-  return (
-    <span className={css.detailMark} style={{ background: entry.brandColor ?? undefined }} aria-hidden="true">
-      {entry.displayName.slice(0, 1).toLocaleUpperCase()}
-      {entry.icon === null ? null : (
-        <img
-          key={entry.icon.url}
-          src={entry.icon.url}
-          alt=""
-          width={entry.icon.width}
-          height={entry.icon.height}
-          referrerPolicy="no-referrer"
-          onError={(event) => { event.currentTarget.hidden = true }}
-        />
-      )}
-    </span>
-  )
-}
-
 function DetailPageHeader({ entry, actions }: {
   readonly entry: CatalogSummary
   readonly actions?: ReactNode
 }) {
   return (
     <header className={css.detailHeader}>
-      <DetailMark entry={entry} />
+      <EntryMark entry={entry} className={css.detailMark ?? ''} lazy={false} />
       <div className={css.detailTitleRow}>
         <div>
           <h1>{entry.displayName}</h1>
@@ -161,6 +143,17 @@ function CompatibilityAction({ entry, state, mutationsEnabled, operation, onInst
   )
 }
 
+function PreflightHeading({ t }: { readonly t: PluginCenterTabProps['t'] }) {
+  return (
+    <div className={css.preflightHeading}>
+      <div>
+        <h2>{t('preflight')}</h2>
+        <p>{t('preflightIntro')}</p>
+      </div>
+    </div>
+  )
+}
+
 function CompatibilityPanel({ state, mutationsEnabled, t }: {
   readonly state: CompatibilityState
   readonly mutationsEnabled: boolean
@@ -169,12 +162,7 @@ function CompatibilityPanel({ state, mutationsEnabled, t }: {
   if (state.status === 'loading') {
     return (
       <section className={`${css.detailSection} ${css.preflightSection}`} aria-label={t('preflight')}>
-        <div className={css.preflightHeading}>
-          <div>
-            <h2>{t('preflight')}</h2>
-            <p>{t('preflightIntro')}</p>
-          </div>
-        </div>
+        <PreflightHeading t={t} />
         <div className={css.preflightStatus} data-state="loading">
           <StateDot state="ongoing" />
           <strong>{t('checkingCompatibility')}</strong>
@@ -185,12 +173,7 @@ function CompatibilityPanel({ state, mutationsEnabled, t }: {
   if (state.status === 'error') {
     return (
       <section className={`${css.detailSection} ${css.preflightSection}`} aria-label={t('preflight')}>
-        <div className={css.preflightHeading}>
-          <div>
-            <h2>{t('preflight')}</h2>
-            <p>{t('preflightIntro')}</p>
-          </div>
-        </div>
+        <PreflightHeading t={t} />
         <div className={css.preflightStatus} data-state="error" role="alert">
           <StateDot state="error" />
           <strong>{t('compatibilityError')}</strong>
@@ -207,12 +190,7 @@ function CompatibilityPanel({ state, mutationsEnabled, t }: {
       aria-label={t('preflight')}
       data-compatibility-allowed={decision.allowed}
     >
-      <div className={css.preflightHeading}>
-        <div>
-          <h2>{t('preflight')}</h2>
-          <p>{t('preflightIntro')}</p>
-        </div>
-      </div>
+      <PreflightHeading t={t} />
       <div className={css.preflightStatus} data-state={decision.allowed ? 'allowed' : 'blocked'}>
         <StateDot state={decision.allowed ? 'done' : 'error'} />
         <div>

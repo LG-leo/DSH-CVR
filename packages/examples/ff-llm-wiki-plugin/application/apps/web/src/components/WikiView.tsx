@@ -4,8 +4,6 @@ import {
   useCallback,
   useEffect,
   useState,
-  type ComponentType,
-  type SVGProps,
 } from 'react'
 import type {
   WikiListResponse,
@@ -18,6 +16,9 @@ import {
   WIKI_PAGE_TYPE_LABELS,
 } from '@llmwiki/contracts'
 import { PageHeader } from './PageHeader'
+import { StatCards, type StatCardConfig } from './StatCards'
+import { NoticeBanner } from './NoticeBanner'
+import { useNotice } from '../hooks/useNotice'
 import { fetchWikiList, fetchWikiPage, recompileWiki } from '../lib/api'
 import { formatDate } from './docMeta'
 import {
@@ -49,12 +50,7 @@ const TYPE_FILTERS: { value: WikiTypeFilter; label: string }[] = [
 
 type StatKey = 'pages' | 'sourceCitations' | 'interlinks' | 'topicsCovered'
 
-const STAT_CARDS: {
-  key: StatKey
-  label: string
-  icon: ComponentType<SVGProps<SVGSVGElement>>
-  iconClass: string
-}[] = [
+const STAT_CARDS: StatCardConfig[] = [
   { key: 'pages', label: '知识页', icon: WikiIcon, iconClass: 'from-emerald-500/20 to-teal-500/10 text-emerald-300' },
   { key: 'sourceCitations', label: '来源引用', icon: LayersIcon, iconClass: 'from-sky-500/20 to-indigo-500/10 text-sky-300' },
   { key: 'interlinks', label: '互链', icon: GraphIcon, iconClass: 'from-emerald-500/20 to-teal-500/10 text-emerald-300' },
@@ -84,7 +80,7 @@ export function WikiView() {
   const [detailState, setDetailState] = useState<LoadState>('loading')
   const [error, setError] = useState<string | null>(null)
   const [recompiling, setRecompiling] = useState(false)
-  const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
+  const { notice, showNotice, dismissNotice } = useNotice()
   const [viewedPages, setViewedPages] = useState<Set<string>>(new Set())
 
   useEffect(() => {
@@ -110,16 +106,6 @@ export function WikiView() {
     setSelectedSlug(slug)
     if (isDynamic) markViewed(slug)
   }, [markViewed])
-
-  const showNotice = useCallback((kind: 'success' | 'error', text: string) => {
-    setNotice({ kind, text })
-  }, [])
-
-  useEffect(() => {
-    if (!notice) return
-    const t = setTimeout(() => setNotice(null), 4200)
-    return () => clearTimeout(t)
-  }, [notice])
 
   const loadList = useCallback(async () => {
     setListState('loading')
@@ -196,49 +182,15 @@ export function WikiView() {
         badge={badge}
       />
 
-      {notice && (
-        <div
-          className={`fixed right-5 top-20 z-50 flex max-w-md items-center gap-2.5 rounded-xl border px-4 py-3 text-[15px] shadow-2xl backdrop-blur-xl ${
-            notice.kind === 'success'
-              ? 'border-emerald-400/20 bg-emerald-500/10 text-emerald-200'
-              : 'border-rose-400/20 bg-rose-500/10 text-rose-200'
-          }`}
-        >
-          {notice.kind === 'success' ? (
-            <CheckCircleIcon className="h-4 w-4 shrink-0" />
-          ) : (
-            <AlertCircleIcon className="h-4 w-4 shrink-0" />
-          )}
-          <span>{notice.text}</span>
-        </div>
-      )}
+      <NoticeBanner notice={notice} variant="fixed" />
 
       {/* 顶部 4 统计卡（数字全部来自 API 编译口径） */}
-      <section className="grid shrink-0 grid-cols-2 gap-3 xl:grid-cols-4">
-        {STAT_CARDS.map((card, index) => {
-          const Icon = card.icon
-          const value = stats ? stats[card.key] : 0
-          return (
-            <div
-              key={card.key}
-              className="panel-highlight animate-fade-in-up rounded-2xl border border-white/10 bg-white/[0.04] p-3 backdrop-blur-md transition-colors hover:border-indigo-400/40 hover:bg-white/[0.06]"
-              style={{ animationDelay: `${index * 50}ms` }}
-            >
-              <div className="flex items-center gap-3">
-                <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-gradient-to-br ${card.iconClass}`}>
-                  <Icon className="h-5 w-5" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-2xl font-semibold tabular-nums tracking-tight text-white">
-                    {value.toLocaleString('zh-CN')}
-                  </div>
-                  <div className="text-[13px] text-slate-400">{card.label}</div>
-                </div>
-              </div>
-            </div>
-          )
-        })}
-      </section>
+      <StatCards
+        cards={STAT_CARDS}
+        stats={stats}
+        gridClass="grid shrink-0 grid-cols-2 gap-3 xl:grid-cols-4"
+        cardPadding="p-3"
+      />
 
       {/* 主区域：左侧导航 + 右侧正文 */}
       <section className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[340px_minmax(0,1fr)]">

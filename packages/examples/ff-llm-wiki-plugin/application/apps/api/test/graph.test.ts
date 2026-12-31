@@ -1,25 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { readFileSync } from 'node:fs'
 import { buildServer } from '../src/server.js'
 import { buildGraph, extractGraph } from '../src/graph/extractor.js'
 import { KG_EDGES_PATH, KG_NODES_PATH } from '../src/graph/paths.js'
-import { RAW_DIR } from '../src/wiki/paths.js'
-
-/** 哈希 raw/ 全部源文件，证明抽取/重抽取绝不碰源层 */
-function hashRaw(): { files: number; digest: string } {
-  const files = readdirSync(RAW_DIR)
-    .filter(f => f.endsWith('.md'))
-    .sort()
-  const h = createHash('sha256')
-  for (const f of files) {
-    h.update(f)
-    h.update(readFileSync(join(RAW_DIR, f), 'utf8'))
-  }
-  return { files: files.length, digest: h.digest('hex') }
-}
+import { hashRaw } from './hash-raw.js'
 
 const NODE_FIELDS = [
   'id',

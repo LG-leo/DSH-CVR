@@ -5,8 +5,6 @@ import {
   useEffect,
   useRef,
   useState,
-  type ComponentType,
-  type SVGProps,
 } from 'react'
 import type {
   DocumentRecord,
@@ -21,6 +19,9 @@ import type {
 } from '@llmwiki/contracts'
 import { DOCUMENT_TOPIC_LABELS } from '@llmwiki/contracts'
 import { PageHeader } from './PageHeader'
+import { StatCards, type StatCardConfig } from './StatCards'
+import { NoticeBanner } from './NoticeBanner'
+import { useNotice } from '../hooks/useNotice'
 import {
   KindBadge,
   TopicChip,
@@ -58,13 +59,7 @@ const ALLOWED_UPLOAD_EXT = ['pdf', 'docx', 'md', 'markdown', 'txt']
 
 type StatKey = 'total' | 'ready' | 'processing' | 'queued' | 'failed'
 
-const STAT_CARDS: {
-  key: StatKey
-  label: string
-  icon: ComponentType<SVGProps<SVGSVGElement>>
-  iconClass: string
-  valueClass: string
-}[] = [
+const STAT_CARDS: StatCardConfig[] = [
   {
     key: 'total',
     label: '总资料数',
@@ -152,17 +147,7 @@ export function DocumentsView() {
   const [modalOpen, setModalOpen] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [reprocessingId, setReprocessingId] = useState<string | null>(null)
-  const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
-
-  const showNotice = useCallback((kind: 'success' | 'error', text: string) => {
-    setNotice({ kind, text })
-  }, [])
-
-  useEffect(() => {
-    if (!notice) return
-    const t = setTimeout(() => setNotice(null), 4200)
-    return () => clearTimeout(t)
-  }, [notice])
+  const { notice, showNotice, dismissNotice } = useNotice()
 
   const load = useCallback(
     async (query: {
@@ -254,56 +239,18 @@ export function DocumentsView() {
         badge={badge}
       />
 
-      {notice && (
-        <div
-          className={`flex items-center gap-2.5 rounded-xl border px-4 py-3 text-[15px] ${
-            notice.kind === 'success'
-              ? 'border-emerald-400/20 bg-emerald-500/10 text-emerald-200'
-              : 'border-rose-400/20 bg-rose-500/10 text-rose-200'
-          }`}
-        >
-          {notice.kind === 'success' ? (
-            <CheckCircleIcon className="h-4 w-4 shrink-0" />
-          ) : (
-            <AlertCircleIcon className="h-4 w-4 shrink-0" />
-          )}
-          <span>{notice.text}</span>
-          <button
-            onClick={() => setNotice(null)}
-            className="ml-auto rounded p-0.5 text-current/70 hover:bg-white/10 hover:text-current"
-            aria-label="关闭提示"
-          >
-            <CloseIcon className="h-4 w-4" />
-          </button>
-        </div>
-      )}
+      <NoticeBanner
+        notice={notice}
+        onClose={dismissNotice}
+        variant="inline"
+      />
 
-      <section className="grid shrink-0 grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
-        {STAT_CARDS.map((card, index) => {
-          const Icon = card.icon
-          return (
-            <div
-              key={card.key}
-              className="panel-highlight animate-fade-in-up rounded-2xl border border-white/10 bg-white/[0.04] p-3 backdrop-blur-md transition-colors hover:border-indigo-400/40 hover:bg-white/[0.06]"
-              style={{ animationDelay: `${index * 50}ms` }}
-            >
-              <div className="flex items-center gap-3">
-                <div
-                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-gradient-to-br ${card.iconClass}`}
-                >
-                  <Icon className="h-5 w-5" />
-                </div>
-                <div className="min-w-0">
-                  <div className={`text-2xl font-semibold tabular-nums tracking-tight ${card.valueClass}`}>
-                    {stats[card.key].toLocaleString('zh-CN')}
-                  </div>
-                  <div className="text-[13px] text-slate-400">{card.label}</div>
-                </div>
-              </div>
-            </div>
-          )
-        })}
-      </section>
+      <StatCards
+        cards={STAT_CARDS}
+        stats={stats}
+        gridClass="grid shrink-0 grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5"
+        cardPadding="p-3"
+      />
 
       <section className="panel-highlight flex min-h-0 flex-1 flex-col rounded-2xl border border-white/10 bg-white/[0.03] p-4 backdrop-blur-md">
         <div className="mb-3 flex shrink-0 flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">

@@ -62,6 +62,19 @@ export function apply(ctx: ClientContext): void {
     if (connection === undefined) throw new Error('Host connection unavailable')
     return connection
   }
+  /** Catalog and installed-list read face shared by the plugin-center pages. */
+  const catalogFace = (): Pick<
+    PluginCenterTabInjected,
+    'available' | 'development' | 'list' | 'refresh' | 'detail' | 'checkCompatibility' | 'listInstalled'
+  > => ({
+    available: bridge !== undefined,
+    development: resolved.development,
+    list: query => bridge === undefined ? unavailable() : bridge.catalog.list(query),
+    refresh: query => bridge === undefined ? unavailable() : bridge.catalog.refresh(query),
+    detail: query => bridge === undefined ? unavailable() : bridge.catalog.detail(query),
+    checkCompatibility: request => bridge === undefined ? unavailable() : bridge.catalog.checkCompatibility(request),
+    listInstalled: () => bridge === undefined ? unavailable() : bridge.installedPlugins.list(),
+  })
   const presetInjected = (): PresetSquarePageInjected => ({
     presetAvailable: bridge?.presetSquare !== undefined,
     presetDevelopment: resolved.development,
@@ -143,13 +156,7 @@ export function apply(ctx: ClientContext): void {
     },
   })
   const injected = (): PluginCenterTabInjected => ({
-    available: bridge !== undefined,
-    development: resolved.development,
-    list: query => bridge === undefined ? unavailable() : bridge.catalog.list(query),
-    refresh: query => bridge === undefined ? unavailable() : bridge.catalog.refresh(query),
-    detail: query => bridge === undefined ? unavailable() : bridge.catalog.detail(query),
-    checkCompatibility: request => bridge === undefined ? unavailable() : bridge.catalog.checkCompatibility(request),
-    listInstalled: () => bridge === undefined ? unavailable() : bridge.installedPlugins.list(),
+    ...catalogFace(),
     openPluginSettings: (tabId) => { ctx.settingsNavigation.open({ sectionId: 'plugins', tabId }) },
     mutationsEnabled: bridge?.pluginOperations.mutationsEnabled ?? false,
     install: request => bridge === undefined ? unavailable() : bridge.pluginOperations.install(request),
@@ -186,13 +193,7 @@ export function apply(ctx: ClientContext): void {
     open: () => { ctx.layout.openPrimaryPage(APPLICATION_CENTER_PAGE_ID) },
   })
   const discoveryInjected = (): PluginDiscoveryInjected => ({
-    available: bridge !== undefined,
-    development: resolved.development,
-    list: query => bridge === undefined ? unavailable() : bridge.catalog.list(query),
-    refresh: query => bridge === undefined ? unavailable() : bridge.catalog.refresh(query),
-    detail: query => bridge === undefined ? unavailable() : bridge.catalog.detail(query),
-    checkCompatibility: request => bridge === undefined ? unavailable() : bridge.catalog.checkCompatibility(request),
-    listInstalled: () => bridge === undefined ? unavailable() : bridge.installedPlugins.list(),
+    ...catalogFace(),
     mutationsEnabled: bridge?.pluginOperations.mutationsEnabled ?? false,
     install: request => bridge === undefined ? unavailable() : bridge.pluginOperations.install(request),
     getOperation: () => bridge === undefined ? Promise.resolve(null) : bridge.pluginOperations.getOperation(),

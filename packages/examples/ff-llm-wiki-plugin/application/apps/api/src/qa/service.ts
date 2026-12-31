@@ -89,6 +89,47 @@ function localCasualAnswer(question: string): string {
   return '你好！我是企业知识库助手，可以帮你查询企业文档、Wiki 知识和相关业务信息。'
 }
 
+interface GenerationOptions {
+  model: QaModelId
+  temperature: number
+  maxTokens: number
+}
+
+function buildGenerationOptions(request: QaRequest, model: QaModelId): GenerationOptions {
+  return {
+    model,
+    temperature: temperatureOf(request.temperature),
+    maxTokens: maxTokensOf(request.maxTokens),
+  }
+}
+
+function deepseekGenerationMeta(
+  model: QaModelId,
+  generated: { latencyMs: number; usage: { promptTokens: number | null; completionTokens: number | null; totalTokens: number | null } },
+) {
+  return {
+    provider: 'deepseek' as const,
+    model,
+    latencyMs: generated.latencyMs,
+    promptTokens: generated.usage.promptTokens,
+    completionTokens: generated.usage.completionTokens,
+    totalTokens: generated.usage.totalTokens,
+    fallbackReason: null,
+  }
+}
+
+function localGenerationMeta(model: QaModelId | null, reason: string | null) {
+  return {
+    provider: 'local' as const,
+    model,
+    latencyMs: 0,
+    promptTokens: null,
+    completionTokens: null,
+    totalTokens: null,
+    fallbackReason: reason,
+  }
+}
+
 export class QaService {
   private readonly deepseek: DeepSeekClient
 
@@ -169,23 +210,14 @@ export class QaService {
           fallback: [],
           confidence: 'high',
           mode: localOnly ? 'local-weighted-retrieval' : 'local-fallback',
-          generation: {
-            provider: 'local',
-            model: localOnly ? null : model,
-            latencyMs: 0,
-            promptTokens: null,
-            completionTokens: null,
-            totalTokens: null,
-            fallbackReason: !localOnly && !this.deepseek.configured ? 'DeepSeek API Key 未配置' : null,
-          },
+          generation: localGenerationMeta(
+            localOnly ? null : model,
+            !localOnly && !this.deepseek.configured ? 'DeepSeek API Key 未配置' : null,
+          ),
         }
       }
       try {
-        const options = {
-          model,
-          temperature: temperatureOf(request.temperature),
-          maxTokens: maxTokensOf(request.maxTokens),
-        }
+        const options = buildGenerationOptions(request, model)
         const generated = onDelta
           ? await this.deepseek.generateCasualStream(request.question, options, onDelta)
           : await this.deepseek.generateCasual(request.question, options)
@@ -196,15 +228,7 @@ export class QaService {
           fallback: [],
           confidence: 'high',
           mode: 'deepseek-chat',
-          generation: {
-            provider: 'deepseek',
-            model,
-            latencyMs: generated.latencyMs,
-            promptTokens: generated.usage.promptTokens,
-            completionTokens: generated.usage.completionTokens,
-            totalTokens: generated.usage.totalTokens,
-            fallbackReason: null,
-          },
+          generation: deepseekGenerationMeta(model, generated),
         }
       } catch (error) {
         return {
@@ -214,15 +238,7 @@ export class QaService {
           fallback: [],
           confidence: 'high',
           mode: 'local-fallback',
-          generation: {
-            provider: 'local',
-            model,
-            latencyMs: 0,
-            promptTokens: null,
-            completionTokens: null,
-            totalTokens: null,
-            fallbackReason: fallbackReason(error),
-          },
+          generation: localGenerationMeta(model, fallbackReason(error)),
         }
       }
     }
@@ -230,26 +246,14 @@ export class QaService {
     if (localOnly) {
       return {
         ...retrieval,
-        generation: {
-          provider: 'local',
-          model: null,
-          latencyMs: 0,
-          promptTokens: null,
-          completionTokens: null,
-          totalTokens: null,
-          fallbackReason: null,
-        },
+        generation: localGenerationMeta(null, null),
       }
     }
 
     if (retrieval.status === 'no_evidence') {
       if (this.deepseek.configured) {
         try {
-          const options = {
-            model,
-            temperature: temperatureOf(request.temperature),
-            maxTokens: maxTokensOf(request.maxTokens),
-          }
+          const options = buildGenerationOptions(request, model)
           const generated = onDelta
             ? await this.deepseek.generateClarificationStream(
               request.question,
@@ -263,43 +267,19 @@ export class QaService {
             answers: [{ text: generated.text, citations: [] }],
             fallback: [],
             mode: 'deepseek-chat',
-            generation: {
-              provider: 'deepseek',
-              model,
-              latencyMs: generated.latencyMs,
-              promptTokens: generated.usage.promptTokens,
-              completionTokens: generated.usage.completionTokens,
-              totalTokens: generated.usage.totalTokens,
-              fallbackReason: null,
-            },
+            generation: deepseekGenerationMeta(model, generated),
           }
         } catch (error) {
           return {
             ...retrieval,
             mode: 'local-fallback',
-            generation: {
-              provider: 'local',
-              model,
-              latencyMs: 0,
-              promptTokens: null,
-              completionTokens: null,
-              totalTokens: null,
-              fallbackReason: fallbackReason(error),
-            },
+            generation: localGenerationMeta(model, fallbackReason(error)),
           }
         }
       }
       return {
         ...retrieval,
-        generation: {
-          provider: 'local',
-          model,
-          latencyMs: 0,
-          promptTokens: null,
-          completionTokens: null,
-          totalTokens: null,
-          fallbackReason: '知识库没有达到阈值的证据，未调用模型',
-        },
+        generation: localGenerationMeta(model, '知识库没有达到阈值的证据，未调用模型'),
       }
     }
 
@@ -307,24 +287,12 @@ export class QaService {
       return {
         ...retrieval,
         mode: 'local-fallback',
-        generation: {
-          provider: 'local',
-          model,
-          latencyMs: 0,
-          promptTokens: null,
-          completionTokens: null,
-          totalTokens: null,
-          fallbackReason: 'DeepSeek API Key 未配置',
-        },
+        generation: localGenerationMeta(model, 'DeepSeek API Key 未配置'),
       }
     }
 
     try {
-      const options = {
-        model,
-        temperature: temperatureOf(request.temperature),
-        maxTokens: maxTokensOf(request.maxTokens),
-      }
+      const options = buildGenerationOptions(request, model)
       const generated = onDelta
         ? await this.deepseek.generateStream(
           request.question,
@@ -342,29 +310,13 @@ export class QaService {
         ...retrieval,
         answers,
         mode: 'deepseek-rag',
-        generation: {
-          provider: 'deepseek',
-          model,
-          latencyMs: generated.latencyMs,
-          promptTokens: generated.usage.promptTokens,
-          completionTokens: generated.usage.completionTokens,
-          totalTokens: generated.usage.totalTokens,
-          fallbackReason: null,
-        },
+        generation: deepseekGenerationMeta(model, generated),
       }
     } catch (error) {
       return {
         ...retrieval,
         mode: 'local-fallback',
-        generation: {
-          provider: 'local',
-          model,
-          latencyMs: 0,
-          promptTokens: null,
-          completionTokens: null,
-          totalTokens: null,
-          fallbackReason: fallbackReason(error),
-        },
+        generation: localGenerationMeta(model, fallbackReason(error)),
       }
     }
   }
