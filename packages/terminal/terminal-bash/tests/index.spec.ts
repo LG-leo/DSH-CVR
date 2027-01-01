@@ -413,6 +413,46 @@ describe('BashTerminalBackend startup rollback', () => {
     expect(session.motd).toBe('dsh> ')
   })
 
+  it('does not publish empty pwsh startup output and retains scrollback across retries', async () => {
+    const ctx = new Context()
+    await ctx.plugin(EmptySandbox)
+    await ctx.plugin(SandboxPolicyService, { mode: 'danger-full-access', workspaceRoot: '/workspace' })
+    const sends: TerminalSendRequest[] = []
+    const session = {
+      motd: '',
+      startSend: (request: TerminalSendRequest) => {
+        sends.push(request)
+        const attempt = sends.length
+        const waitReason = attempt === 2 ? 'inferred_idle' as const : 'stdin_read' as const
+        const viewport = attempt === 2 ? 'PowerShell 7.6.4\n' : ''
+        return {
+          done: Promise.resolve({
+            viewport, waitReason,
+            sessionStatus: { kind: 'running' as const }, truncated: false,
+          }),
+          readOutput: () => ({ delta: '', truncated: false }),
+          cancel: () => false,
+        }
+      },
+      read: () => ({
+        text: sends.length >= 3 ? 'PowerShell 7.6.4\ndsh> ' : sends.length === 2 ? 'PowerShell 7.6.4\n' : '',
+        totalLines: 0, lineBegin: 0, lineEnd: 0, truncated: false,
+      }),
+    } as unknown as LocalPtySession
+    const backend = new BashTerminalBackend(
+      ctx,
+      { ...config(), shellDialect: 'pwsh', shellPath: 'pwsh' },
+      async () => terminalHandle(),
+      () => session,
+    )
+    await backend.spawn(spec(agent(ctx)))
+    expect(sends).toHaveLength(3)
+    expect(sends[0]).toMatchObject({ text: ENCODING_PREAMBLE + PWSH_PROMPT_SETUP, submit: true })
+    expect(sends[1]).toMatchObject({ text: '', submit: false })
+    expect(sends[2]).toMatchObject({ text: '', submit: false })
+    expect(session.motd).toBe('PowerShell 7.6.4\ndsh> ')
+  })
+
   it('rejects a pwsh bootstrap whose shell exits or times out', async () => {
     const ctx = new Context()
     await ctx.plugin(EmptySandbox)
