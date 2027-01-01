@@ -49,6 +49,7 @@
   "build": {
     "appId": "ai.deepseek.harness.desktop",
     "productName": "DeepSeek Harness",
+    "executableName": "deepseek-harness",
     "afterPack": "./scripts/verify-packaged-runtime.ts",
     "asar": true,
     "files": [
@@ -106,6 +107,7 @@
     },
     "linux": {
       "category": "Development",
+      "artifactName": "DeepSeek-Harness-Desktop-Linux-x64-${version}.${ext}",
       "target": [
         "dir"
       ]

@@ -13,14 +13,11 @@ const temporary = join(root, '.application-build')
 const runtime = join(root, 'runtime')
 
 /**
- * Execute a command, routing `.cmd` shims through cmd.exe on Windows.
- * Maintained Node releases reject direct `.cmd` spawning.
+ * Execute a command, routing through the system shell on Windows
+ * so `.cmd` shims (pnpm.cmd) resolve correctly.
  */
 function run(command, args, options = {}) {
-  const isCmd = command.toLowerCase().endsWith('.cmd')
-  const shell = process.platform === 'win32' && isCmd
-  const actualCommand = process.platform === 'win32' && !isCmd ? `${command}.cmd` : command
-  execFileSync(actualCommand, args, { ...options, shell, stdio: 'inherit' })
+  execFileSync(command, args, { ...options, shell: process.platform === 'win32', stdio: 'inherit' })
 }
 
 await rm(temporary, { recursive: true, force: true })

@@ -7,12 +7,12 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 function run(command: string, args: readonly string[], env: NodeJS.ProcessEnv): void {
-  // Maintained Node releases reject direct `.cmd` spawning on Windows;
-  // repository-owned pnpm arguments are safe to route through cmd.exe.
-  const isCmd = command.toLowerCase().endsWith('.cmd')
-  const shell = process.platform === 'win32' && isCmd
-  const actualCommand = process.platform === 'win32' && !isCmd ? `${command}.cmd` : command
-  const result = spawnSync(actualCommand, args, { env, shell, stdio: 'inherit' })
+  // On Windows, route through cmd.exe so `.cmd` shims (pnpm.cmd) resolve.
+  const result = spawnSync(command, args, {
+    env,
+    shell: process.platform === 'win32',
+    stdio: 'inherit',
+  })
   if (result.error !== undefined) throw result.error
   if (result.status !== 0) throw new Error(`${command} ${args.join(' ')} exited with ${String(result.status)}`)
 }
