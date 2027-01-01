@@ -1,4 +1,5 @@
 import type { ComponentType, SVGProps } from 'react'
+import type { DocumentsStats, GraphCounts, WikiStats } from '@llmwiki/contracts'
 
 export interface StatCardConfig {
   key: string
@@ -8,9 +9,11 @@ export interface StatCardConfig {
   valueClass?: string
 }
 
+type StatsLike = Record<string, number> | DocumentsStats | GraphCounts | WikiStats
+
 interface StatCardsProps {
   cards: StatCardConfig[]
-  stats: Record<string, number> | null | undefined
+  stats: StatsLike | null | undefined
   gridClass?: string
   cardPadding?: string
 }
@@ -25,7 +28,7 @@ export function StatCards({
     <section className={gridClass}>
       {cards.map((card, index) => {
         const Icon = card.icon
-        const value = stats?.[card.key] ?? 0
+        const value = (stats as Record<string, number> | null | undefined)?.[card.key] ?? 0
         return (
           <div
             key={card.key}

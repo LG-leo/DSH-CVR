@@ -12,13 +12,24 @@ const application = join(root, 'application')
 const temporary = join(root, '.application-build')
 const runtime = join(root, 'runtime')
 
+/**
+ * Execute a command, routing `.cmd` shims through cmd.exe on Windows.
+ * Maintained Node releases reject direct `.cmd` spawning.
+ */
+function run(command, args, options = {}) {
+  const isCmd = command.toLowerCase().endsWith('.cmd')
+  const shell = process.platform === 'win32' && isCmd
+  const actualCommand = process.platform === 'win32' && !isCmd ? `${command}.cmd` : command
+  execFileSync(actualCommand, args, { ...options, shell, stdio: 'inherit' })
+}
+
 await rm(temporary, { recursive: true, force: true })
 await rm(runtime, { recursive: true, force: true })
 await mkdir(temporary, { recursive: true })
 await mkdir(join(runtime, 'api'), { recursive: true })
 
-execFileSync('pnpm', ['install', '--frozen-lockfile'], { cwd: application, stdio: 'inherit' })
-execFileSync('pnpm', ['--filter', '@llmwiki/contracts', 'build'], { cwd: application, stdio: 'inherit' })
+run('pnpm', ['install', '--frozen-lockfile'], { cwd: application })
+run('pnpm', ['--filter', '@llmwiki/contracts', 'build'], { cwd: application })
 
 await build({
   entryPoints: [join(application, 'apps/api/src/index.ts')],
@@ -45,10 +56,9 @@ await writeFile(nextConfigPath, nextConfig.replace(
   'const nextConfig: NextConfig = {',
   'const nextConfig: NextConfig = {\n  output: "export",\n  trailingSlash: true,\n  images: { unoptimized: true },',
 ))
-execFileSync('pnpm', ['exec', 'next', 'build'], {
+run('pnpm', ['exec', 'next', 'build'], {
   cwd: webBuild,
   env: { ...process.env, NEXT_PUBLIC_API_URL: '' },
-  stdio: 'inherit',
 })
 await cp(join(webBuild, 'out'), join(runtime, 'web'), { recursive: true })
 
