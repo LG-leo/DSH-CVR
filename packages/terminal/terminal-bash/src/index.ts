@@ -126,22 +126,28 @@ async function startupSession(
     // the printable prompt is not readiness. Follow-up sends bridge silence
     // settlements during startup, while one absolute deadline bounds them.
     let viewport = ''
+    let first = true
     for (;;) {
-      const first = viewport.length === 0
       startupOperation = session.startSend({
         text: first ? ENCODING_PREAMBLE + PWSH_PROMPT_SETUP : '',
         submit: first,
         ...signal !== undefined ? { signal } : {},
       })
+      first = false
       const result = await startupOperation.done
       if (result.waitReason === 'session_exit') {
         throw new Error('PTY shell exited during startup')
       }
       if (result.waitReason === 'timeout') throw startupTimeout()
-      viewport = result.viewport
-      if (result.waitReason === 'stdin_read') break
+      // A follow-up can settle without a new viewport after the previous send
+      // already captured output. Never publish an empty startup session, and
+      // use retained output when the latest operation has none.
+      viewport = result.viewport || session.read({ offset: 0, count: 20 }).text || viewport
+      if (result.waitReason === 'stdin_read' && viewport.length > 0) {
+        session.motd = viewport
+        return
+      }
     }
-    session.motd = viewport
   }
   const races: Promise<void>[] = []
   let onAbort: (() => void) | undefined
