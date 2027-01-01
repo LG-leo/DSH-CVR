@@ -1343,6 +1343,71 @@ describe('LocalPtySession readiness and output', () => {
     await session.close('test complete')
   })
 
+  it('does not settle pwsh startup on zero-output silence or provider stdin wait', async () => {
+    vi.useFakeTimers()
+    const terminal = new FakeTerminal()
+    const inspector = new FakeInspector()
+    inspector.waiting = true
+    const session = makeSession(terminal, inspector, config({
+      idleSilenceMs: 50, handoffGraceMs: 10, timeoutMs: 500,
+    }))
+    const operation = session.startSend({ text: 'setup', submit: true }, true)
+    let settled = false
+    void operation.done.then(() => { settled = true })
+    await vi.advanceTimersByTimeAsync(100)
+    expect(settled).toBe(false)
+
+    terminal.emitData('\x1b]133;D;0\x07dsh> ')
+    await vi.advanceTimersByTimeAsync(10)
+    expect((await operation.done).waitReason).toBe('stdin_read')
+    await session.close('test complete')
+  })
+
+  it('does not accept provider stdin wait before the controlled pwsh prompt', async () => {
+    vi.useFakeTimers()
+    const terminal = new FakeTerminal()
+    const inspector = new FakeInspector()
+    const session = makeSession(terminal, inspector, config({
+      idleSilenceMs: 200, handoffGraceMs: 10, exactProbeAfterMs: 20, timeoutMs: 500,
+    }))
+    const operation = session.startSend({ text: 'setup', submit: true }, true)
+    let settled = false
+    void operation.done.then(() => { settled = true })
+    await vi.advanceTimersByTimeAsync(0)
+    terminal.emitData('PS /tmp> ')
+    await vi.advanceTimersByTimeAsync(10)
+    inspector.waiting = true
+    await vi.advanceTimersByTimeAsync(20)
+    expect(settled).toBe(false)
+
+    terminal.emitData('\x1b]133;D;0\x07dsh> ')
+    await vi.advanceTimersByTimeAsync(10)
+    expect((await operation.done).waitReason).toBe('stdin_read')
+    await session.close('test complete')
+  })
+
+  it('preserves a completed controlled prompt across pwsh startup retries', async () => {
+    vi.useFakeTimers()
+    const terminal = new FakeTerminal()
+    const inspector = new FakeInspector()
+    inspector.pgid = undefined
+    const session = makeSession(terminal, inspector, config({
+      idleSilenceMs: 50, handoffGraceMs: 10, timeoutMs: 500,
+    }))
+    const first = session.startSend({ text: 'setup', submit: true }, true)
+    await vi.advanceTimersByTimeAsync(0)
+    terminal.emitData('\x1b]133;D;0\x07dsh> ')
+    await vi.advanceTimersByTimeAsync(60)
+    expect((await first.done).waitReason).toBe('inferred_idle')
+
+    inspector.pgid = 456
+    const second = session.startSend({ text: '', submit: false }, true)
+    await vi.advanceTimersByTimeAsync(10)
+    expect((await second.done).waitReason).toBe('stdin_read')
+    expect(session.controlledPromptSeen).toBe(true)
+    await session.close('test complete')
+  })
+
   it('does not attribute a delayed prior prompt to the current send', async () => {
     vi.useFakeTimers()
     const terminal = new FakeTerminal()

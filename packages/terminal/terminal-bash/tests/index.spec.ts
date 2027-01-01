@@ -390,11 +390,12 @@ describe('BashTerminalBackend startup rollback', () => {
       controlledPromptSeen: true,
       startSend: (request: TerminalSendRequest) => {
         sends.push(request)
-        const second = sends.length > 1
+        const attempt = sends.length
+        const viewport = attempt === 1 ? 'PowerShell 7.6.4\n' : attempt === 2 ? 'setup echo dsh> ' : 'dsh> '
+        const waitReason = attempt === 3 ? 'stdin_read' as const : 'inferred_idle' as const
         return {
           done: Promise.resolve({
-            viewport: second ? 'dsh> ' : 'PowerShell 7.6.4\n',
-            waitReason: second ? 'stdin_read' as const : 'inferred_idle' as const,
+            viewport, waitReason,
             sessionStatus: { kind: 'running' as const }, truncated: false,
           }),
           readOutput: () => ({ delta: '', truncated: false }),
@@ -410,8 +411,10 @@ describe('BashTerminalBackend startup rollback', () => {
       () => session,
     )
     await backend.spawn(spec(agent(ctx)))
-    expect(sends).toHaveLength(2)
-    expect(sends[1]).toMatchObject({ text: '', submit: false })
+    expect(sends).toHaveLength(3)
+    expect(sends[0]).toMatchObject({ text: '', submit: false })
+    expect(sends[1]).toMatchObject({ text: ENCODING_PREAMBLE + PWSH_PROMPT_SETUP, submit: true })
+    expect(sends[2]).toMatchObject({ text: '', submit: false })
     expect(session.motd).toBe('dsh> ')
   })
 
@@ -422,12 +425,12 @@ describe('BashTerminalBackend startup rollback', () => {
     const sends: TerminalSendRequest[] = []
     const session = {
       motd: '',
-      get controlledPromptSeen() { return sends.length >= 3 },
+      get controlledPromptSeen() { return sends.length >= 4 },
       startSend: (request: TerminalSendRequest) => {
         sends.push(request)
         const attempt = sends.length
-        const waitReason = attempt === 2 ? 'inferred_idle' as const : 'stdin_read' as const
-        const viewport = attempt === 2 ? 'PowerShell 7.6.4\n' : ''
+        const waitReason = attempt === 1 || attempt === 3 ? 'inferred_idle' as const : 'stdin_read' as const
+        const viewport = attempt === 1 || attempt === 3 ? 'PowerShell 7.6.4\n' : ''
         return {
           done: Promise.resolve({
             viewport, waitReason,
@@ -438,7 +441,7 @@ describe('BashTerminalBackend startup rollback', () => {
         }
       },
       read: () => ({
-        text: sends.length >= 3 ? 'PowerShell 7.6.4\ndsh> ' : sends.length === 2 ? 'PowerShell 7.6.4\n' : '',
+        text: sends.length >= 4 ? 'PowerShell 7.6.4\ndsh> ' : 'PowerShell 7.6.4\n',
         totalLines: 0, lineBegin: 0, lineEnd: 0, truncated: false,
       }),
     } as unknown as LocalPtySession
@@ -449,10 +452,11 @@ describe('BashTerminalBackend startup rollback', () => {
       () => session,
     )
     await backend.spawn(spec(agent(ctx)))
-    expect(sends).toHaveLength(3)
-    expect(sends[0]).toMatchObject({ text: ENCODING_PREAMBLE + PWSH_PROMPT_SETUP, submit: true })
-    expect(sends[1]).toMatchObject({ text: '', submit: false })
+    expect(sends).toHaveLength(4)
+    expect(sends[0]).toMatchObject({ text: '', submit: false })
+    expect(sends[1]).toMatchObject({ text: ENCODING_PREAMBLE + PWSH_PROMPT_SETUP, submit: true })
     expect(sends[2]).toMatchObject({ text: '', submit: false })
+    expect(sends[3]).toMatchObject({ text: '', submit: false })
     expect(session.motd).toBe('PowerShell 7.6.4\ndsh> ')
   })
 
@@ -470,9 +474,10 @@ describe('BashTerminalBackend startup rollback', () => {
         startupFlags.push(startup)
         const attempt = sends.length
         const viewport = attempt === 1 ? 'PS /tmp/dsh-pty-local> ' : attempt === 2 ? 'setup echo dsh> ' : ''
+        const waitReason = attempt === 1 ? 'inferred_idle' as const : 'stdin_read' as const
         return {
           done: Promise.resolve({
-            viewport, waitReason: 'stdin_read' as const,
+            viewport, waitReason,
             sessionStatus: { kind: 'running' as const }, truncated: false,
           }),
           readOutput: () => ({ delta: '', truncated: false }),
@@ -493,6 +498,9 @@ describe('BashTerminalBackend startup rollback', () => {
     await backend.spawn(spec(agent(ctx)))
     expect(startupFlags).toEqual([true, true, true])
     expect(sends).toHaveLength(3)
+    expect(sends[0]).toMatchObject({ text: '', submit: false })
+    expect(sends[1]).toMatchObject({ text: ENCODING_PREAMBLE + PWSH_PROMPT_SETUP, submit: true })
+    expect(sends[2]).toMatchObject({ text: '', submit: false })
     expect(session.motd).toBe('setup echo dsh> \ndsh> ')
   })
 
@@ -518,6 +526,110 @@ describe('BashTerminalBackend startup rollback', () => {
     await expect(timedOut.spawn(spec(agent(ctx)))).rejects.toThrow('did not reach readiness before startup timeout')
   })
 
+  it('retries an empty initial viewport and rejects a later shell exit', async () => {
+    const ctx = new Context()
+    await ctx.plugin(EmptySandbox)
+    await ctx.plugin(SandboxPolicyService, { mode: 'danger-full-access', workspaceRoot: '/workspace' })
+    const sends: TerminalSendRequest[] = []
+    const session = {
+      motd: '',
+      startSend: (request: TerminalSendRequest) => {
+        sends.push(request)
+        const attempt = sends.length
+        return {
+          done: Promise.resolve({
+            viewport: attempt === 2 ? 'PS /tmp/dsh-pty-local> ' : '',
+            waitReason: attempt < 3 ? 'inferred_idle' as const : 'session_exit' as const,
+            sessionStatus: { kind: 'running' as const }, truncated: false,
+          }),
+          readOutput: () => ({ delta: '', truncated: false }),
+          cancel: () => false,
+        }
+      },
+      read: () => ({ text: '', totalLines: 0, lineBegin: 0, lineEnd: 0, truncated: false }),
+      close: () => Promise.resolve(),
+    } as unknown as LocalPtySession
+    const backend = new BashTerminalBackend(
+      ctx,
+      { ...config(), shellDialect: 'pwsh', shellPath: 'pwsh' },
+      async () => terminalHandle(),
+      () => session,
+    )
+    await expect(backend.spawn(spec(agent(ctx)))).rejects.toThrow('PTY shell exited during startup')
+    expect(sends).toHaveLength(3)
+    expect(sends[0]).toMatchObject({ text: '', submit: false })
+    expect(sends[1]).toMatchObject({ text: '', submit: false })
+    expect(sends[2]).toMatchObject({ text: ENCODING_PREAMBLE + PWSH_PROMPT_SETUP, submit: true })
+  })
+
+  it('rejects a pwsh setup timeout after initial output', async () => {
+    const ctx = new Context()
+    await ctx.plugin(EmptySandbox)
+    await ctx.plugin(SandboxPolicyService, { mode: 'danger-full-access', workspaceRoot: '/workspace' })
+    let sends = 0
+    const session = {
+      startSend: () => {
+        sends += 1
+        return {
+          done: Promise.resolve({
+            viewport: sends === 1 ? 'PS /tmp/dsh-pty-local> ' : '',
+            waitReason: sends === 1 ? 'inferred_idle' as const : 'timeout' as const,
+            sessionStatus: { kind: 'running' as const }, truncated: false,
+          }),
+          readOutput: () => ({ delta: '', truncated: false }),
+          cancel: () => false,
+        }
+      },
+      read: () => ({ text: '', totalLines: 0, lineBegin: 0, lineEnd: 0, truncated: false }),
+      close: () => Promise.resolve(),
+    } as unknown as LocalPtySession
+    const backend = new BashTerminalBackend(
+      ctx,
+      { ...config(), shellDialect: 'pwsh', shellPath: 'pwsh' },
+      async () => terminalHandle(),
+      () => session,
+    )
+    await expect(backend.spawn(spec(agent(ctx)))).rejects.toThrow('did not reach readiness before startup timeout')
+    expect(sends).toBe(2)
+  })
+
+  it('retains the previous viewport when a pwsh retry has no output', async () => {
+    const ctx = new Context()
+    await ctx.plugin(EmptySandbox)
+    await ctx.plugin(SandboxPolicyService, { mode: 'danger-full-access', workspaceRoot: '/workspace' })
+    const sends: TerminalSendRequest[] = []
+    const session = {
+      motd: '',
+      get controlledPromptSeen() { return sends.length >= 4 },
+      startSend: (request: TerminalSendRequest) => {
+        sends.push(request)
+        const attempt = sends.length
+        const viewport = attempt === 1 ? 'PS /tmp/dsh-pty-local> '
+          : attempt === 2 ? 'setup echo dsh> '
+            : attempt === 4 ? 'dsh> ' : ''
+        const waitReason = attempt === 1 || attempt === 3 ? 'inferred_idle' as const : 'stdin_read' as const
+        return {
+          done: Promise.resolve({
+            viewport, waitReason,
+            sessionStatus: { kind: 'running' as const }, truncated: false,
+          }),
+          readOutput: () => ({ delta: '', truncated: false }),
+          cancel: () => false,
+        }
+      },
+      read: () => ({ text: '', totalLines: 0, lineBegin: 0, lineEnd: 0, truncated: false }),
+    } as unknown as LocalPtySession
+    const backend = new BashTerminalBackend(
+      ctx,
+      { ...config(), shellDialect: 'pwsh', shellPath: 'pwsh' },
+      async () => terminalHandle(),
+      () => session,
+    )
+    await backend.spawn(spec(agent(ctx)))
+    expect(sends).toHaveLength(4)
+    expect(session.motd).toBe('dsh> ')
+  })
+
   it('bounds pwsh startup retries and rejects echoed prompt text as readiness', async () => {
     vi.useFakeTimers()
     try {
@@ -540,10 +652,15 @@ describe('BashTerminalBackend startup rollback', () => {
           return {
             done: sends === 1
               ? Promise.resolve({
-                viewport: 'setup echo dsh> ', waitReason: 'inferred_idle' as const,
+                viewport: 'PS /tmp/dsh-pty-local> ', waitReason: 'inferred_idle' as const,
                 sessionStatus: { kind: 'running' as const }, truncated: false,
               })
-              : pending.promise,
+              : sends === 2
+                ? Promise.resolve({
+                  viewport: 'setup echo dsh> ', waitReason: 'inferred_idle' as const,
+                  sessionStatus: { kind: 'running' as const }, truncated: false,
+                })
+                : pending.promise,
             readOutput: () => ({ delta: '', truncated: false }),
             cancel: () => { cancellations += 1; return true },
           }
@@ -560,7 +677,7 @@ describe('BashTerminalBackend startup rollback', () => {
 
       const spawning = backend.spawn(spec(agent(ctx)))
       await vi.advanceTimersByTimeAsync(0)
-      expect(sends).toBe(2)
+      expect(sends).toBe(3)
       const rejected = expect(spawning).rejects.toThrow('did not reach readiness before startup timeout')
       await vi.advanceTimersByTimeAsync(100)
 
@@ -602,8 +719,9 @@ describe('BashTerminalBackend startup rollback', () => {
     const signal = new AbortController().signal
     const spawned = await backend.spawn({ ...spec(agent(ctx)), signal })
     expect(spawned.motd).toBe('dsh> ')
-    expect(sends).toHaveLength(1)
-    expect(sends[0]?.signal).toBe(signal)
+    expect(sends).toHaveLength(2)
+    expect(sends[0]).toMatchObject({ text: '', submit: false, signal })
+    expect(sends[1]).toMatchObject({ text: ENCODING_PREAMBLE + PWSH_PROMPT_SETUP, submit: true, signal })
   })
 })
 

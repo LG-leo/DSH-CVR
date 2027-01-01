@@ -165,6 +165,7 @@ class LocalSendOperation implements TerminalSendOperation {
     maxBytes: number,
     readonly startedAt: number,
     private readonly onCancel: () => void,
+    readonly startup: boolean,
   ) {
     this.output = new BoundedTextBuffer(maxBytes)
     this.promise = Promise.withResolvers<TerminalSendResult>()
@@ -237,7 +238,7 @@ class LocalSendOperation implements TerminalSendOperation {
 /** Backend session wrapping one provider-owned terminal process. */
 export class LocalPtySession implements TerminalBackendSession {
   motd = ''
-  /** Whether the controlled OSC marker and exact printable prompt tail have been observed. */
+  /** Whether the current controlled-prompt candidate has an exact printable tail. */
   controlledPromptSeen = false
   readonly pid: number
   private readonly decoder = new TextDecoder()
@@ -330,7 +331,7 @@ export class LocalPtySession implements TerminalBackendSession {
   /**
    * Start one exclusive send.
    * @param request - input, submission, and cancellation for the operation.
-   * @param startup - preserve a pending controlled-prompt marker across pwsh startup retries.
+   * @param startup - preserve the controlled-prompt candidate across pwsh startup retries.
    * @returns The live operation handle.
    */
   startSend(request: TerminalSendRequest, startup = false): TerminalSendOperation {
@@ -355,9 +356,11 @@ export class LocalPtySession implements TerminalBackendSession {
       this.config.maxReadBytes,
       Date.now(),
       () => { this.interrupt(operation) },
+      startup,
     )
+    if (startup) this.initializing = true
     this.active = operation
-    const preservePrompt = startup && this.promptSeen && !this.promptTextSeen
+    const preservePrompt = startup && this.promptSeen
     this.resetReadinessEvidence(preservePrompt)
 
     if (request.signal !== undefined) {
@@ -439,6 +442,7 @@ export class LocalPtySession implements TerminalBackendSession {
     this.promptSeen = false
     this.promptTextSeen = false
     this.promptTail = ''
+    this.controlledPromptSeen = false
   }
 
   read(request: TerminalReadRequest): TerminalReadResult {
@@ -518,6 +522,8 @@ export class LocalPtySession implements TerminalBackendSession {
       // to the foreground process group. Retain the marker; polling below is
       // the authority that accepts it only after bash owns the foreground.
       this.promptSeen = true
+      this.promptTextSeen = false
+      this.controlledPromptSeen = false
       this.promptTail = ''
       this.lastOutputAt = Date.now()
     }
@@ -526,7 +532,7 @@ export class LocalPtySession implements TerminalBackendSession {
       this.promptTail += sanitized.promptTail.slice(0, remaining)
       if (sanitized.promptTail.length > remaining) this.promptTail = `${CONTROLLED_PROMPT}\0`
       this.promptTextSeen = this.promptTail === CONTROLLED_PROMPT
-      if (this.promptTextSeen) this.controlledPromptSeen = true
+      this.controlledPromptSeen = this.promptTextSeen
     }
   }
 
@@ -583,7 +589,7 @@ export class LocalPtySession implements TerminalBackendSession {
         this.shellPgid = foreground.processGroupId
       }
       if (this.promptSeen && this.promptTextSeen && idleFor >= this.config.pollIntervalMs
-        && foreground?.processGroupId === this.shellPgid) {
+        && foreground !== undefined && foreground.processGroupId === this.shellPgid) {
         this.settleActive('stdin_read')
         return
       }
@@ -591,7 +597,10 @@ export class LocalPtySession implements TerminalBackendSession {
       const startupHasOutput = !this.initializing || !this.scrollback.isEmpty
       const acceptsStdinWait = startupHasOutput && foreground !== undefined
         && operation.acceptsStdinWait(foreground.processGroupId, foreground.inputWaiting)
-      if (elapsed >= this.config.exactProbeAfterMs && acceptsStdinWait) {
+      // A default pwsh prompt can report stdin wait; bootstrap exact readiness
+      // remains gated on the controlled prompt candidate.
+      if (elapsed >= this.config.exactProbeAfterMs && acceptsStdinWait
+        && (!operation.startup || this.controlledPromptSeen)) {
         this.settleActive('stdin_read')
         return
       }
@@ -752,6 +761,7 @@ export class LocalPtySession implements TerminalBackendSession {
     if (this.interrupting === operation) this.interrupting = undefined
     this.pollingReady = undefined
     this.active = undefined
+    if (operation?.startup === true) this.initializing = false
   }
 
   private failActive(error: unknown): void {

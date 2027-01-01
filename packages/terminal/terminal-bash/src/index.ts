@@ -120,6 +120,21 @@ async function startupSession(
       await session.initialize(signal)
       return
     }
+    // Wait for the shell's first output and idle settlement before writing the
+    // setup line. Enter written during pwsh's canonical-mode startup can be
+    // echoed without being submitted to PSReadLine.
+    for (;;) {
+      startupOperation = session.startSend({
+        text: '',
+        submit: false,
+        ...signal !== undefined ? { signal } : {},
+      }, true)
+      const initial = await startupOperation.done
+      if (initial.waitReason === 'session_exit') throw new Error('PTY shell exited during startup')
+      if (initial.waitReason === 'timeout') throw startupTimeout()
+      const initialViewport = initial.viewport || session.read({ offset: 0, count: 20 }).text
+      if (initialViewport.length > 0) break
+    }
     // pwsh cannot install its prompt from the environment. Write the prompt
     // function through the session, pin UTF-8 output before user input, and
     // accept only backend stdin_read evidence together with the controlled
