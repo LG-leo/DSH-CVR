@@ -350,6 +350,7 @@ describe('BashTerminalBackend startup rollback', () => {
     let sent: TerminalSendRequest | undefined
     const session = {
       motd: '',
+      controlledPromptSeen: true,
       startSend: (request: TerminalSendRequest) => {
         sent = request
         return {
@@ -386,6 +387,7 @@ describe('BashTerminalBackend startup rollback', () => {
     const sends: TerminalSendRequest[] = []
     const session = {
       motd: '',
+      controlledPromptSeen: true,
       startSend: (request: TerminalSendRequest) => {
         sends.push(request)
         const second = sends.length > 1
@@ -420,6 +422,7 @@ describe('BashTerminalBackend startup rollback', () => {
     const sends: TerminalSendRequest[] = []
     const session = {
       motd: '',
+      get controlledPromptSeen() { return sends.length >= 3 },
       startSend: (request: TerminalSendRequest) => {
         sends.push(request)
         const attempt = sends.length
@@ -451,6 +454,46 @@ describe('BashTerminalBackend startup rollback', () => {
     expect(sends[1]).toMatchObject({ text: '', submit: false })
     expect(sends[2]).toMatchObject({ text: '', submit: false })
     expect(session.motd).toBe('PowerShell 7.6.4\ndsh> ')
+  })
+
+  it('rejects default and echoed pwsh prompts during startup', async () => {
+    const ctx = new Context()
+    await ctx.plugin(EmptySandbox)
+    await ctx.plugin(SandboxPolicyService, { mode: 'danger-full-access', workspaceRoot: '/workspace' })
+    const sends: TerminalSendRequest[] = []
+    const startupFlags: boolean[] = []
+    const session = {
+      motd: '',
+      get controlledPromptSeen() { return sends.length >= 3 },
+      startSend: (request: TerminalSendRequest, startup = false) => {
+        sends.push(request)
+        startupFlags.push(startup)
+        const attempt = sends.length
+        const viewport = attempt === 1 ? 'PS /tmp/dsh-pty-local> ' : attempt === 2 ? 'setup echo dsh> ' : ''
+        return {
+          done: Promise.resolve({
+            viewport, waitReason: 'stdin_read' as const,
+            sessionStatus: { kind: 'running' as const }, truncated: false,
+          }),
+          readOutput: () => ({ delta: '', truncated: false }),
+          cancel: () => false,
+        }
+      },
+      read: () => ({
+        text: sends.length >= 3 ? 'setup echo dsh> \ndsh> ' : sends.length === 2 ? 'setup echo dsh> ' : 'PS /tmp/dsh-pty-local> ',
+        totalLines: 0, lineBegin: 0, lineEnd: 0, truncated: false,
+      }),
+    } as unknown as LocalPtySession
+    const backend = new BashTerminalBackend(
+      ctx,
+      { ...config(), shellDialect: 'pwsh', shellPath: 'pwsh' },
+      async () => terminalHandle(),
+      () => session,
+    )
+    await backend.spawn(spec(agent(ctx)))
+    expect(startupFlags).toEqual([true, true, true])
+    expect(sends).toHaveLength(3)
+    expect(session.motd).toBe('setup echo dsh> \ndsh> ')
   })
 
   it('rejects a pwsh bootstrap whose shell exits or times out', async () => {
@@ -536,6 +579,7 @@ describe('BashTerminalBackend startup rollback', () => {
     const sends: TerminalSendRequest[] = []
     const session = {
       motd: '',
+      controlledPromptSeen: true,
       startSend: (request: TerminalSendRequest) => {
         sends.push(request)
         return {

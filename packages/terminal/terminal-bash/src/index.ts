@@ -122,8 +122,9 @@ async function startupSession(
     }
     // pwsh cannot install its prompt from the environment. Write the prompt
     // function through the session, pin UTF-8 output before user input, and
-    // accept only backend stdin_read evidence; echoed setup source containing
-    // the printable prompt is not readiness. Follow-up sends bridge silence
+    // accept only backend stdin_read evidence together with the controlled
+    // OSC marker and exact printable tail; echoed setup source and the shell's
+    // default prompt are not readiness. Follow-up sends bridge silence
     // settlements during startup, while one absolute deadline bounds them.
     let viewport = ''
     let first = true
@@ -132,7 +133,7 @@ async function startupSession(
         text: first ? ENCODING_PREAMBLE + PWSH_PROMPT_SETUP : '',
         submit: first,
         ...signal !== undefined ? { signal } : {},
-      })
+      }, true)
       first = false
       const result = await startupOperation.done
       if (result.waitReason === 'session_exit') {
@@ -140,10 +141,13 @@ async function startupSession(
       }
       if (result.waitReason === 'timeout') throw startupTimeout()
       // A follow-up can settle without a new viewport after the previous send
-      // already captured output. Never publish an empty startup session, and
-      // use retained output when the latest operation has none.
-      viewport = result.viewport || session.read({ offset: 0, count: 20 }).text || viewport
-      if (result.waitReason === 'stdin_read' && viewport.length > 0) {
+      // already captured output. Prefer retained output, and require the
+      // controlled marker and tail so default or echoed prompts cannot publish MOTD.
+      const retained = session.read({ offset: 0, count: 20 }).text
+      viewport = retained || result.viewport || viewport
+      if (result.waitReason === 'stdin_read'
+        && session.controlledPromptSeen
+        && viewport.includes(CONTROLLED_PROMPT)) {
         session.motd = viewport
         return
       }

@@ -237,6 +237,8 @@ class LocalSendOperation implements TerminalSendOperation {
 /** Backend session wrapping one provider-owned terminal process. */
 export class LocalPtySession implements TerminalBackendSession {
   motd = ''
+  /** Whether the controlled OSC marker and exact printable prompt tail have been observed. */
+  controlledPromptSeen = false
   readonly pid: number
   private readonly decoder = new TextDecoder()
   /** Protocol state only; the sanitizer and bounded buffers own returned text. */
@@ -325,7 +327,13 @@ export class LocalPtySession implements TerminalBackendSession {
     }
   }
 
-  startSend(request: TerminalSendRequest): TerminalSendOperation {
+  /**
+   * Start one exclusive send.
+   * @param request - input, submission, and cancellation for the operation.
+   * @param startup - preserve a pending controlled-prompt marker across pwsh startup retries.
+   * @returns The live operation handle.
+   */
+  startSend(request: TerminalSendRequest, startup = false): TerminalSendOperation {
     if (this.closing) throw new Error('PTY session is closing')
     if (this.statusValue.kind === 'exited') throw new Error('PTY session has exited')
     if (this.active !== undefined) {
@@ -349,7 +357,8 @@ export class LocalPtySession implements TerminalBackendSession {
       () => { this.interrupt(operation) },
     )
     this.active = operation
-    this.resetReadinessEvidence()
+    const preservePrompt = startup && this.promptSeen && !this.promptTextSeen
+    this.resetReadinessEvidence(preservePrompt)
 
     if (request.signal !== undefined) {
       const onAbort = (): void => { operation.cancel() }
@@ -424,8 +433,9 @@ export class LocalPtySession implements TerminalBackendSession {
     }
   }
 
-  private resetReadinessEvidence(): void {
+  private resetReadinessEvidence(preservePrompt = false): void {
     this.lastOutputAt = Date.now()
+    if (preservePrompt) return
     this.promptSeen = false
     this.promptTextSeen = false
     this.promptTail = ''
@@ -516,6 +526,7 @@ export class LocalPtySession implements TerminalBackendSession {
       this.promptTail += sanitized.promptTail.slice(0, remaining)
       if (sanitized.promptTail.length > remaining) this.promptTail = `${CONTROLLED_PROMPT}\0`
       this.promptTextSeen = this.promptTail === CONTROLLED_PROMPT
+      if (this.promptTextSeen) this.controlledPromptSeen = true
     }
   }
 

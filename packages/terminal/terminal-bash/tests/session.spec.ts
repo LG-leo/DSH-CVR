@@ -1317,6 +1317,32 @@ describe('LocalPtySession readiness and output', () => {
     expect(session.motd).toBe('dsh> ')
   })
 
+  it('preserves a pending controlled prompt across pwsh startup retries', async () => {
+    vi.useFakeTimers()
+    const terminal = new FakeTerminal()
+    const session = new LocalPtySession(terminal, config({
+      idleSilenceMs: 50, handoffGraceMs: 10, timeoutMs: 500,
+    }))
+    const first = session.startSend({ text: 'setup', submit: true }, true)
+    terminal.emitData('PS /tmp> dsh> ')
+    await vi.advanceTimersByTimeAsync(60)
+    expect((await first.done).waitReason).toBe('inferred_idle')
+    expect(session.controlledPromptSeen).toBe(false)
+
+    const second = session.startSend({ text: '', submit: false }, true)
+    terminal.emitData('\x1b]133;D;0\x07')
+    await vi.advanceTimersByTimeAsync(70)
+    expect((await second.done).waitReason).toBe('inferred_idle')
+    expect(session.controlledPromptSeen).toBe(false)
+
+    const third = session.startSend({ text: '', submit: false }, true)
+    terminal.emitData('dsh> ')
+    await vi.advanceTimersByTimeAsync(10)
+    expect((await third.done).waitReason).toBe('stdin_read')
+    expect(session.controlledPromptSeen).toBe(true)
+    await session.close('test complete')
+  })
+
   it('does not attribute a delayed prior prompt to the current send', async () => {
     vi.useFakeTimers()
     const terminal = new FakeTerminal()
