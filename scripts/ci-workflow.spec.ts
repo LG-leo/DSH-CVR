@@ -34,6 +34,22 @@ describe('Unified CI, pack & desktop workflow', () => {
     expect(raw).not.toContain('dsh-windows-2025-16core')
     expect(raw).not.toContain('build-exe-for-python-sdk.yml')
   })
+
+  it('orders desktop preparation after selected CI and pack jobs', () => {
+    const workflow = loadWorkflow('.github/workflows/ci.yml')
+    if (!isRecord(workflow.jobs)) throw new TypeError('ci.yml must define jobs')
+    const prepare = workflow.jobs['desktop-prepare']
+    if (!isRecord(prepare)) throw new TypeError('desktop-prepare must define a job')
+
+    expect(prepare.needs).toEqual(['ci', 'release-pack'])
+    const condition = prepare['if']
+    if (typeof condition !== 'string') throw new TypeError('desktop-prepare must have a condition')
+    expect(condition).toContain('always()')
+    expect(condition).toContain("needs.ci.result == 'success' || needs.ci.result == 'skipped'")
+    expect(condition).toContain(
+      "needs.release-pack.result == 'success' || needs.release-pack.result == 'skipped'",
+    )
+  })
 })
 
 describe('Git hooks', () => {

@@ -143,9 +143,15 @@ jobs:
 
   desktop-prepare:
     name: Desktop / validate version & metadata
+    # Optional CI/pack jobs may be skipped for tag-only or desktop-only runs.
+    # always() allows those runs while still rejecting failed dependencies.
+    needs: [ci, release-pack]
     if: >-
-      startsWith(github.ref, 'refs/tags/desktop-v')
-      || (github.event_name == 'workflow_dispatch' && inputs.run_desktop)
+      always()
+      && (startsWith(github.ref, 'refs/tags/desktop-v')
+        || (github.event_name == 'workflow_dispatch' && inputs.run_desktop))
+      && (needs.ci.result == 'success' || needs.ci.result == 'skipped')
+      && (needs.release-pack.result == 'success' || needs.release-pack.result == 'skipped')
     runs-on: ubuntu-24.04
     outputs:
       ref: ${{ steps.meta.outputs.ref }}
