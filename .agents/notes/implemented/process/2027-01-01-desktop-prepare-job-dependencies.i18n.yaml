@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/process/2027-01-01-desktop-prepare-job-dependencies.md
-2027-01-01-desktop-prepare-job-dependencies.md: c34729c807f168cb2bb9c05b5d7fabf4239081c1
-2027-01-01-desktop-prepare-job-dependencies.zh.md: 4048644be4697c441afe610eb34537c23e01fc09
+2027-01-01-desktop-prepare-job-dependencies.md: 07835e0255f86aaa3c660d1487c28ebf9f86e9db
+2027-01-01-desktop-prepare-job-dependencies.zh.md: c7b81d7a8d6d10a3680ec15614d8a4e34e8695fe

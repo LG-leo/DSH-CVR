@@ -6,11 +6,11 @@ Status: implemented
 
 ## Problem
 
-统一的 `ci.yml` 工作流独立启动 `desktop-prepare`，不依赖 `ci` 和 `release-pack`。手动运行且 `run_desktop=true` 时，桌面安装包可能在选定的检查和打包验证完成前构建。若只添加普通 `needs` 依赖，又会因为 `ci` 和 `release-pack` 的事件和输入条件，在仅标签或仅桌面手动运行时跳过桌面准备。
+统一的 `ci.yml` 工作流独立启动 `desktop-prepare`，不依赖 `ci` 和 `release-pack`。手动运行且 `run_desktop=true` 时，桌面安装包可能在选定的检查和打包验证完成前构建。非 tag 的 push 即使 CI 和打包已经成功，事件条件也会跳过桌面准备，导致所有后续 Desktop jobs 没有日志。若只添加普通 `needs` 依赖而不处理可选任务，又会因为 `ci` 和 `release-pack` 的事件和输入条件，在仅标签或仅桌面手动运行时跳过桌面准备。
 
 ## Decision
 
-`desktop-prepare` 需要 `[ci, release-pack]`。其条件保留现有的标签和 `run_desktop` 门控，并使用 `always()` 以及显式的 `success` 和 `skipped` 结果检查。桌面准备等待选定的 CI 和打包任务，容忍未选任务被跳过，并仍会被失败或取消的依赖阻断。平台构建和发布依赖链不变；拉取请求和普通 push 事件仍不会请求桌面构建。
+`desktop-prepare` 需要 `[ci, release-pack]`。其条件保留标签、非 tag push 和 `run_desktop` 门控，并使用 `always()` 以及显式的 `success` 和 `skipped` 结果检查。桌面准备等待选定的 CI 和打包任务，容忍未选任务被跳过，并仍会被失败或取消的依赖阻断。非 tag push 现在会在 CI/打包后请求平台构建，但拉取请求仍不会请求。平台构建和发布依赖链不变，GitHub Release 的发布仍由 `publish_release` 或桌面标签门控。
 
 ## Alternatives considered
 
@@ -22,7 +22,7 @@ Status: implemented
 
 ## Consequences
 
-手动桌面运行按照 CI/打包 → 桌面准备 → 平台构建 → 发布的顺序执行。可选的 CI/打包选择仍相互独立，选定的检查失败会阻止桌面准备。工作流回归测试固定依赖和结果条件；本地无法观察托管 GitHub Actions 的执行。
+非 tag push 和手动桌面运行按照选定的 CI/打包 → 桌面准备 → 平台构建的顺序执行。可选的 CI/打包选择仍相互独立，选定的检查失败会阻止桌面准备。只有请求发布或使用桌面标签时，GitHub Release 才会运行。工作流回归测试固定依赖和结果条件；本地无法观察托管 GitHub Actions 的执行。
 
 ## Testing
 

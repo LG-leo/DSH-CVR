@@ -45,6 +45,10 @@ describe('Unified CI, pack & desktop workflow', () => {
     const condition = prepare['if']
     if (typeof condition !== 'string') throw new TypeError('desktop-prepare must have a condition')
     expect(condition).toContain('always()')
+    expect(condition).toContain(
+      "github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')",
+    )
+    expect(condition).not.toContain("github.event_name == 'pull_request'")
     expect(condition).toContain("needs.ci.result == 'success' || needs.ci.result == 'skipped'")
     expect(condition).toContain(
       "needs.release-pack.result == 'success' || needs.release-pack.result == 'skipped'",
