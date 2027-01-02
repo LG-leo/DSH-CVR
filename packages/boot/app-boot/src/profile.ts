@@ -19,6 +19,10 @@
  * flat fallback directory `$DSH_HOME/profiles/node_modules` (one symlink per
  * package the installation's app and bundles depend on) makes every in-box
  * plugin Node-resolvable from any profile through the ordinary parent-walk.
+ * Every patch layer — the bundle layers, the profile's own `cordis.patch.yml`,
+ * the home-level `$DSH_HOME/cordis.patch.yml`, and `--patch` overlays — resolves
+ * relative entry specifiers against that same profile directory, so a plugin
+ * living outside the profile tree is referenced by an absolute `file://` URL.
  * @module @deepseek-ai/dsh-app-boot/profile
  */
 
