@@ -6,8 +6,13 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { TrajectoryTable } from '../src/client/TrajectoryTable.tsx'
 import type { TrajectoryTurnModel } from '../src/client/layout.ts'
 
-afterEach(() => {
+afterEach(async () => {
   cleanup()
+  // Scroll events below schedule the @tanstack/virtual scrollend fallback debounce
+  // (isScrollingResetDelay = 150ms); without this drain its react-dom onChange can
+  // touch window after the jsdom environment tears down and fail the run as an
+  // unhandled error.
+  await new Promise(resolve => setTimeout(resolve, 200))
   vi.restoreAllMocks()
   Reflect.deleteProperty(HTMLElement.prototype, 'scrollTo')
 })
