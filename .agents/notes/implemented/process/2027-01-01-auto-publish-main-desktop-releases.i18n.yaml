@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/process/2027-01-01-auto-publish-main-desktop-releases.md
-2027-01-01-auto-publish-main-desktop-releases.md: d68686ee6cdb35ccef4547a25346e707ec94723e
-2027-01-01-auto-publish-main-desktop-releases.zh.md: c7e18a8646f3c3d7950ed1b27e4518a766fc6cf4
+2027-01-01-auto-publish-main-desktop-releases.md: f0cc91c36aaf264c2984deccf831efac961cf5ea
+2027-01-01-auto-publish-main-desktop-releases.zh.md: 33035bb576c6e7a7fc93eee6dc41963d781b2c75

@@ -10,7 +10,7 @@ ci.yml 中的 desktop release job 只在 `desktop-v<version>` tag 推送或显�
 
 ## Decision
 
-现在推送 `refs/heads/main` 会在 `desktop-prepare` 的 meta 步骤中设置 `publish_release=true`，因此在 CI、pack 校验和三个平台构建全部通过后，desktop-release job 发布 prerelease。自动发布的 Release 使用 tag `desktop-main-v<version>-dev.<short-sha>` 和标题 `DeepSeek Harness Studio <version> (<short-sha>)`。
+现在推送 `refs/heads/main` 会在 `desktop-prepare` 的 meta 步骤中设置 `publish_release=true`，因此在 CI、pack 校验和三个平台构建全部通过后，desktop-release job 发布 prerelease。自动发布的 Release 使用 tag `desktop-main-v<version>-dev.<short-sha>` 和标题 `DSH-CVR <version> (<short-sha>)`；签名的 `desktop-v<version>` Release 使用标题 `DSH-CVR <version>`。
 
 `desktop-main-` 前缀刻意不匹配工作流的 `desktop-v*` tag 触发器。`gh release create --target` 会在远端创建 tag，若 tag 匹配触发器会再次进入工作流并失败 tag 校验，导致每次自动发布都产生一次多余的失败运行。
 

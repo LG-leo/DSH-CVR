@@ -17,7 +17,7 @@ function context(
     electronPlatformName,
     packager: {
       appInfo: {
-        productFilename: 'DeepSeek Harness',
+        productFilename: 'DSH-CVR',
         updaterCacheDirName: 'deepseek-harness-updater',
       },
       config: { publish },
@@ -26,7 +26,7 @@ function context(
 }
 
 async function writeRequiredMacRuntime(appOutDir: string): Promise<void> {
-  const modules = join(appOutDir, 'DeepSeek Harness.app', 'Contents', 'Resources', 'host', 'node_modules')
+  const modules = join(appOutDir, 'DSH-CVR.app', 'Contents', 'Resources', 'host', 'node_modules')
   const required = [
     ['@deepseek-ai', 'dsh', 'lib', 'bin.js'],
     ['@deepseek-ai', 'dsh-web-frontend', 'dist', 'index.html'],
@@ -56,7 +56,7 @@ describe('packaged desktop runtime verification', () => {
       await expect(afterPack(context(appOutDir))).resolves.toBeUndefined()
       const updateConfiguration = load(await readFile(join(
         appOutDir,
-        'DeepSeek Harness.app',
+        'DSH-CVR.app',
         'Contents',
         'Resources',
         'app-update.yml',
@@ -100,7 +100,7 @@ describe('packaged desktop runtime verification', () => {
       await writeRequiredMacRuntime(appOutDir)
       const sharp = join(
         appOutDir,
-        'DeepSeek Harness.app',
+        'DSH-CVR.app',
         'Contents',
         'Resources',
         'host',
@@ -121,7 +121,7 @@ describe('packaged desktop runtime verification', () => {
   it('rejects a packaged shell whose package manager is absent or not pinned', async () => {
     const appOutDir = await mkdtemp(join(tmpdir(), 'dsh-packaged-runtime-pnpm-'))
     try {
-      const modules = join(appOutDir, 'DeepSeek Harness.app', 'Contents', 'Resources', 'host', 'node_modules')
+      const modules = join(appOutDir, 'DSH-CVR.app', 'Contents', 'Resources', 'host', 'node_modules')
       const required = [
         ['@deepseek-ai', 'dsh', 'lib', 'bin.js'],
         ['@deepseek-ai', 'dsh-web-frontend', 'dist', 'index.html'],

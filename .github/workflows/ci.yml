@@ -188,13 +188,13 @@ jobs:
             fi
             publish_release=true
             if [[ "$version" == *-* ]]; then prerelease=true; else prerelease=false; fi
-            title="DeepSeek Harness Studio ${version}"
+            title="DSH-CVR ${version}"
           else
             # Auto-published builds use a dedicated tag prefix that does not
             # match the desktop-v* tag trigger, so creating the tag does not
             # re-trigger this workflow.
             expected_tag="desktop-main-v${version}-dev.${short_sha}"
-            title="DeepSeek Harness Studio ${version} (${short_sha})"
+            title="DSH-CVR ${version} (${short_sha})"
             if [[ "$FULL_REF" == "refs/heads/main" && "${GITHUB_EVENT_NAME}" == "push" ]]; then
               publish_release=true
               prerelease=true
@@ -255,7 +255,7 @@ jobs:
             trap cleanup EXIT
             hdiutil attach "$dmg_path" -mountpoint "$mount_point" -nobrowse -readonly
             mounted=true
-            app_path="$mount_point/DeepSeek Harness.app"
+            app_path="$mount_point/DSH-CVR.app"
             codesign --verify --deep --strict --verbose=2 "$app_path"
             spctl --assess --type execute --verbose=4 "$app_path"
             xcrun stapler validate "$app_path"
@@ -443,7 +443,7 @@ jobs:
             exit 1
           fi
           cat > release-notes.md <<EOF
-          DeepSeek Harness Studio ${RELEASE_VERSION}
+          DSH-CVR ${RELEASE_VERSION}
 
           - macOS Apple Silicon: DMG / ZIP
           - Windows x64: NSIS installer

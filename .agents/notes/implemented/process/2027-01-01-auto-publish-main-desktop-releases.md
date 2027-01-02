@@ -10,7 +10,7 @@ The desktop release job in ci.yml published a GitHub Release only for `desktop-v
 
 ## Decision
 
-A push to `refs/heads/main` now sets `publish_release=true` in the `desktop-prepare` meta step, so the desktop-release job publishes a prerelease after CI, pack verification, and all three platform builds pass. Auto-published releases use the tag `desktop-main-v<version>-dev.<short-sha>` and the title `DeepSeek Harness Studio <version> (<short-sha>)`.
+A push to `refs/heads/main` now sets `publish_release=true` in the `desktop-prepare` meta step, so the desktop-release job publishes a prerelease after CI, pack verification, and all three platform builds pass. Auto-published releases use the tag `desktop-main-v<version>-dev.<short-sha>` and the title `DSH-CVR <version> (<short-sha>)`; signed `desktop-v<version>` releases use the title `DSH-CVR <version>`.
 
 The `desktop-main-` prefix deliberately does not match the workflow's `desktop-v*` tag trigger. `gh release create --target` creates the tag on the remote, and a tag matching the trigger would re-enter the workflow and fail tag validation, producing a spurious failed run for every auto-published release.
 
